@@ -22,6 +22,11 @@
 
 ### Fixes
 
+- A message sent to a session that ended now follows it again.
+  `kharos send` and `/kharos:send` used to set it back to `running` with nobody reading, so its reply never reached the log or the outputs, and it held its `watch.max_open` slot until someone ran `kharos follow <id> --detach`; a follower started before the send stopped at once, since the session still read as ended.
+  The send now starts a follower process when no follower reads the session, and says that the session holds its slot again until it ends.
+  Until a read shows the message in the log, the end the log still shows is not read as the end again, so that follower does not stop on the old `KHAROS-DONE`; after 5 minutes without the message, the end stands, with a reason that says so.
+- The README now says to put any push, branch or pull request in the launch instruction: the same step sent mid-run with `/kharos:send` is often refused by the auto mode classifier, as a change to the rules of the launch.
 - A queued launch now fires by itself when a slot frees.
   Its fire used to stop after creating the routine, with `not fired (no RemoteTrigger call)`: the `run` was asked for only in the answer to the `create`, which the fire's model takes for data.
   Each step is now a headless Claude Code of its own, whose user message names the one call: the `create`, then the `run`, in the same try.

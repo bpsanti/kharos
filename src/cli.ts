@@ -33,7 +33,7 @@ import { readOutbox } from './events.ts';
 import { deliver } from './outputs/index.ts';
 import { checkTarget, DEDICATED_FOOTER } from './outputs/firstmate.ts';
 import path from 'node:path';
-import { detachFollower, followLoop, health, startFollowers } from './follow.ts';
+import { detachFollower, followLoop, health, sendAndFollow, startFollowers } from './follow.ts';
 import { acknowledge, wait, WAIT_DEFAULTS } from './wait.ts';
 import { applyUpdate, backgroundCheck, formatRelease, readReleaseView, realClaudeRunner, realReleaseDeps, updateNotice } from './release.ts';
 
@@ -264,7 +264,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         return 0;
       }
       case 'send':
-        out(cmd.sendMessage(paths, need(args, 0, 'session id'), stdin(), env));
+        out(sendAndFollow(paths, need(args, 0, 'session id'), stdin(), env));
         return 0;
       case 'result':
         out(cmd.result(paths, need(args, 0, 'session id'), env));

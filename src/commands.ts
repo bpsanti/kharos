@@ -9,7 +9,7 @@ import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
 import { activeCount, deadlineAt, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, releaseClosing, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
-import { watchConfig } from './track.ts';
+import { lastPersonMessage, watchConfig } from './track.ts';
 import { addIntent } from './state.ts';
 import { readOutbox } from './events.ts';
 import type { QueueRecord } from './queue.ts';
@@ -267,7 +267,7 @@ export function parseSendOutput(stdout: string): SendResult {
 }
 
 /** Sends a message into the session with the official binary; the answer appears on the next read. */
-export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv): string {
+export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv, at: number = Date.now()): string {
   const s = need(paths, ref);
   if (!s.session_id) throw new CommandError(`${s.id} has no session yet (step ${s.step}).`);
   const body = text.trim();
@@ -283,19 +283,27 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
   if (r.error) throw new CommandError(`claude -p --cloud failed: ${r.error.message}`);
   const res = parseSendOutput(r.stdout || r.stderr || '');
   if (!res.ok) throw new CommandError(`not sent: ${res.error}`);
-  updateRegistry(paths, (reg) => {
+  const now = new Date(at).toISOString();
+  const ended = updateRegistry(paths, (reg) => {
     const cur = reg.sessions[s.id];
-    if (!cur) return;
-    if (cur.step === 'closed') return;
+    if (!cur || cur.step === 'closed') return null;
+    const was = cur.state;
     // A message wakes a session that had stopped; follow it again.
-    if (TERMINAL_STATES.has(cur.state) || cur.state === 'waiting_answer') {
+    if (TERMINAL_STATES.has(was) || was === 'waiting_answer') {
       cur.state = 'running';
-      cur.state_since = new Date().toISOString();
+      cur.state_since = now;
       cur.pending_state = null;
       cur.last_notice = null;
     }
+    if (!TERMINAL_STATES.has(was)) return null;
+    // The log shows the old end until the message reaches it: a read before that does not end the session again.
+    cur.reopened = { at: now, after: lastPersonMessage(readStoredEvents(logPath(paths, cur.id)))?.key ?? null };
+    cur.archived_at = null;
+    cur.end_probe_due = null;
+    return { was, used: activeCount(reg, at) };
   });
   const lines = [`sent to ${s.id}; its reply shows on the next read.`];
+  if (ended) lines.push(`It had ${ended.was.replace(/_/g, ' ')}, and runs again: it holds a watch.max_open slot until it ends again (${ended.used} of ${watchConfig(paths).max_open} in use).`);
   if (s.state === 'waiting_permission') lines.push(`It is waiting on a permission request, which a message does not answer: open ${s.url}`);
   return lines.join('\n');
 }

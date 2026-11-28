@@ -8,7 +8,7 @@ import { buildEvent, enqueue, transition, type KharosEvent } from './events.ts';
 import type { LogEvent, LogPage, MergeResult } from './logparse.ts';
 import type { Paths } from './paths.ts';
 import type { LogHeader } from './remote.ts';
-import { deadlineAt, releaseClosing, startedAt, type Session } from './registry.ts';
+import { deadlineAt, releaseClosing, startedAt, TERMINAL_STATES, type Session } from './registry.ts';
 import { readAccountPolicy } from './org-confirmations.ts';
 import type { AskRules } from './permission-request.ts';
 
@@ -42,6 +42,34 @@ export function sinceLastUser(events: readonly LogEvent[]): LogEvent[] {
     if (e.kind === 'user' && !isSystemUser(e)) last = i;
   });
   return events.slice(last + 1);
+}
+
+/** The newest message from a person in these events: a message sent now comes after it. */
+export function lastPersonMessage(events: readonly LogEvent[]): LogEvent | undefined {
+  return events.findLast((e) => e.kind === 'user' && !isSystemUser(e));
+}
+
+/** How long a read that still finds the old end of a reopened session waits for the message to show in its log. */
+export const REOPEN_SHOW_MS = 5 * 60_000;
+
+const hhmm = (t: number) => new Date(t).toISOString().slice(11, 16);
+
+/**
+ * The verdict of a read of a session that a message reopened after its end. Until the log shows a message
+ * from a person newer than the ones it had at the send, the end it shows is the one before the message,
+ * so the session runs on, and its follower with it. Once the log shows one, or REOPEN_SHOW_MS after the
+ * send, the verdict stands, and the reopening is over.
+ */
+function reopenedVerdict(s: Session, events: readonly LogEvent[], verdict: Verdict, now: number): Verdict {
+  const r = s.reopened;
+  if (!r) return verdict;
+  const sentAt = Date.parse(r.at);
+  const shown = (lastPersonMessage(events)?.key ?? null) !== r.after;
+  const expired = !(now - sentAt < REOPEN_SHOW_MS);
+  if (shown || expired) s.reopened = null;
+  if (shown) return verdict;
+  if (expired) return TERMINAL_STATES.has(verdict.state) ? { ...verdict, reason: `${verdict.reason}; the message sent at ${hhmm(sentAt)} UTC did not show in its log within ${REOPEN_SHOW_MS / 60_000} min` } : verdict;
+  return { state: 'running', notice: null, reason: 'a message reopened the session after its end, and its log does not show the message yet' };
 }
 
 /** The end mark and the question of the current turn, with their positions in sinceLastUser(). */
@@ -180,7 +208,8 @@ export function applyRead(ctx: TrackCtx, s: Session, merged: MergeResult, header
 
   const watch = watchConfig(ctx.paths);
   const asked = s.end_probe ? { for: s.end_probe.for, at: Date.parse(s.end_probe.at), failed: Boolean(s.end_probe.error) } : null;
-  const verdict = classify({ events, seenStart: s.seen_start === true, startedAt: startedAt(s), deadlineMin: s.deadline_min, overdueRaised: typeof s.overdue_at === 'string', overdueOpen: s.notice?.event === 'session.overdue', now: ctx.now, watch, rules: () => askRulesOf(ctx, s), asked });
+  const read = classify({ events, seenStart: s.seen_start === true, startedAt: startedAt(s), deadlineMin: s.deadline_min, overdueRaised: typeof s.overdue_at === 'string', overdueOpen: s.notice?.event === 'session.overdue', now: ctx.now, watch, rules: () => askRulesOf(ctx, s), asked });
+  const verdict = reopenedVerdict(s, events, read, ctx.now);
   // An older page says nothing new about an open prompt, so it is not the next read that confirms one.
   const emitted = fromCursor && hookMayAnswer(s, verdict) ? [] : settle(ctx, s, verdict, watch);
   const change = emitted.length ? ` Event: ${emitted.map((e) => e.event).join(', ')}.` : '';

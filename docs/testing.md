@@ -43,6 +43,7 @@ What to provoke:
 | Mid-run message | `/kharos:send` while the session works; the reply shows on the next read |
 | End | the session's `KHAROS-DONE` mark, with the pull request |
 | Follower after an answer | answer a question with `/kharos:send`; the next report must be the next change, not the same question |
+| Message after the end | `/kharos:send` to a session that ended; the send starts a follower process, the reply shows in `kharos log --full`, and the next `KHAROS-DONE` frees the slot |
 | Follower after a restart | close the launching Claude Code session while the cloud session runs, open it again, and end a turn: the Stop hook starts a follower process |
 
 A session left waiting on a permission request cannot be answered from the terminal; open its page, or leave it to idle.

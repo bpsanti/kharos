@@ -1,5 +1,5 @@
 ---
-description: Send a message into a running cloud session that kharos follows; the reply shows on the next read.
+description: Send a message into a cloud session that kharos follows, running or ended; the reply shows on the next read.
 disable-model-invocation: true
 argument-hint: '<id> "<message>"'
 allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" send:*)

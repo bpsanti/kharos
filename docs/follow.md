@@ -34,6 +34,10 @@ Your session never answers a question or a prompt by itself.
 
 An answer sent with `/kharos:send` does not wake the follower: the next report is the next real change, such as the end.
 
+A message sent to a session that ended (to ask for a part of its final report again, say) runs it again, and its follower stopped at the end.
+So `kharos send` starts a follower process for it, as the Stop hook does, and that process reads the reply and the next end, which frees the session's slot again ([states.md](states.md#states)).
+A follower that reads the session already, a follower agent about to start again, or a closed session gets none.
+
 ## How `kharos wait` reads
 
 The log of a cloud session can only be read through the `RemoteTrigger` tool (`get_run_log`), and only a model calls a tool.
