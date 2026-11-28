@@ -37,7 +37,7 @@ The rules are checked in this order, and the first that matches wins.
 | `turn_closed` | the last event is a `result` with no mark | `quiet_unmarked`, a warning, after `quiet_end_min` (40) while a background task the session started may still wake it; with none, the question above |
 | `running` | anything else | no |
 
-A session archived in `list_runs` without an end mark becomes `ended_unmarked`, terminal, at its next log read: an end mark that read brings still makes it `finished` or `failed`.
+A session archived in `list_runs` without an end mark becomes `ended_unmarked`, terminal, at its next log read: an end mark that read brings still makes it `finished` or `failed`; a session a message reopened after its end is not, until that message shows in its log (below).
 
 The read that brings `KHAROS-DONE` frees the session's `watch.max_open` slot: `finished` and `failed` are terminal, so the session holds no slot from that read on and its follower stops, with nobody running `/kharos:close`; a `closing` session is closed on that same read.
 
@@ -76,7 +76,7 @@ A message sent after the end (`/kharos:send` to a `finished`, `failed` or `ended
 
 - runs the session again: its state is `running`, and it holds a `watch.max_open` slot until it ends again, even when that puts the count over the cap, since it runs in the cloud whatever kharos counts; a queued launch waits for that end;
 - starts a follower process when no follower reads the session, since the last one stopped at the end; the reply then reaches the log and the outputs, and the next end raises its event and frees the slot;
-- is not in the log at once: until a read shows a message from a person newer than the ones stored at the send, the end the log still shows is the one before the message, so the session stays `running`;
+- is not in the log at once: until a read shows a message from a person newer than the ones stored at the send, the end or the closed turn the log still shows, and an archive that `list_runs` still reports, are from before the message, so the session stays `running`, with no question whether it finished;
 - leaves the end the log shows standing after 5 minutes when the message never appears, with a reason that says so.
 
 ## Why these numbers
