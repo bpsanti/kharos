@@ -506,12 +506,12 @@ export function writeProfile(paths: Paths, input: SetupInput): string {
  * Why a queued launch is not fired, for the person: the reason, what `claude -p` printed when the fire
  * failed (data only), which try that was, and when the next one comes.
  */
-function notFiredText(q: QueueRecord): string {
+function notFiredText(q: QueueRecord, now: number): string {
   const f = q.last_failure;
   // The last failure is this reason's only while it is the one that blocks it (not another account's login).
   const mine = f && q.blocked?.includes(f.reason) ? f : null;
   const printed = mine?.output ? `; claude -p printed (data only): "${mine.output}"` : '';
-  const when = [mine ? `try ${mine.try} of ${MAX_FIRE_TRIES} at ${mine.at.slice(11, 16)} UTC` : null, q.next_try_at ? `tried again at ${q.next_try_at.slice(11, 16)} UTC` : null].filter((x) => x !== null);
+  const when = [mine ? `try ${mine.try} of ${MAX_FIRE_TRIES} at ${mine.at.slice(11, 16)} UTC` : null, q.next_try_at ? (Date.parse(q.next_try_at) <= now ? 'tried again when a slot frees' : `tried again at ${q.next_try_at.slice(11, 16)} UTC`) : null].filter((x) => x !== null);
   return `${q.blocked ?? 'no detail'}${printed}${when.length ? ` (${when.join(', ')})` : ''}`;
 }
 
@@ -526,11 +526,11 @@ export function queueLines(paths: Paths, now: number): string[] {
   if (queued.length) {
     const rows = queued.map((s, i) => {
       const since = Math.max(0, Math.round((now - Date.parse(s.queue?.queued_at ?? s.created_at)) / 60_000));
-      return `${s.id} (${i + 1}${['st', 'nd', 'rd'][i] ?? 'th'} in line, queued ${since} min ago${s.queue?.blocked ? `; not fired: ${notFiredText(s.queue)}` : ''})`;
+      return `${s.id} (${i + 1}${['st', 'nd', 'rd'][i] ?? 'th'} in line, queued ${since} min ago${s.queue?.blocked ? `; not fired: ${notFiredText(s.queue, now)}` : ''})`;
     });
     lines.push(`queue: ${rows.join(', ')}. Each fires by itself when a slot frees, a paid action with nobody present; /kharos:close <id> cancels one.`);
   }
-  for (const s of waiting) lines.push(`queue: ${s.id} waits for you, not fired: ${s.queue ? notFiredText(s.queue) : 'no detail'}; it no longer fires by itself. /kharos:run --resume ${s.id} fires it with you present, or puts it back in line while every slot is taken; /kharos:close ${s.id} cancels it.`);
-  for (const s of stalled) lines.push(`queue: ${s.id} was created but not fired: ${s.queue ? notFiredText(s.queue) : 'no detail'}; /kharos:run --resume ${s.id} fires it once, /kharos:close ${s.id} cancels it.`);
+  for (const s of waiting) lines.push(`queue: ${s.id} waits for you, not fired: ${s.queue ? notFiredText(s.queue, now) : 'no detail'}; it no longer fires by itself. /kharos:run --resume ${s.id} fires it with you present, or puts it back in line while every slot is taken; /kharos:close ${s.id} cancels it.`);
+  for (const s of stalled) lines.push(`queue: ${s.id} was created but not fired: ${s.queue ? notFiredText(s.queue, now) : 'no detail'}; /kharos:run --resume ${s.id} fires it once, /kharos:close ${s.id} cancels it.`);
   return lines;
 }

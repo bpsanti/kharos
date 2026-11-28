@@ -502,12 +502,44 @@ test('queue: a slot that frees while the dispatcher waits for a retry is filled 
       assert.equal(loadRegistry(sb.paths).sessions[third]?.step, 'queued');
       // The second one ends during the wait: its slot is the third's.
       finish(sb, second);
-    }
+    } else if (loadRegistry(sb.paths).sessions[third]?.step === 'open') finish(sb, third);
     await clock.wait(ms);
   };
   await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
   assert.equal(loadRegistry(sb.paths).sessions[third]?.step, 'open');
   assert.ok((firedAt.get(third) ?? Infinity) - start <= 60_000, 'filled within a read of the registry');
+});
+
+test('queue: a retry whose time comes while every slot is taken is fired once a slot frees, by the same dispatcher', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  const second = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 2 * MIN })).id;
+  finish(sb, open);
+  const clock = fakeClock();
+  const start = clock.t;
+  const firedAt = new Map<string, number>();
+  const hooked = hookFire(sb, 1);
+  // The oldest fails once and the second takes the only slot; it ends well after the oldest's retry time.
+  let failedOnce = false;
+  const fire: Fire = async (p, id, env, ms) => {
+    firedAt.set(id, clock.t);
+    if (id !== queued || failedOnce) return hooked(p, id, env, ms);
+    failedOnce = true;
+    return { ok: false, error: 'claude -p exited 1', said: null, denied: [] };
+  };
+  const endsAt = start + RETRY_AFTER_MS + 20 * MIN;
+  let shown = '';
+  const wait = async (ms: number) => {
+    if (clock.t > start + RETRY_AFTER_MS && !shown) shown = list(sb.paths, { all: false, now: clock.t });
+    if (clock.t >= endsAt) finish(sb, second);
+    await clock.wait(ms);
+  };
+  const lines = await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
+  assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'open', 'the retry was not dropped while the slots were full');
+  assert.ok(firedAt.get(queued)! >= endsAt, 'fired once the slot freed');
+  assert.ok(firedAt.get(queued)! - endsAt <= 60_000, 'within a read of the registry');
+  assert.ok(lines.includes('waiting for a free slot to fire again what did not go through'));
+  assert.match(shown, new RegExp(`${queued} \\(1st in line, .*tried again when a slot frees\\)`));
 });
 
 test('queue: kharos list and show say what claude -p printed when a queued fire failed, and when it is tried again', async () => {

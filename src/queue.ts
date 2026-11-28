@@ -256,13 +256,14 @@ function stepOf(paths: Paths, id: string): Session['step'] | null {
 
 /**
  * The earliest retry time of the launches this dispatcher tried and failed that are still the queue's to
- * fire (not closed, resumed or left to the person), or null when it has none to wait for.
+ * fire (not closed, resumed or left to the person), or null when it has none to wait for. A time already
+ * past is one whose launch waits for a free slot.
  */
-function nextRetry(sessions: Session[], failed: ReadonlySet<string>, now: number): number | null {
+function nextRetry(sessions: Session[], failed: ReadonlySet<string>): number | null {
   const due = sessions
     .filter((s) => failed.has(s.id) && s.queue?.next_try_at && (s.step === 'queued' || s.step === 'routine_created') && !leftToPerson(s))
     .map((s) => Date.parse(s.queue?.next_try_at ?? ''))
-    .filter((t) => t > now);
+    .filter((t) => !Number.isNaN(t));
   return due.length ? Math.min(...due) : null;
 }
 
@@ -292,7 +293,7 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
   };
   // The launches this dispatcher fired and that did not go through: it waits for their retry.
   const failed = new Set<string>();
-  let waitingFor: number | null = null;
+  let waitingFor: number | 'slot' | null = null;
   try {
     for (;;) {
       mark();
@@ -300,14 +301,15 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
       const maxOpen = watchConfig(paths).max_open;
       const sessions = Object.values(loadRegistry(paths).sessions);
       if (!nextToFire(sessions, maxOpen, t)) {
-        const due = nextRetry(sessions, failed, t);
+        const due = nextRetry(sessions, failed);
         if (due === null) break;
-        if (due !== waitingFor) {
-          waitingFor = due;
-          say(`waiting until ${new Date(due).toISOString()} to fire again what did not go through`);
+        const forSlot = due <= t;
+        if ((forSlot ? 'slot' : due) !== waitingFor) {
+          waitingFor = forSlot ? 'slot' : due;
+          say(forSlot ? 'waiting for a free slot to fire again what did not go through' : `waiting until ${new Date(due).toISOString()} to fire again what did not go through`);
         }
         // A slot that frees meanwhile is seen at the next read, not after the whole wait.
-        await wait(Math.min(DISPATCH_POLL_MS, due - t));
+        await wait(forSlot ? DISPATCH_POLL_MS : Math.min(DISPATCH_POLL_MS, due - t));
         continue;
       }
       const logged = account();
