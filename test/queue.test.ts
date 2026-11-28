@@ -586,14 +586,20 @@ test('queue: the first fire that does not go through is said at once, with when 
   const { open, queued } = full(sb);
   finish(sb, open);
   const clock = fakeClock();
+  // What the dispatcher handed to delivery: the notices sent, not only queued in the outbox.
+  const sent = new Set<string>();
+  const deliverSeen: typeof noDeliver = async () => {
+    for (const x of readOutbox(sb.paths)) if (x.event.event === 'session.not_fired') sent.add(x.event.reason);
+    return noDeliver();
+  };
   const seen: string[] = [];
   const fire: Fire = async () => {
-    seen.push(readOutbox(sb.paths).filter((x) => x.event.event === 'session.not_fired').map((x) => x.event.reason).join(' | '));
+    seen.push([...sent].join(' | '));
     return { ok: false, error: 'claude -p exited 1', said: null, denied: [] };
   };
-  await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait: clock.wait });
+  await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: deliverSeen, now: clock.now, wait: clock.wait });
   assert.equal(seen[0], '', 'nothing before the first try');
-  assert.match(seen[1] ?? '', /claude -p exited 1.*tried again at \d\d:\d\d UTC/, 'the owner is told after the first failure, before the second try');
+  assert.match(seen[1] ?? '', /claude -p exited 1.*tried again at \d\d:\d\d UTC/, 'the owner is sent the first failure while the dispatcher waits, before the second try');
   const notFired = readOutbox(sb.paths).filter((x) => x.event.event === 'session.not_fired' && x.event.session === queued);
   assert.equal(notFired.length, 2, 'once at the first failure, once when it is left to the person');
 });

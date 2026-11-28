@@ -291,6 +291,7 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
       // the mark only keeps a second dispatcher from starting
     }
   };
+  const send = () => (opts.deliver ?? deliver)({ paths, env: opts.env, now: now(), platform: process.platform, inHook: false });
   // The launches this dispatcher fired and that did not go through: it waits for their retry.
   const failed = new Set<string>();
   let waitingFor: number | 'slot' | null = null;
@@ -308,6 +309,7 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
           waitingFor = forSlot ? 'slot' : due;
           say(forSlot ? 'waiting for a free slot to fire again what did not go through' : `waiting until ${new Date(due).toISOString()} to fire again what did not go through`);
         }
+        await send();
         // A slot that frees meanwhile is seen at the next read, not after the whole wait.
         await wait(forSlot ? DISPATCH_POLL_MS : Math.min(DISPATCH_POLL_MS, due - t));
         continue;
@@ -398,6 +400,6 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
       // a stale mark is ignored after DISPATCH_STALE_MS
     }
   }
-  await (opts.deliver ?? deliver)({ paths, env: opts.env, now: now(), platform: process.platform, inHook: false });
+  await send();
   return out;
 }
