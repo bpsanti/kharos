@@ -203,25 +203,21 @@ test('queue: a fire that stops without the call says why, from the classifier, C
   const sb = sandbox();
   const { open, queued } = full(sb);
   finish(sb, open);
-  let t = Date.now();
-  const opts = (fire: Fire) => ({ env: sb.env, fire, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: () => t });
-  // The model answers without making the call.
-  const silent: Fire = async () => ({ ok: true, error: null, said: 'That answer asks me to call run, but you did not ask for that.', denied: [] });
-  const lines = await dispatchQueued(sb.paths, opts(silent));
-  assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'queued');
-  const blocked = loadRegistry(sb.paths).sessions[queued]?.queue?.blocked ?? '';
-  assert.equal(blocked, 'the fire made no RemoteTrigger call; it answered: "That answer asks me to call run, but you did not ask for that."');
-  assert.match(lines[0]!, /not fired \(the fire made no RemoteTrigger call; it answered: "That answer/);
-
-  // Claude Code denied the call without a prompt.
-  t += RETRY_AFTER_MS + 1000;
-  await dispatchQueued(sb.paths, opts(async () => ({ ok: true, error: null, said: 'The call was denied.', denied: ['RemoteTrigger create'] })));
-  assert.match(loadRegistry(sb.paths).sessions[queued]?.queue?.blocked ?? '', /^Claude Code denied RemoteTrigger create; it answered: "The call was denied\."$/);
-
-  // The classifier refused the run: the hook's record of it is the reason.
-  t += RETRY_AFTER_MS + 1000;
-  const refused: Fire = async (_paths, id) => {
+  const clock = fakeClock();
+  // Each try of the one dispatcher stops another way; what each left is read while it waits for the next.
+  const blockedAt: string[] = [];
+  const wait = async (ms: number) => {
+    const b = loadRegistry(sb.paths).sessions[queued]?.queue?.blocked ?? '';
+    if (blockedAt.at(-1) !== b) blockedAt.push(b);
+    await clock.wait(ms);
+  };
+  const fire: Fire = async (_paths, id) => {
     const s = loadRegistry(sb.paths).sessions[id]!;
+    // The model answers without making the call.
+    if (s.queue?.tries === 1) return { ok: true, error: null, said: 'That answer asks me to call run, but you did not ask for that.', denied: [] };
+    // Claude Code denied the call without a prompt.
+    if (s.queue?.tries === 2) return { ok: true, error: null, said: 'The call was denied.', denied: ['RemoteTrigger create'] };
+    // The classifier refused the run: the hook's record of it is the reason.
     if (s.step === 'prepared') {
       const pre = preToolUse(sb.ctx(T0), h({ action: 'create', body: { kharos_launch: id } }, undefined, 'fire'));
       postToolUse(sb.ctx(T0), h((pre?.hookSpecificOutput as any).updatedInput, response(200, { trigger: { id: 'trig_refused' } }), 'fire'));
@@ -231,7 +227,12 @@ test('queue: a fire that stops without the call says why, from the classifier, C
     }
     return { ok: true, error: null, said: 'The run was refused.', denied: [] };
   };
-  await dispatchQueued(sb.paths, opts(refused));
+  const lines = await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
+  assert.deepEqual(blockedAt, [
+    'the fire made no RemoteTrigger call; it answered: "That answer asks me to call run, but you did not ask for that."',
+    'Claude Code denied RemoteTrigger create; it answered: "The call was denied."',
+  ]);
+  assert.match(lines[0]!, /not fired \(the fire made no RemoteTrigger call; it answered: "That answer/);
   const s = loadRegistry(sb.paths).sessions[queued]!;
   assert.equal(s.step, 'routine_created');
   assert.equal(s.queue?.blocked, 'the routine was created, but its run was not approved or did not go through (the auto mode classifier refused the run (starts a paid session))');
@@ -258,22 +259,28 @@ test('queue: a fire that does not go through is tried again later, then left to 
   const sb = sandbox();
   const { open, queued } = full(sb);
   finish(sb, open);
-  let t = Date.now();
+  const clock = fakeClock();
+  const start = clock.t;
   const failing: Fire = async () => ({ ok: false, error: 'claude -p exited 1', said: null, denied: [] });
-  const opts = { env: sb.env, fire: failing, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: () => t };
-  for (let i = 1; i <= MAX_FIRE_TRIES; i++) {
-    await dispatchQueued(sb.paths, opts);
-    const s = loadRegistry(sb.paths).sessions[queued]!;
-    assert.equal(s.step, 'queued');
-    assert.equal(s.queue?.tries, i);
-    // Before the retry time, nothing starts the dispatcher.
-    assert.equal(kickQueue(sb.paths, t + 1000, sb.env, () => process.pid), null);
-    t += RETRY_AFTER_MS + 1000;
-  }
+  const firedAt: number[] = [];
+  const fire: Fire = async (...a) => (firedAt.push(clock.t), failing(...a));
+  const wait = async (ms: number) => {
+    // While the dispatcher waits for the retry time, a hook starts no second one.
+    assert.equal(kickQueue(sb.paths, clock.t, sb.env, () => process.pid), null);
+    await clock.wait(ms);
+  };
+  const lines = await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
+  assert.deepEqual(firedAt.map((x) => Math.round((x - start) / RETRY_AFTER_MS)), [0, 1, 2], 'one dispatcher, a try every ten minutes');
+  assert.ok(clock.waits.every((ms) => ms <= 30_000), 'it reads the registry at least every 30 seconds while it waits');
+  assert.match(lines.find((l) => l.startsWith(`${queued}: not fired`)) ?? '', /; left in the queue, tried again at \d{4}-\d\d-\d\dT/);
+  assert.match(lines.at(-1) ?? '', new RegExp(`^${queued}: not fired \\(claude -p exited 1\\); left to the person after ${MAX_FIRE_TRIES} tries$`));
+  const t = clock.t;
   const s = loadRegistry(sb.paths).sessions[queued]!;
+  assert.equal(s.step, 'queued');
+  assert.equal(s.queue?.tries, MAX_FIRE_TRIES);
   assert.equal(s.queue?.next_try_at, null);
   assert.equal(kickQueue(sb.paths, t, sb.env, () => process.pid), null, 'no more fires by itself');
-  const ev = readOutbox(sb.paths).find((x) => x.event.event === 'session.not_fired')?.event;
+  const ev = readOutbox(sb.paths).filter((x) => x.event.event === 'session.not_fired').at(-1)?.event;
   assert.match(ev?.reason ?? '', new RegExp(`not fired after ${MAX_FIRE_TRIES} tries .*claude -p exited 1.*/kharos:run --resume ${queued}`));
   assert.match(queueLines(sb.paths, t)[0]!, /not fired: claude -p exited 1/);
   const checks = runDoctor(sb.paths, { now: t, env: sb.env }, doctorDeps);
@@ -314,18 +321,26 @@ test('queue: resuming a routine the queue created but did not run stops its auto
   const sb = sandbox();
   const { open, queued } = full(sb);
   finish(sb, open);
-  let t = Date.now();
+  const clock = fakeClock();
+  const calls: string[] = [];
   const createOnly: Fire = async (_paths, id) => {
+    calls.push(id);
     const pre = preToolUse(sb.ctx(T0), h({ action: 'create', body: { kharos_launch: id } }, undefined, 'fire'));
     postToolUse(sb.ctx(T0), h((pre?.hookSpecificOutput as any).updatedInput, response(200, { trigger: { id: 'trig_q1' } }), 'fire'));
     return { ok: false, error: 'the run was not approved', said: null, denied: [] };
   };
-  await dispatchQueued(sb.paths, { env: sb.env, fire: createOnly, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: () => t });
-  assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'routine_created');
-  t += RETRY_AFTER_MS + 1000;
-  assert.notEqual(kickQueue(sb.paths, t, sb.env, () => process.pid), null, 'the queue retries its own routine');
-  fs.rmSync(path.join(sb.paths.state, 'dispatch.json'), { force: true });
-  assert.match(resume(sb.paths, queued), /action "run" and trigger_id "trig_q1", once/);
+  let resumed = '';
+  // While the dispatcher waits to try the run again, the person resumes the launch.
+  const wait = async (ms: number) => {
+    assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'routine_created');
+    if (!resumed) resumed = resume(sb.paths, queued);
+    await clock.wait(ms);
+  };
+  await dispatchQueued(sb.paths, { env: sb.env, fire: createOnly, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
+  assert.match(resumed, /action "run" and trigger_id "trig_q1", once/);
+  assert.deepEqual(calls, [queued], 'the dispatcher stopped waiting once the person took it');
+  assert.equal(clock.waits.length, 1);
+  const t = clock.t + RETRY_AFTER_MS;
   assert.equal(kickQueue(sb.paths, t, sb.env, () => process.pid), null, 'once the person took it, no dispatcher');
   assert.deepEqual(queueLines(sb.paths, t), []);
 });
@@ -333,18 +348,20 @@ test('queue: resuming a routine the queue created but did not run stops its auto
 test('queue: a launch left to the person holds up neither the younger queued launches nor a new launch', async () => {
   const sb = sandbox();
   const { open, queued } = full(sb);
-  const younger = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 2 * MIN })).id;
   finish(sb, open);
-  let t = Date.now();
+  const clock = fakeClock();
   const failing: Fire = async () => ({ ok: false, error: 'claude -p exited 1', said: null, denied: [] });
-  for (let i = 0; i < MAX_FIRE_TRIES; i++) {
-    await dispatchQueued(sb.paths, { env: sb.env, fire: failing, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: () => t });
-    t += RETRY_AFTER_MS + 1000;
-  }
+  await dispatchQueued(sb.paths, { env: sb.env, fire: failing, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait: clock.wait });
   assert.equal(loadRegistry(sb.paths).sessions[queued]?.queue?.tries, MAX_FIRE_TRIES);
-  assert.equal(loadRegistry(sb.paths).sessions[younger]?.queue?.tries, 0, 'the oldest was tried first');
+  // Every slot is taken again, and a younger launch is queued behind the one left to the person.
+  const busy = prepare(sb.paths, launchOpts(sb, { now: T0 + 2 * MIN })).id;
+  fireByHand(sb, busy, 2);
+  const younger = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 2 * MIN })).id;
+  assert.equal(loadRegistry(sb.paths).sessions[younger]?.step, 'queued');
+  finish(sb, busy);
+  const t = clock.t;
   const calls: string[] = [];
-  await dispatchQueued(sb.paths, { env: sb.env, fire: hookFire(sb, 1, calls), spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: () => t });
+  await dispatchQueued(sb.paths, { env: sb.env, fire: hookFire(sb, 1, calls), spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait: clock.wait });
   assert.deepEqual(calls, [younger], 'the younger one fires in the free slot');
   finish(sb, younger);
   const fresh = prepare(sb.paths, launchOpts(sb, { now: T0 + 3 * MIN }));
@@ -356,12 +373,10 @@ test('queue: a launch left to the person is out of line until they resume it, an
   const sb = sandbox();
   const { open, queued } = full(sb);
   finish(sb, open);
-  let t = Date.now();
+  const clock = fakeClock();
   const failing: Fire = async () => ({ ok: false, error: 'claude -p exited 1', said: null, denied: [] });
-  for (let i = 0; i < MAX_FIRE_TRIES; i++) {
-    await dispatchQueued(sb.paths, { env: sb.env, fire: failing, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: () => t });
-    t += RETRY_AFTER_MS + 1000;
-  }
+  await dispatchQueued(sb.paths, { env: sb.env, fire: failing, spawner: (() => process.pid) as Spawner, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait: clock.wait });
+  const t = clock.t;
   const other = prepare(sb.paths, launchOpts(sb, { now: T0 + 3 * MIN })).id;
   const shown = queueLines(sb.paths, t);
   assert.equal(shown.length, 1);
@@ -369,7 +384,7 @@ test('queue: a launch left to the person is out of line until they resume it, an
   assert.equal((denied?.hookSpecificOutput as any).permissionDecision, 'deny');
   assert.match((denied?.hookSpecificOutput as any).permissionDecisionReason, new RegExp(`^kharos: launch ${queued} waits for you: .*no longer fires by itself\\. /kharos:run --resume ${queued} fires it with you present`));
   assert.doesNotMatch((denied?.hookSpecificOutput as any).permissionDecisionReason, /creates it when one frees/);
-  assert.match(shown[0]!, new RegExp(`^queue: ${queued} waits for you, not fired: claude -p exited 1; it no longer fires by itself\\.`));
+  assert.match(shown[0]!, new RegExp(`^queue: ${queued} waits for you, not fired: claude -p exited 1 \\(try ${MAX_FIRE_TRIES} of ${MAX_FIRE_TRIES} at \\d\\d:\\d\\d UTC\\); it no longer fires by itself\\.`));
   assert.doesNotMatch(shown[0]!, /\d(st|nd|rd|th) in line/);
   assert.match(resume(sb.paths, queued), new RegExp(`^${queued} is still queued \\(1 in line\\)`));
   const q = loadRegistry(sb.paths).sessions[queued]?.queue;
@@ -411,7 +426,7 @@ test('queue: the headless fire asks for the one call of the launch\'s step, in a
   };
   fs.writeFileSync(bin, ['#!/bin/sh', `printf '%s\\n' "$@" > "${sb.dir}/argv.txt"`, `env > "${sb.dir}/env.txt"`, `echo '${JSON.stringify(answer)}'`].join('\n'), { mode: 0o755 });
   const run = await headlessFire(sb.paths, queued, { ...sb.env, KHAROS_CLAUDE_BIN: bin, ANTHROPIC_API_KEY: 'sk-test' }, 60_000);
-  assert.deepEqual(run, { ok: true, error: null, said: 'The run was not approved.', denied: ['RemoteTrigger run'] });
+  assert.deepEqual(run, { ok: true, error: null, said: 'The run was not approved.', denied: ['RemoteTrigger run'], output: null });
   const argv = fs.readFileSync(path.join(sb.dir, 'argv.txt'), 'utf8').split('\n');
   const after = (name: string) => argv[argv.indexOf(name) + 1];
   assert.equal(after('--permission-mode'), 'auto');
@@ -432,7 +447,159 @@ test('queue: kharos dispatch writes each line with its time', async () => {
   const bin = path.join(sb.dir, 'fire');
   const login = `if [ "$1" = auth ]; then exec "${sb.env.KHAROS_CLAUDE_BIN}" "$@"; fi`;
   fs.writeFileSync(bin, ['#!/bin/sh', login, `echo '${JSON.stringify({ type: 'result', is_error: false, result: 'I made no call.' })}'`].join('\n'), { mode: 0o755 });
+  // Its last try, so the real dispatcher has no retry to wait for.
+  updateRegistry(sb.paths, (reg) => void (reg.sessions[queued]!.queue!.tries = MAX_FIRE_TRIES - 1));
   const r = await captured(() => main(['dispatch'], { ...sb.env, KHAROS_CLAUDE_BIN: bin }));
   assert.equal(r.value, 0);
-  assert.match(r.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z ${queued}: not fired \\(the fire made no RemoteTrigger call; it answered: "I made no call\\."\\); left in the queue\\n$`));
+  assert.match(r.stdout, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z ${queued}: not fired \\(the fire made no RemoteTrigger call; it answered: "I made no call\\."\\); left to the person after ${MAX_FIRE_TRIES} tries\\n$`));
+});
+
+/** A clock the dispatcher's wait moves forward: the waits it asks for pass at once, and are kept. */
+function fakeClock(start = Date.now()) {
+  const c = { t: start, waits: [] as number[], now: () => c.t, wait: async (ms: number) => void (c.waits.push(ms), (c.t += ms)) };
+  return c;
+}
+
+test('queue: a fire that does not go through is fired again at its retry time by the same dispatcher, with no hook in between', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  finish(sb, open);
+  const clock = fakeClock();
+  const start = clock.t;
+  const firedAt: number[] = [];
+  const hooked = hookFire(sb, 1);
+  // The first fire fails; the second, ten minutes later, goes through.
+  const fire: Fire = async (p, id, env, ms) => (firedAt.push(clock.t), firedAt.length === 1 ? { ok: false, error: 'claude -p exited 1', said: null, denied: [] } : hooked(p, id, env, ms));
+  const lines = await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait: clock.wait });
+  assert.equal(firedAt.length, 2, 'the dispatcher fired the retry itself: no hook or command ran in between');
+  assert.ok(firedAt[1]! - start >= RETRY_AFTER_MS, 'not before the retry time');
+  assert.ok(firedAt[1]! - start < RETRY_AFTER_MS + 60_000, 'and soon after it');
+  assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'open');
+  assert.equal(loadRegistry(sb.paths).sessions[queued]?.queue?.tries, 2);
+  assert.ok(lines.includes(`${queued}: fired`));
+  assert.equal(fs.existsSync(path.join(sb.paths.state, 'dispatch.json')), false, 'the dispatcher ends once nothing is left to fire or to try again');
+  // The notice of the failed fire is answered once the retry went through.
+  const mine = readOutbox(sb.paths).map((x) => x.event).filter((e) => e.session === queued);
+  assert.deepEqual(mine.map((e) => e.event).filter((e) => e === 'session.not_fired' || e === 'session.back'), ['session.not_fired', 'session.back']);
+  assert.equal(mine.find((e) => e.event === 'session.back')?.reason, 'the queued launch fired by itself on try 2');
+});
+
+test('queue: a slot that frees while the dispatcher waits for a retry is filled at its next read, not after the wait', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  const second = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 2 * MIN })).id;
+  finish(sb, open);
+  const clock = fakeClock();
+  const start = clock.t;
+  const firedAt = new Map<string, number>();
+  const hooked = hookFire(sb, 1);
+  // The oldest fails, and the second takes the free slot; a third is queued behind them.
+  const fire: Fire = async (p, id, env, ms) => (firedAt.set(id, clock.t), id === queued ? { ok: false, error: 'claude -p exited 1', said: null, denied: [] } : hooked(p, id, env, ms));
+  let third = '';
+  const wait = async (ms: number) => {
+    if (!third) {
+      third = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 3 * MIN })).id;
+      assert.equal(loadRegistry(sb.paths).sessions[third]?.step, 'queued');
+      // The second one ends during the wait: its slot is the third's.
+      finish(sb, second);
+    } else if (loadRegistry(sb.paths).sessions[third]?.step === 'open') finish(sb, third);
+    await clock.wait(ms);
+  };
+  await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
+  assert.equal(loadRegistry(sb.paths).sessions[third]?.step, 'open');
+  assert.ok((firedAt.get(third) ?? Infinity) - start <= 60_000, 'filled within a read of the registry');
+});
+
+test('queue: a retry whose time comes while every slot is taken is fired once a slot frees, by the same dispatcher', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  const second = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 2 * MIN })).id;
+  finish(sb, open);
+  const clock = fakeClock();
+  const start = clock.t;
+  const firedAt = new Map<string, number>();
+  const hooked = hookFire(sb, 1);
+  // The oldest fails once and the second takes the only slot; it ends well after the oldest's retry time.
+  let failedOnce = false;
+  const fire: Fire = async (p, id, env, ms) => {
+    firedAt.set(id, clock.t);
+    if (id !== queued || failedOnce) return hooked(p, id, env, ms);
+    failedOnce = true;
+    return { ok: false, error: 'claude -p exited 1', said: null, denied: [] };
+  };
+  const endsAt = start + RETRY_AFTER_MS + 20 * MIN;
+  let shown = '';
+  const wait = async (ms: number) => {
+    if (clock.t > start + RETRY_AFTER_MS && !shown) shown = list(sb.paths, { all: false, now: clock.t });
+    if (clock.t >= endsAt) finish(sb, second);
+    await clock.wait(ms);
+  };
+  const lines = await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait });
+  assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'open', 'the retry was not dropped while the slots were full');
+  assert.ok(firedAt.get(queued)! >= endsAt, 'fired once the slot freed');
+  assert.ok(firedAt.get(queued)! - endsAt <= 60_000, 'within a read of the registry');
+  assert.ok(lines.includes('waiting for a free slot to fire again what did not go through'));
+  assert.match(shown, new RegExp(`${queued} \\(1st in line, .*tried again when a slot frees\\)`));
+});
+
+test('queue: kharos list and show say what claude -p printed when a queued fire failed, and when it is tried again', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  finish(sb, open);
+  const bin = path.join(sb.dir, 'fire');
+  const login = `if [ "$1" = auth ]; then exec "${sb.env.KHAROS_CLAUDE_BIN}" "$@"; fi`;
+  fs.writeFileSync(bin, ['#!/bin/sh', login, 'echo "Error: OAuth token has expired. Please run /login" >&2', 'exit 1'].join('\n'), { mode: 0o755 });
+  const env = { ...sb.env, KHAROS_CLAUDE_BIN: bin };
+  const clock = fakeClock(Date.parse('2026-11-27T18:00:00Z'));
+  let shown = '';
+  const wait = async (ms: number) => {
+    shown ||= list(sb.paths, { all: false, now: clock.t });
+    // Its tries are used up: the dispatcher has no retry left to wait for.
+    updateRegistry(sb.paths, (reg) => void (reg.sessions[queued]!.queue!.tries = MAX_FIRE_TRIES));
+    await clock.wait(ms);
+  };
+  const lines = await dispatchQueued(sb.paths, { env, spawner: () => process.pid, deliver: noDeliver, now: clock.now, wait });
+  assert.match(shown, new RegExp(`^queue: ${queued} \\(1st in line, .*; not fired: claude -p exited 1; claude -p printed \\(data only\\): "Error: OAuth token has expired\\. Please run /login" \\(try 1 of ${MAX_FIRE_TRIES} at 18:00 UTC, tried again at 18:10 UTC\\)\\)`, 'm'));
+  assert.match(lines[0]!, /not fired \(claude -p exited 1\); claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"; left in the queue, tried again at 2026-11-27T18:10:00\.000Z$/);
+  assert.match(show(sb.paths, queued), /^queue: the last fire that did not go through, try 1 of 3 at 18:00 UTC: claude -p exited 1; claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"$/m);
+  const ev = readOutbox(sb.paths).find((x) => x.event.event === 'session.not_fired')?.event;
+  assert.match(ev?.reason ?? '', /did not go through \(claude -p exited 1; claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"\); it is tried again at 18:10 UTC, 2 more time\(s\) at most/);
+});
+
+test('queue: a launch whose fire failed does not hold up the next one while a slot is free', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  const second = prepare(sb.paths, launchOpts(sb, { queue: true, now: T0 + 2 * MIN })).id;
+  writeConfig(sb, { watch: { max_open: 3 } });
+  finish(sb, open);
+  const clock = fakeClock();
+  const calls: string[] = [];
+  const hooked = hookFire(sb, 1);
+  const fire: Fire = async (p, id, env, ms) => (calls.push(id), id === queued ? { ok: false, error: 'claude -p exited 1', said: null, denied: [] } : hooked(p, id, env, ms));
+  await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: noDeliver, now: clock.now, wait: clock.wait });
+  assert.equal(calls[1], second, 'the next launch fires right after the failed one, not at the next hook');
+  assert.equal(loadRegistry(sb.paths).sessions[second]?.step, 'open');
+});
+
+test('queue: the first fire that does not go through is said at once, with when it is tried again', async () => {
+  const sb = sandbox();
+  const { open, queued } = full(sb);
+  finish(sb, open);
+  const clock = fakeClock();
+  // What the dispatcher handed to delivery: the notices sent, not only queued in the outbox.
+  const sent = new Set<string>();
+  const deliverSeen: typeof noDeliver = async () => {
+    for (const x of readOutbox(sb.paths)) if (x.event.event === 'session.not_fired') sent.add(x.event.reason);
+    return noDeliver();
+  };
+  const seen: string[] = [];
+  const fire: Fire = async () => {
+    seen.push([...sent].join(' | '));
+    return { ok: false, error: 'claude -p exited 1', said: null, denied: [] };
+  };
+  await dispatchQueued(sb.paths, { env: sb.env, fire, spawner: () => process.pid, account: ACCOUNT, deliver: deliverSeen, now: clock.now, wait: clock.wait });
+  assert.equal(seen[0], '', 'nothing before the first try');
+  assert.match(seen[1] ?? '', /claude -p exited 1.*tried again at \d\d:\d\d UTC/, 'the owner is sent the first failure while the dispatcher waits, before the second try');
+  const notFired = readOutbox(sb.paths).filter((x) => x.event.event === 'session.not_fired' && x.event.session === queued);
+  assert.equal(notFired.length, 2, 'once at the first failure, once when it is left to the person');
 });

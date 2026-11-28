@@ -27,6 +27,13 @@
   Each step is now a headless Claude Code of its own, whose user message names the one call: the `create`, then the `run`, in the same try.
 - A queued fire that does not go through now says why: the error, the auto mode classifier's refusal, a call Claude Code denied, or what the model answered instead of the call.
   Each line of `logs/dispatch.log` now starts with its time.
+- A queued fire that does not go through is now tried again 10 minutes later by itself.
+  The dispatcher used to end after a failed fire, and only a later hook or command started it again, so a launch could stay queued with nobody told when no Claude Code ran on the machine.
+  The dispatcher now stays running for the retries of the fires it tried, reads the registry every 30 seconds while it waits, and ends once nothing is left to fire or to try again.
+  A retry whose time comes while every slot is taken waits for a free slot in the same dispatcher, and `kharos list` then says it is tried again when a slot frees.
+- A launch whose fire failed no longer holds up the queued launches behind it: the dispatcher goes on with the next one that fits in a free slot.
+- The first fire that does not go through now sends `session.not_fired` at once, with the reason and the retry time, instead of only after the third; `session.back` follows when a later try goes through.
+- `kharos list`, `logs/dispatch.log` and `session.not_fired` now include the end of what `claude -p` printed when it failed, and `kharos list` says which try it was and when the next one comes; `kharos show <id>` keeps the last failure after the launch opens.
 
 ## 0.3.1
 
