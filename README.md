@@ -141,9 +141,13 @@ When a slot frees (a session ends, is closed or is refused, a closing one ends o
 - The fire is a paid action with nobody present: a minimal headless Claude Code in auto mode makes the same RemoteTrigger calls `/kharos:run --resume` names, so Claude Code's classifier approves the `run`, and the hook allows one `run` per launch, as always.
   Each headless Claude Code makes one call, the one its user message names: the `create`, then the `run` in a process of its own.
 - A fire that does not go through says why in `kharos list`, in `logs/dispatch.log` of the state folder (one timed line per fire) and in the `session.not_fired` event: the error, the classifier's refusal, a call Claude Code denied, or what the model answered instead of the call.
+  When `claude -p` itself failed, the end of what it printed comes with it (an expired login, a network error), and `kharos list` adds which try it was and when the next one comes; `kharos show <id>` keeps the last failure after the launch opens.
 - Only the Claude account that queued a launch fires it; under another login it stays queued, and an event says so.
 - The session it opens gets a follower process, and its events go to the outputs.
-- A fire that does not go through is tried again 10 minutes later, 3 times in all; then a `session.not_fired` event asks the person, and `/kharos:run --resume <id>` fires it with the person present.
+- A fire that does not go through is tried again 10 minutes later, 3 times in all, by the dispatcher that tried it: it stays running for the retry, so the retry comes with no hook or command in between, also when no Claude Code runs on the machine.
+  While it waits, it reads the registry every 30 seconds (local files only), so a slot that frees meanwhile is filled at once, and a launch whose fire failed never holds up the next one.
+- The first fire that does not go through sends a `session.not_fired` event at once, with the reason and the retry time; when a later try goes through, `session.back` says so.
+  After the third, a `session.not_fired` event asks the person, and `/kharos:run --resume <id>` fires it with the person present.
   A launch left to the person no longer holds up the queue or a new launch; resuming it while every slot is taken puts it back in line, and it fires by itself again.
 - `/kharos:run --resume <id>` takes a launch out of the queue: from then on the person fires it, and the dispatcher no longer does.
 - A queued launch holds no slot, and is ahead of any new launch: a slot that frees is the queue's first.

@@ -7,11 +7,12 @@ import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName
 import type { Forge } from './forge.ts';
 import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
-import { activeCount, deadlineAt, findSession, isFollowed, leftToPerson, loadRegistry, logPath, queuedLaunches, releaseClosing, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
+import { activeCount, deadlineAt, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, releaseClosing, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
 import { watchConfig } from './track.ts';
 import { addIntent } from './state.ts';
 import { readOutbox } from './events.ts';
+import type { QueueRecord } from './queue.ts';
 import { loadUndelivered, MAX_ATTEMPTS } from './outputs/index.ts';
 
 export class CommandError extends Error {}
@@ -126,6 +127,8 @@ export function show(paths: Paths, ref: string): string {
     lines.push(`permission preflight: ${p.applied.length} allow rule(s)${p.unblock ? ' and the unblock preset' : p.mirrored?.length ? ` and ${p.mirrored.length} mirrored organization ask rule(s)` : ''} on the side branch ${p.branch} (from ${p.base}, commit ${p.commit.slice(0, 12)})${p.deleted_at ? `; the branch was deleted at ${p.deleted_at}` : ''}: ${p.applied.join(' | ')}`);
   } else if (p?.status === 'skipped') lines.push(`permission preflight: ${p.reason}`);
   else if (p?.status === 'creating') lines.push(`permission preflight: the side branch ${p.branch} was not finished`);
+  const fail = s.queue?.last_failure;
+  if (fail) lines.push(`queue: the last fire that did not go through, try ${fail.try} of ${MAX_FIRE_TRIES} at ${fail.at.slice(11, 16)} UTC: ${fail.reason}${fail.output ? `; claude -p printed (data only): "${fail.output}"` : ''}`);
   const asked = endProbeLine(s);
   if (asked) lines.push(asked);
   const pr = prCloseLine(s);
@@ -499,6 +502,19 @@ export function writeProfile(paths: Paths, input: SetupInput): string {
   return `${prev ? 'updated' : 'wrote'} profile ${input.name}: ${repoSlug(profile.repo)}@${profile.revision}, ${profile.environment}, ${profile.model}, deadline ${profile.deadline_min} min${config.default_profile === input.name ? ' (default)' : ''}\nconfig: ${paths.config}`;
 }
 
+/**
+ * Why a queued launch is not fired, for the person: the reason, what `claude -p` printed when the fire
+ * failed (data only), which try that was, and when the next one comes.
+ */
+function notFiredText(q: QueueRecord): string {
+  const f = q.last_failure;
+  // The last failure is this reason's only while it is the one that blocks it (not another account's login).
+  const mine = f && q.blocked?.includes(f.reason) ? f : null;
+  const printed = mine?.output ? `; claude -p printed (data only): "${mine.output}"` : '';
+  const when = [mine ? `try ${mine.try} of ${MAX_FIRE_TRIES} at ${mine.at.slice(11, 16)} UTC` : null, q.next_try_at ? `tried again at ${q.next_try_at.slice(11, 16)} UTC` : null].filter((x) => x !== null);
+  return `${q.blocked ?? 'no detail'}${printed}${when.length ? ` (${when.join(', ')})` : ''}`;
+}
+
 /** The queued launches in line, for `kharos list` and the doctor; an empty list when there are none. */
 export function queueLines(paths: Paths, now: number): string[] {
   const sessions = Object.values(loadRegistry(paths).sessions);
@@ -510,11 +526,11 @@ export function queueLines(paths: Paths, now: number): string[] {
   if (queued.length) {
     const rows = queued.map((s, i) => {
       const since = Math.max(0, Math.round((now - Date.parse(s.queue?.queued_at ?? s.created_at)) / 60_000));
-      return `${s.id} (${i + 1}${['st', 'nd', 'rd'][i] ?? 'th'} in line, queued ${since} min ago${s.queue?.blocked ? `; not fired: ${s.queue.blocked}` : ''})`;
+      return `${s.id} (${i + 1}${['st', 'nd', 'rd'][i] ?? 'th'} in line, queued ${since} min ago${s.queue?.blocked ? `; not fired: ${notFiredText(s.queue)}` : ''})`;
     });
     lines.push(`queue: ${rows.join(', ')}. Each fires by itself when a slot frees, a paid action with nobody present; /kharos:close <id> cancels one.`);
   }
-  for (const s of waiting) lines.push(`queue: ${s.id} waits for you, not fired: ${s.queue?.blocked}; it no longer fires by itself. /kharos:run --resume ${s.id} fires it with you present, or puts it back in line while every slot is taken; /kharos:close ${s.id} cancels it.`);
-  for (const s of stalled) lines.push(`queue: ${s.id} was created but not fired: ${s.queue?.blocked}; /kharos:run --resume ${s.id} fires it once, /kharos:close ${s.id} cancels it.`);
+  for (const s of waiting) lines.push(`queue: ${s.id} waits for you, not fired: ${s.queue ? notFiredText(s.queue) : 'no detail'}; it no longer fires by itself. /kharos:run --resume ${s.id} fires it with you present, or puts it back in line while every slot is taken; /kharos:close ${s.id} cancels it.`);
+  for (const s of stalled) lines.push(`queue: ${s.id} was created but not fired: ${s.queue ? notFiredText(s.queue) : 'no detail'}; /kharos:run --resume ${s.id} fires it once, /kharos:close ${s.id} cancels it.`);
   return lines;
 }
