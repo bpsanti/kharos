@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { test } from 'node:test';
+import { readAuthStatus } from '../src/account.ts';
+import { close, sendMessage } from '../src/commands.ts';
+import { readOutbox } from '../src/events.ts';
+import { followLoop, health, sendAndFollow, type Spawner } from '../src/follow.ts';
+import { postToolUse, preToolUse, type HookInput } from '../src/hook.ts';
+import { prepare } from '../src/launch.ts';
+import { followerReport, liveFollowers, takeLease } from '../src/lease.ts';
+import { activeCount, loadRegistry } from '../src/registry.ts';
+import { REOPEN_SHOW_MS } from '../src/track.ts';
+import { acknowledge, type Reader, type WaitOutcome } from '../src/wait.ts';
+import { fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+
+const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
+const TRIG = 'trig_01TESTROUTINEAAAAAAAAAAA';
+const MIN = 60_000;
+const at = (iso: string) => Date.parse(iso);
+
+function h(ti: Record<string, unknown>, tool_response?: unknown, session = 'launcher'): HookInput {
+  return { hook_event_name: tool_response === undefined ? 'PreToolUse' : 'PostToolUse', session_id: session, tool_name: 'RemoteTrigger', tool_input: ti, tool_response };
+}
+
+/** The fixture's log: a session that ends with KHAROS-DONE at 19:03:24. */
+const ENDED = fixture('log-question-background-done.txt');
+
+/** A session that ended, as its follower left it: the end read, and its alert handed on. */
+function endedOne(sb: Sandbox): string {
+  writeConfig(sb);
+  const id = prepare(sb.paths, { instruction: 'Fix the typo.', claude_session: 'launcher', now: T0, env: sb.env, heads: () => HEADS_OK }).id;
+  const pre = preToolUse(sb.ctx(T0), h({ action: 'create', body: { kharos_launch: id } }));
+  postToolUse(sb.ctx(T0), h((pre?.hookSpecificOutput as any).updatedInput, response(200, { trigger: { id: TRIG } })));
+  preToolUse(sb.ctx(T0), h({ action: 'run', trigger_id: TRIG }));
+  postToolUse(sb.ctx(T0), h({ action: 'run', trigger_id: TRIG }, response(200, { session_id: SID })));
+  read(sb, at('2026-11-25T19:05:00Z'), ENDED);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'finished');
+  acknowledge(sb.paths, { id, alerts: s.unacked } as WaitOutcome, 'shell', at('2026-11-25T19:05:00Z'));
+  assert.equal(activeCount(loadRegistry(sb.paths), at('2026-11-25T19:05:00Z')), 0);
+  return id;
+}
+
+function read(sb: Sandbox, now: number, page: string): void {
+  postToolUse(sb.ctx(now), h({ action: 'get_run_log', session_id: SID }, response(200, { session_id: SID, next_cursor: null }, page), 'reader'));
+}
+
+/** A reader that serves the page `log` gives at the time of the read. */
+function reader(sb: Sandbox, log: (now: number) => string): Reader {
+  return async (_paths, rs, _env, now) => {
+    for (const r of rs) {
+      if (r.action === 'get_run_log') read(sb, now, log(now));
+      else postToolUse(sb.ctx(now), h({ action: 'list_runs', ...r.params }, response(200, { data: [{ id: SID, status: 'running' }] }), 'reader'));
+    }
+    return { ok: true, cost_usd: 0.0002 * rs.length, error: null };
+  };
+}
+
+const account = () => readAuthStatus(sandbox().env)?.account ?? null;
+
+// The person asks for the report again at 19:10:00; the log shows the message only from 19:10:40 on.
+const ASKED = '[2026-11-25T19:10:00.100000Z] user: Send part 1 of your final report again.\n[2026-11-25T19:10:00.300000Z] init: model=claude-sonnet-5-5 cwd=/home/user\n';
+const REPLY =
+  '[2026-11-25T19:10:05.200000Z] assistant: KHAROS-PART 1/1 BANANA AVOCADO, the whole report.\n' +
+  '[2026-11-25T19:10:06.400000Z] assistant: KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"report sent again"}\n' +
+  '[2026-11-25T19:10:06.500000Z] result: success is_error=false turns=1 duration=6s — KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"report sent again"}\n';
+
+test('send: a message to an ended session starts a follower, which reads the reply and the next end, and the slot frees again', async () => {
+  const sb = sandbox();
+  const id = endedOne(sb);
+  const calls: string[][] = [];
+  // The spawned process gets the lease under its pid: this test's own process, so it counts as live.
+  const spawner: Spawner = (args) => (calls.push(args), process.pid);
+  const sentAt = at('2026-11-25T19:10:00Z');
+
+  const out = sendAndFollow(sb.paths, id, 'Send part 1 of your final report again.', sb.env, spawner, () => sentAt);
+  assert.equal(fs.readFileSync(`${sb.dir}/sent.txt`, 'utf8'), 'Send part 1 of your final report again.');
+  assert.match(out, /^sent to k-0001; its reply shows on the next read\.$/m);
+  assert.match(out, /^It had finished, and runs again: it holds a watch\.max_open slot until it ends again \(1 of 10 in use\)\.$/m);
+  assert.match(out, /^No follower read k-0001, so a follower process reads it now \(pid \d+\) until it ends, and writes each change to .*k-0001\.follower\.log\.$/m);
+  assert.deepEqual(calls, [['follow', id]]);
+  assert.deepEqual(followerReport(sb.paths, sentAt).map((f) => [f.id, f.kind]), [[id, 'shell']]);
+  assert.equal(health(sb.paths, sentAt).ok, true, 'the reopened session counts as followed');
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'running');
+
+  // The follower's loop, on a fake clock, with reads that see the message only 40 s after it was sent.
+  let t = sentAt + 1_000;
+  const log = (now: number) => (now < at('2026-11-25T19:10:40Z') ? ENDED : ENDED + ASKED + REPLY);
+  const lines: WaitOutcome[] = [];
+  const code = await followLoop(sb.paths, {
+    id,
+    env: sb.env,
+    write: (line) => lines.push(JSON.parse(line) as WaitOutcome),
+    waitOptions: {
+      now: () => t,
+      sleep: async (ms) => {
+        t += ms;
+      },
+      read: async (p, r, e, n, ms) => {
+        t += 4_000;
+        return reader(sb, log)(p, r, e, n + 4_000, ms);
+      },
+      account,
+    },
+    sleep: async () => {},
+    deliver: async () => ({ sent: 0, failed: 0, gaveUp: [], skipped: false, configError: null }),
+  });
+  assert.equal(code, 0);
+  const end = lines.at(-1)!;
+  assert.equal(end.key, 'end:finished');
+  assert.deepEqual(end.result, { status: 'ok', pr: null, branch: null, summary: 'report sent again' });
+  assert.equal(lines.length, 1, 'the reads before the message showed changed nothing');
+  assert.ok(t >= at('2026-11-25T19:10:40Z'), 'the follower read on until the log showed the reply');
+
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'finished');
+  assert.equal(s.reopened, null);
+  assert.equal(activeCount(loadRegistry(sb.paths), t), 0, 'the next end frees the slot again');
+  assert.equal(liveFollowers(sb.paths, t).size, 0, 'the follower gave the lease back at the end');
+  // One end for each turn that ended, none for a read that still showed the old end.
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished', 'session.finished']);
+});
+
+test('send: a read that still finds the old end keeps a reopened session running, for at most 5 minutes', () => {
+  const sb = sandbox();
+  const id = endedOne(sb);
+  const sentAt = at('2026-11-25T19:10:00Z');
+  sendMessage(sb.paths, id, 'Send part 1 of your final report again.', sb.env, sentAt);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.reopened?.at, new Date(sentAt).toISOString());
+
+  read(sb, sentAt + MIN, ENDED);
+  let s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'running');
+  assert.ok(s.reopened, 'still waiting for the message');
+  assert.equal(activeCount(loadRegistry(sb.paths), sentAt + MIN), 1);
+
+  // The message never shows: once REOPEN_SHOW_MS has passed, the end the log shows stands, with the reason.
+  read(sb, sentAt + REOPEN_SHOW_MS + 1_000, ENDED);
+  s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'finished');
+  assert.equal(s.reopened, null);
+  const last = readOutbox(sb.paths).at(-1)!.event;
+  assert.equal(last.event, 'session.finished');
+  assert.equal(last.reason, 'the session wrote its end mark; the message sent at 19:10 UTC did not show in its log within 5 min');
+  assert.equal(activeCount(loadRegistry(sb.paths), sentAt + REOPEN_SHOW_MS + 1_000), 0);
+});
+
+test('send: the message showing in the log ends the reopening, even before the reply', () => {
+  const sb = sandbox();
+  const id = endedOne(sb);
+  const sentAt = at('2026-11-25T19:10:00Z');
+  sendMessage(sb.paths, id, 'Send part 1 of your final report again.', sb.env, sentAt);
+  read(sb, sentAt + 30_000, ENDED + ASKED);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.reopened, null);
+  assert.notEqual(s.state, 'finished', 'the old end mark is before the message, so it no longer counts');
+});
+
+test('send: an open session that a follower reads, or a closed one, gets no second follower', () => {
+  const sb = sandbox();
+  const id = endedOne(sb);
+  const calls: string[][] = [];
+  const spawner: Spawner = (args) => (calls.push(args), process.pid);
+  const t = at('2026-11-25T19:10:00Z');
+  // A follower agent reads it already.
+  takeLease(sb.paths, id, t, process.pid, 'agent');
+  const out = sendAndFollow(sb.paths, id, 'Send part 1 of your final report again.', sb.env, spawner, () => t);
+  assert.doesNotMatch(out, /follower/);
+  assert.equal(calls.length, 0);
+
+  const other = sandbox();
+  const closed = endedOne(other);
+  close(other.paths, closed, t, null);
+  const said = sendAndFollow(other.paths, closed, 'Hello again.', other.env, spawner, () => t);
+  assert.equal(said, 'sent to k-0001; its reply shows on the next read.');
+  assert.equal(calls.length, 0);
+  assert.equal(loadRegistry(other.paths).sessions[closed]!.step, 'closed');
+});

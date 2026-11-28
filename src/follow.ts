@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CommandError } from './commands.ts';
+import { CommandError, sendMessage } from './commands.ts';
 import { loadConfig, type OutputConfig } from './config.ts';
 import { buildEvent, enqueue } from './events.ts';
 import { claimFollower, followerMayBeStarting, LEASE_STALE_MS, liveFollowers, releaseLease, takeLease } from './lease.ts';
@@ -159,6 +159,23 @@ export function detachFollower(paths: Paths, ref: string, now: number, env: Node
   if ('busy' in r) return `a live follower already reads ${s.id}.`;
   if ('failed' in r) return `${s.id}: the follower process could not be started; run kharos follow ${s.id} in a shell instead.`;
   return `started a follower process for ${s.id} (pid ${r.started}); it reads the session until it ends, and writes each change to ${log}.`;
+}
+
+/**
+ * `kharos send`: sends the message, then starts a follower process when the session is open and nobody
+ * reads it, as after a message that reopened an ended session, whose follower had stopped at the end.
+ * The reply then reaches the log and the outputs, and the session's next end frees its slot again.
+ */
+export function sendAndFollow(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv, spawner: Spawner = detachedSpawner, now: () => number = Date.now): string {
+  const sent = sendMessage(paths, ref, text, env, now());
+  const s = need(paths, ref);
+  const t = now();
+  if (!isFollowed(s) || liveFollowers(paths, t).has(s.id) || followerMayBeStarting(s, t)) return sent;
+  const log = followerLog(paths, s.id);
+  const r = claimFollower(paths, s.id, t, () => spawner(['follow', s.id], log, env));
+  if ('started' in r) return `${sent}\nNo follower read ${s.id}, so a follower process reads it now (pid ${r.started}) until it ends, and writes each change to ${log}.`;
+  if ('failed' in r) return `${sent}\nNo follower reads ${s.id}, and a follower process could not be started: run kharos follow ${s.id} --detach, or its reply and its end go unseen.`;
+  return sent;
 }
 
 function outputLabel(o: OutputConfig, paths: Paths): string {

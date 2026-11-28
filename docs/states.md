@@ -72,6 +72,13 @@ The question whether it finished:
 - ends the session only through its answer: `KHAROS-DONE` is `finished`, work is `running`, and an answer with neither, or none within `unmarked_end_min`, leaves the turn closed with `quiet_unmarked`, holding its slot;
 - leaves such a session to its deadline, when it is closed with `session.deadline_closed` (`terminal`), which carries its last message, on a read after the one that raised the warning, so the warning goes out first.
 
+A message sent after the end (`/kharos:send` to a `finished`, `failed` or `ended_unmarked` session that is not closed):
+
+- runs the session again: its state is `running`, and it holds a `watch.max_open` slot until it ends again, even when that puts the count over the cap, since it runs in the cloud whatever kharos counts; a queued launch waits for that end;
+- starts a follower process when no follower reads the session, since the last one stopped at the end; the reply then reaches the log and the outputs, and the next end raises its event and frees the slot;
+- is not in the log at once: until a read shows a message from a person newer than the ones stored at the send, the end the log still shows is the one before the message, so the session stays `running`;
+- leaves the end the log shows standing after 5 minutes when the message never appears, with a reason that says so.
+
 ## Why these numbers
 
 - A command in the foreground can run up to 10 minutes; gaps of almost 10 minutes with no event are normal, so `silence_min` is 15.

@@ -87,7 +87,7 @@ Set `"update": { "notify": false }` in the configuration to turn the line off.
 | `/kharos:run "<instruction>" [--profile p] [--revision branch] [--model m] [--title t] [--deadline min] [--file path] [--no-push] [--queue]` | Launches one cloud session, records it, and starts its follower in the background; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the footer line that asks the session to push work in progress; `--queue` queues a launch that finds every slot taken |
 | `/kharos:list [--all]` | Lists followed sessions from the local registry, with their followers and the open slots |
 | `/kharos:log <id> [lines]` | Shows the last lines of a session's log |
-| `/kharos:send <id> "<text>"` | Sends a message into the session; the reply shows on the next read |
+| `/kharos:send <id> "<text>"` | Sends a message into the session; the reply shows on the next read. A session that ended runs again: it holds its slot again, and a follower process reads it until it ends again |
 | `/kharos:result <id>` | Shows the end mark, pull request and branch, the final report put together from its numbered parts (or the last message), and how to bring the work here |
 | `/kharos:close <id> [--ask-stop] [--stopped]` | Stops following a session, and shows where to delete its routine; `--ask-stop` first sends the session a request to stop; cancels a queued launch. A session that still runs is `closing` (below) |
 | `/kharos:permissions [on\|off\|state]` | Unblock all: frees every permission prompt kharos can free for this account, in one step, after one confirmation; `off` takes back what it turned on; `state` shows where it stands. It never changes a repository's own files |
@@ -156,6 +156,10 @@ While the registry file cannot be read, every `run`, `list_runs` and `get_run_lo
 
 The instruction gets a short footer: the session ends with a `KHAROS-DONE {...}` line when it is truly finished, or a `KHAROS-QUESTION {...}` line when it needs an answer, sends its final report before the end mark in numbered parts (`KHAROS-PART <i>/<n>`, each a message of its own of at most 1500 characters, since the log keeps about 2000 of each message), and pushes work in progress every 30 minutes.
 `--no-push` leaves that last line out, for work that should reach the remote only when the session decides it is done.
+
+Put everything the session must do with git or GitHub (push a branch, open a pull request) in the launch instruction, not in a later `/kharos:send`.
+A message sent mid-run that changes a rule of the launch, such as asking a session launched with "no commits, no branch" or `--no-push` to push, reads to Claude Code's auto mode classifier as an action the person did not ask for, and it is often refused; the session itself may also treat it as untrusted, since a message that arrives mid-turn can reach the model next to a tool result.
+This is the classifier protecting the launch, not something kharos can change.
 
 ## Following sessions
 

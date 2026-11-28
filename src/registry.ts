@@ -137,6 +137,12 @@ export interface Session {
    * send failed when it did.
    */
   end_probe?: { for: string; at: string; error?: string | null } | null;
+  /**
+   * A message sent into the session after it ended, which runs it again: when it was sent, and the key of
+   * the newest message from a person in the stored log then. Until the log shows a newer one, or
+   * REOPEN_SHOW_MS passes, a read that still finds the old end does not end the session again.
+   */
+  reopened?: { at: string; after: string | null } | null;
   /** When list_runs first showed the session archived; the next log read without an end mark ends it unmarked. */
   archived_at?: string | null;
   /** A closed turn a read found to ask about: the key of its result. The follower that holds the lease sends the question. */
