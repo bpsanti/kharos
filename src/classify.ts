@@ -273,15 +273,18 @@ function markedEnd(marks: Marks, turn: readonly LogEvent[], last: LogEvent): Ver
  * can write a part of its report while it thinks, between two calls; the last message of a turn is visible
  * text. So kharos asks for each part the log does not have in a turn of its own (`askPart`), and the end
  * waits until the report is in. A verdict that is not terminal holds the end
- * meanwhile; the end comes with the reason when kharos stops asking: no answer within unmarked_end_min, a
- * request that could not be sent, a report of more than REPORT_MAX_PARTS parts, or requests used up with
- * a part still missing. Null when there is nothing to collect, so the end stands as it is. The deadline
+ * meanwhile; the end comes with the reason when kharos stops asking: a request that no turn answered within
+ * unmarked_end_min, a turn of the end mark that did not close for unmarked_end_min, a request that could not
+ * be sent, a report of more than REPORT_MAX_PARTS parts, or requests used up with a part still missing.
+ * The requests count from the last message from a person, so an answer that repeats the end mark does not
+ * start the count again. A turn a request opened that stays open is read by the rules below, and the end
+ * waits for it to close. Null when there is nothing to collect, so the end stands as it is. The deadline
  * does not stop it: the work is over, and the report is what it was for.
  */
-function reportCheck(input: ClassifyInput, turn: readonly LogEvent[], doneAt: number, last: LogEvent, end: Verdict | null): Verdict | null {
+function reportCheck(input: ClassifyInput, turn: readonly LogEvent[], last: LogEvent, end: Verdict | null): Verdict | null {
   if (!input.collect) return null;
   const { now, watch } = input;
-  const asks = turn.flatMap((e, i) => (i > doneAt && isReportAsk(e) ? [i] : []));
+  const asks = turn.flatMap((e, i) => (isReportAsk(e) ? [i] : []));
   const lastAsk = asks.at(-1);
   const answering = lastAsk !== undefined && !turn.slice(lastAsk + 1).some((e) => e.kind === 'result');
   // The session went on by itself after its mark: the rules below read it.
@@ -295,7 +298,7 @@ function reportCheck(input: ClassifyInput, turn: readonly LogEvent[], doneAt: nu
   const part = (n: number) => `part ${n}${total === null ? '' : ` of ${total}`}`;
   const incomplete = (why: string): Verdict | null => (own ? { ...own, reason: `${own.reason}; its final report is incomplete in the log: ${why}`, reportGap: why } : null);
 
-  // A turn still open: the one a request started, or the end mark's own before its result shows.
+  // A turn still open: the one a request started (once quiet, the rules below read it), or the end mark's own before its result shows.
   if (last.kind !== 'result') {
     if ((now - last.t) / MIN > watch.unmarked_end_min) return incomplete(`the turn that would bring ${part(next)} did not close for ${watch.unmarked_end_min} min`);
     return { state: 'running', notice: null, reason: answering ? `the session wrote its end mark; kharos asked it for ${part(next)} of its final report` : 'the session wrote its end mark; kharos asks for its final report once the turn closes' };
@@ -325,7 +328,7 @@ export function classify(input: ClassifyInput): Verdict {
   // the end the session marked, held while kharos collects its final report
   const end = markedEnd(marks, turn, last);
   if (marks.done) {
-    const collecting = reportCheck(input, turn, marks.doneAt, last, end);
+    const collecting = reportCheck(input, turn, last, end);
     if (collecting) return collecting;
   }
   if (end) return end;

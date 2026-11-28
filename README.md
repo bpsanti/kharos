@@ -236,7 +236,8 @@ The last message of a turn does show, so kharos collects the report itself, afte
 - A part the log already shows is not asked for again.
 - The deadline does not stop the collection: the work is over, and the report is what it was for.
 
-kharos stops asking, and the session ends with the reason in its event and in `/kharos:result`, when a request brings no answer within `watch.unmarked_end_min` (5 minutes), when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing.
+kharos stops asking, and the session ends with the reason in its event and in `/kharos:result`, when a request brings no turn within `watch.unmarked_end_min` (5 minutes), when the turn of the end mark does not close within it, when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing.
+A turn that a request opened and that stays open is read by the usual rules (`running`, then `silent`), and the end waits for that turn to close.
 `/kharos:result` then shows the parts that came and names the missing ones; the session page has the whole text.
 A session you closed, or one the service archived, is not asked.
 

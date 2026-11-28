@@ -60,10 +60,13 @@ So kharos collects the final report after the end mark, one part per turn, since
 
 kharos stops asking, and the session ends with a `reason` that says the report is incomplete and why, when:
 
-- a request, or the turn it started, brought nothing for `unmarked_end_min` (5);
+- a request brought no turn for `unmarked_end_min` (5);
+- the turn of the end mark did not close for `unmarked_end_min` (5);
 - a request could not be sent three times;
 - the report has more than 100 parts;
-- the requests sent reach one per part and two more, with a part still missing (an answer that came without its part).
+- the requests sent since the last message from a person reach one per part and two more, with a part still missing (an answer that came without its part, or with only the end mark again).
+
+A turn that a request opened and that stays open is read by the usual rules, `running` and then `silent`, and the end waits for that turn to close; kharos then asks again, within the same count.
 
 `/kharos:result` then names the missing parts with that reason, and the follower's end report carries it as `Final report: incomplete in the log (...)`.
 A part the log cut, because the session wrote more than it keeps, is shown as cut and is not asked for again.

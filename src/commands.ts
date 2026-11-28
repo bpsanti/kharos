@@ -317,6 +317,9 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
     cur.reopened = { at: now, after: lastPersonMessage(readStoredEvents(logPath(paths, cur.id)))?.key ?? null };
     cur.archived_at = null;
     cur.end_probe_due = null;
+    cur.report_ask = null;
+    cur.report_due = null;
+    cur.report_gap = null;
     return { was, used: activeCount(reg, at) };
   });
   const lines = [`sent to ${s.id}; its reply shows on the next read.`];

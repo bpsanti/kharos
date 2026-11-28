@@ -28,7 +28,8 @@
   The last message of a turn is visible text, so a part sent as the answer to a request does show.
 - A session now ends, with one `session.finished` or `session.failed`, on the read that brings the last part of its report, not on the read that sees the mark.
   Until then it is `turn_closed` or `running`, keeps its `watch.max_open` slot, shows as `collecting report` in `/kharos:list`, and `kharos show` and `/kharos:result` say which part kharos asked for; a part the log already shows is not asked for again, so a session launched by an earlier kharos is asked only for what is missing.
-- The collection is bounded: kharos stops asking when a request brings no answer within `watch.unmarked_end_min`, when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing.
+- The collection is bounded: kharos stops asking when a request brings no turn within `watch.unmarked_end_min`, when the turn of the end mark does not close within it, when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing; an answer that repeats only the end mark counts as one without its part.
+  A turn that a request opened and that stays open is read by the usual rules (`running`, then `silent`), and the end waits for that turn to close.
   The session then ends with the reason in its event, in the follower's end report (`Final report: incomplete in the log (...)`) and in `/kharos:result`, which names the missing parts.
 - The deadline does not stop the collection, and a session you closed or the service archived is not asked.
 - The footer no longer asks the session to send its report before the end mark: it says that kharos asks for each part after it, and what an answer looks like.

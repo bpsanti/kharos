@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { readAuthStatus } from '../src/account.ts';
 import { footer, reportAsk } from '../src/body.ts';
 import { classify, REPORT_MAX_PARTS, type Verdict } from '../src/classify.ts';
-import { close, CommandError, list, result, show } from '../src/commands.ts';
+import { close, CommandError, list, result, sendMessage, show } from '../src/commands.ts';
 import { DEFAULT_WATCH } from '../src/config.ts';
 import { postToolUse, preToolUse, type HookInput } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
@@ -257,6 +257,41 @@ test('report: a session that answers without its part is asked two more times, t
     'The log the tool returns is incomplete here: part(s) 2, 3 of 3 are not in it. kharos stopped asking for the missing parts: kharos asked 5 times, and part 2 of 3 did not come.',
     'Read the whole report on the session page, https://claude.ai/code/session_01TESTSESSIONAAAAAAAAAAA. kharos asks for the report again when the session ends again: /kharos:send k-0001 "Send your KHAROS-DONE line again."',
   ]);
+});
+
+test('report: a session that answers every request with its end mark again is asked two more times, then ends with what is missing', async () => {
+  const sb = sandbox();
+  openOne(sb);
+  const log = { text: ENDED };
+  const sent: string[] = [];
+  // It writes each part while it thinks, and its visible answer is the KHAROS-DONE line again.
+  const f = follower(sb, T0 + 90_000, () => log.text, (now) => (_p, _i, text) => {
+    sent.push(text);
+    log.text = [log.text, ...partTurn(now() + 2_000, text, DONE)].join('\n');
+  });
+  const o = await f.run();
+  assert.equal(o.key, 'end:finished');
+  // A report of unknown size gets three requests at most: one for part 1, and two for answers without it.
+  assert.deepEqual(sent, [reportAsk(1, null), reportAsk(1, null), reportAsk(1, null)]);
+  assert.deepEqual(
+    ends(sb).map((e) => [e.event, e.reason]),
+    [['session.finished', 'the session wrote its end mark; its final report is incomplete in the log: kharos asked 3 times, and part 1 did not come']],
+  );
+  assert.equal(activeCount(loadRegistry(sb.paths), f.now()), 0);
+});
+
+test('report: a message that reopens a session whose collection ended leaves no request of the old report behind', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  const f = follower(sb, T0 + 90_000, () => ENDED, () => () => {});
+  assert.equal((await f.run()).key, 'end:finished');
+  assert.ok(loadRegistry(sb.paths).sessions[id]!.report_ask, 'the collection sent a request');
+  sendMessage(sb.paths, id, 'Now fix the other typo.', sb.env, f.now() + MIN);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'running');
+  assert.deepEqual([s.report_ask, s.report_due, s.report_gap], [null, null, null]);
+  assert.match(list(sb.paths, { all: false, now: f.now() + MIN }), /^k-0001  running /m);
+  assert.doesNotMatch(show(sb.paths, id), /collects its final report/);
 });
 
 test('report: a request that cannot be sent is sent again, three times at most', async () => {
