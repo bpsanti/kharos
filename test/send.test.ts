@@ -164,6 +164,18 @@ test('send: a reopened session that list_runs saw archived runs on until its log
   assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished']);
 });
 
+test('send: list_runs still showing a reopened session archived does not end it before the message shows', () => {
+  const sb = sandbox();
+  const id = endedOne(sb);
+  const sentAt = at('2026-11-25T19:10:00Z');
+  sendMessage(sb.paths, id, 'Send part 1 of your final report again.', sb.env, sentAt);
+  postToolUse(sb.ctx(sentAt + 30_000), h({ action: 'list_runs', trigger_id: TRIG }, response(200, { data: [{ id: SID, status: 'archived' }] }), 'reader'));
+  read(sb, sentAt + MIN, ENDED);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'running');
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished']);
+});
+
 test('send: a session archived without an end mark, reopened, is not asked about or closed for its old turn before the message shows', () => {
   const sb = sandbox();
   const id = launched(sb);

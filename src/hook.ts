@@ -407,11 +407,11 @@ function applyRuns(ctx: Ctx, s: Session, row: { status: string | null; worker_st
 /**
  * Stores a log page and updates the session; returns the one-line answer for the model. A session list_runs
  * saw archived ends unmarked here when a page of its log was read and still leaves it without an end; a
- * failed or empty read leaves it as it is.
+ * failed or empty read, or a message that reopened it and does not show in its log yet, leaves it as it is.
  */
 function readLogInto(ctx: Ctx, s: Session, r: ReturnType<typeof readToolResponse>, ti: Record<string, unknown>): string {
   const out = readLogPage(ctx, s, r, ti);
-  if (!s.archived_at || s.read_failures > 0 || s.step !== 'open' || TERMINAL_STATES.has(s.state)) return out;
+  if (!s.archived_at || s.reopened || s.read_failures > 0 || s.step !== 'open' || TERMINAL_STATES.has(s.state)) return out;
   settle(ctx, s, { state: 'ended_unmarked', notice: 'ended_unmarked', reason: 'the session was archived without an end mark' });
   return `${out} The session was archived without an end mark.`;
 }
