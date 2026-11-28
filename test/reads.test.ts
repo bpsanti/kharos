@@ -7,7 +7,7 @@ import { health } from '../src/follow.ts';
 import { isFollowed, loadRegistry } from '../src/registry.ts';
 import { readsFor } from '../src/wait.ts';
 import { takeLease } from '../src/lease.ts';
-import { fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { fixture, HEADS_OK, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
 
 const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
 const TRIG = 'trig_01TESTROUTINEAAAAAAAAAAA';
@@ -83,9 +83,15 @@ test('reads: a log read classifies and queues an event', () => {
   const events = readOutbox(sb.paths).map((x) => x.event.event);
   assert.deepEqual(events, ['session.opened', 'session.waiting_answer']);
   assert.equal(readOutbox(sb.paths)[1]?.event.question, 'Which word should I use in the summary?');
+  // The end mark holds the end until the final report is in: the read leaves the request to the follower.
   readLog(sb, Date.parse('2026-11-25T19:04:00Z'), fixture('log-question-background-done.txt'));
+  const held = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([held.state, held.result.status, held.report_due?.part], ['turn_closed', 'ok', 1]);
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event).slice(2), ['session.back']);
+  assert.equal(Object.values(loadRegistry(sb.paths).sessions).filter(isFollowed).length, 1);
+  readLog(sb, Date.parse('2026-11-25T19:04:30Z'), withReport(fixture('log-question-background-done.txt')));
   assert.equal(loadRegistry(sb.paths).sessions[id]?.state, 'finished');
-  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event).slice(2), ['session.finished']);
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event).slice(2), ['session.back', 'session.finished']);
   assert.equal(Object.values(loadRegistry(sb.paths).sessions).filter(isFollowed).length, 0);
 });
 

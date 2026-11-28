@@ -26,13 +26,15 @@ export const PR_STATE_TTL_MS = 5 * MIN;
 /**
  * The session sits idle: its last read shows a closed turn with no end mark, no call left open, no
  * background task that could still wake it, quiet for unmarked_end_min, and no question kharos sent it
- * lately that it may still be answering.
+ * lately that it may still be answering, nor a part of its final report kharos asks it for.
  */
 export function idleForPrClose(s: Session, events: readonly LogEvent[], now: number, watch: WatchConfig): boolean {
   if (s.step !== 'open' || TERMINAL_STATES.has(s.state) || s.state !== 'turn_closed') return false;
   const last = events.at(-1);
   if (!last || last.kind !== 'result' || now - last.t < watch.unmarked_end_min * MIN) return false;
   if (openBackgroundTasks(events, now) > 0) return false;
+  // Its end mark stands and kharos collects its final report: that end is its own.
+  if (s.report_due || s.report_ask?.for === last.key) return false;
   return !(s.end_probe && now - Date.parse(s.end_probe.at) <= watch.unmarked_end_min * MIN);
 }
 

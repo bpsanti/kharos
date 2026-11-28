@@ -23,7 +23,8 @@ How each change reaches you:
 |---|---|---|
 | asks a question (`KHAROS-QUESTION`) | the question, marked as text from the session | answer with `/kharos:send <id> "<answer>"` |
 | waits on a permission prompt | the tool name, a fixed category of why it asks, and the link to the session | answer it on the session page |
-| ends (`KHAROS-DONE`, a failure, or archived) | the state, status, summary, pull request and branch | `/kharos:result <id>` shows how to bring the work here |
+| ends (`KHAROS-DONE` and its final report, a failure, or archived) | the state, status, summary, pull request and branch, and a line when the final report is incomplete in the log | `/kharos:result <id>` shows the report and how to bring the work here |
+| wrote `KHAROS-DONE`, and the log lacks parts of its final report | nothing yet: the follower asks for each missing part, one per turn, and the end is the next change ([states.md](states.md#the-final-report-one-part-per-turn)) | nothing |
 | opened a pull request, every pull request it opened is merged or closed, and it sits idle | that kharos closed it, why, and the pull request (`session.auto_closed`) | nothing: its slot is free |
 | closed its turn without `KHAROS-DONE`, quiet, with nothing left that could wake it | nothing yet: the follower asks the session once whether it finished, and its answer is the next change (the end, or work going on) | nothing; with no answer, the warning below follows |
 | is silent, overdue, looping, at a usage limit, invisible, closed its turn with an error, or gave no end mark when asked | the state, the notice and the link | look at the session |
@@ -34,7 +35,7 @@ Your session never answers a question or a prompt by itself.
 
 An answer sent with `/kharos:send` does not wake the follower: the next report is the next real change, such as the end.
 
-A message sent to a session that ended (to ask for a part of its final report again, say) runs it again, and its follower stopped at the end.
+A message sent to a session that ended (to ask for more work, say) runs it again, and its follower stopped at the end.
 So `kharos send` starts a follower process for it, as the Stop hook does, and that process reads the reply and the next end, which frees the session's slot again ([states.md](states.md#states)).
 A follower that reads the session already, a follower agent about to start again, or a closed session gets none.
 

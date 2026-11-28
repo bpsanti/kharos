@@ -11,7 +11,7 @@ import { followerReport, liveFollowers, takeLease } from '../src/lease.ts';
 import { activeCount, loadRegistry } from '../src/registry.ts';
 import { REOPEN_SHOW_MS } from '../src/track.ts';
 import { acknowledge, type Reader, type WaitOutcome } from '../src/wait.ts';
-import { fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { fixture, HEADS_OK, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
 
 const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
 const TRIG = 'trig_01TESTROUTINEAAAAAAAAAAA';
@@ -22,8 +22,8 @@ function h(ti: Record<string, unknown>, tool_response?: unknown, session = 'laun
   return { hook_event_name: tool_response === undefined ? 'PreToolUse' : 'PostToolUse', session_id: session, tool_name: 'RemoteTrigger', tool_input: ti, tool_response };
 }
 
-/** The fixture's log: a session that ends with KHAROS-DONE at 19:03:24. */
-const ENDED = fixture('log-question-background-done.txt');
+/** The fixture's log: a session that ends with KHAROS-DONE at 19:03:24, then the final report kharos asked for. */
+const ENDED = `${withReport(fixture('log-question-background-done.txt'))}\n`;
 
 /** A session whose run started, with its session id known. */
 function launched(sb: Sandbox): string {
@@ -147,7 +147,7 @@ test('send: a read that still finds the old end keeps a reopened session running
   assert.equal(s.reopened, null);
   const last = readOutbox(sb.paths).at(-1)!.event;
   assert.equal(last.event, 'session.finished');
-  assert.equal(last.reason, 'the session wrote its end mark; the message sent at 19:10 UTC did not show in its log within 5 min');
+  assert.equal(last.reason, 'the session wrote its end mark; kharos collected its final report; the message sent at 19:10 UTC did not show in its log within 5 min');
   assert.equal(activeCount(loadRegistry(sb.paths), sentAt + REOPEN_SHOW_MS + 1_000), 0);
 });
 

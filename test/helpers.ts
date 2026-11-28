@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { reportAsk } from '../src/body.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { Ctx } from '../src/hook.ts';
 import type { RemoteHeads } from '../src/repo.ts';
@@ -94,4 +95,39 @@ export async function captured<T>(fn: () => T | Promise<T>): Promise<{ value: T;
     process.stdout.write = out;
     process.stderr.write = err;
   }
+}
+
+/**
+ * The lines a session's log gains when it answers kharos's request for one part of its final report: the
+ * request, then, after it thought, the part as the only message of a turn. The request shows at `at` ms.
+ */
+export function partTurn(at: number, ask: string, part: string): string[] {
+  const line = (ms: number, text: string) => `[${new Date(at + ms).toISOString()}] ${text}`;
+  return [
+    line(0, `user: ${ask}`),
+    line(1_000, 'init: model=claude-opus-5-5 cwd=/home/user/demo'),
+    line(3_000, 'assistant: [thinking]'),
+    line(6_000, `assistant: ${part}`),
+    line(6_100, `result: success is_error=false turns=1 duration=6s — ${part}`),
+  ];
+}
+
+/**
+ * A send for `kharos wait` on a fake clock: the session answers each request for a part of its final
+ * report with that part of `parts`, two seconds after the request, and says nothing to any other message.
+ */
+export function reportAnswers(log: { text: string }, now: () => number, parts: readonly string[] = ['Done.'], sent: string[] = []) {
+  return (_paths: unknown, _id: string, text: string): void => {
+    sent.push(text);
+    const n = Number(/^kharos: send part (\d+)/.exec(text)?.[1]);
+    if (!n || n > parts.length) return;
+    log.text = [log.text.trimEnd(), ...partTurn(now() + 2_000, text, `KHAROS-PART ${n}/${parts.length} ${parts[n - 1]}`)].join('\n');
+  };
+}
+
+/** A log that ends with the end mark, followed by the one-part final report kharos asked for 5 seconds later. */
+export function withReport(log: string, text = 'Done.'): string {
+  const stamps = [...log.matchAll(/^\[(\d{4}-[^\]]+Z)\]/gm)];
+  const last = Date.parse(stamps.at(-1)?.[1] ?? '');
+  return [log.trimEnd(), ...partTurn(last + 5_000, reportAsk(1, null), `KHAROS-PART 1/1 ${text}`)].join('\n');
 }

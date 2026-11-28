@@ -176,9 +176,10 @@ export interface ReportParts {
 }
 
 /**
- * The numbered parts of the session's final report (`KHAROS-PART i/n` at the start of a message), from
- * every turn, so a part sent again later fills its place. The latest part says how many there are; for
- * each number the latest copy counts. Null when the log has no part.
+ * The numbered parts of a final report (`KHAROS-PART i/n` at the start of a message) in the events given,
+ * which are the ones since the last message from a person: the report belongs to the end mark of that
+ * work, and a part sent again later fills its place. The latest part says how many there are; for each
+ * number the latest copy counts. Null when those events have no part.
  */
 export function reportParts(events: readonly LogEvent[]): ReportParts | null {
   const found = events.filter((e) => e.kind === 'assistant').flatMap((e) => {
