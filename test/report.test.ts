@@ -289,9 +289,28 @@ test('report: a message that reopens a session whose collection ended leaves no 
   sendMessage(sb.paths, id, 'Now fix the other typo.', sb.env, f.now() + MIN);
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'running');
-  assert.deepEqual([s.report_ask, s.report_due, s.report_gap], [null, null, null]);
+  assert.deepEqual([s.report_due, s.report_gap], [null, null]);
   assert.match(list(sb.paths, { all: false, now: f.now() + MIN }), /^k-0001  running /m);
   assert.doesNotMatch(show(sb.paths, id), /collects its final report/);
+});
+
+test('report: a reopened session whose message never shows ends again with its old report gap, and is not asked for a part', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  // The collection asked for part 1, and no answer came within unmarked_end_min.
+  const f = follower(sb, T0 + 90_000, () => ENDED, () => () => {});
+  assert.equal((await f.run()).key, 'end:finished');
+  const t = f.now() + MIN;
+  sendMessage(sb.paths, id, 'Now fix the other typo.', sb.env, t);
+  assert.match(list(sb.paths, { all: false, now: t }), /^k-0001  running /m);
+  // The message never shows in the log: past the reopen window, the old end stands again.
+  const later = t + 5 * MIN + 1_000;
+  postToolUse(sb.ctx(later), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, ENDED), 'reader'));
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'finished');
+  assert.equal(s.report_due, null);
+  assert.equal(activeCount(loadRegistry(sb.paths), later), 0);
+  assert.match(ends(sb).at(-1)!.reason, /^the session wrote its end mark; its final report is incomplete in the log: kharos asked for part 1 at \d\d:\d\d UTC, and no answer came; the message sent at \d\d:\d\d UTC did not show in its log within 5 min$/);
 });
 
 test('report: a request that cannot be sent is sent again, three times at most', async () => {

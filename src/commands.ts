@@ -155,7 +155,7 @@ function endProbeLine(s: Session): string | null {
 
 /** Where the collection of the final report stands, while the session's end waits for it; null when kharos is not collecting. */
 function reportAskLine(s: Session): string | null {
-  if (!s.result.status || s.step !== 'open' || TERMINAL_STATES.has(s.state)) return null;
+  if (!s.result.status || s.step !== 'open' || s.reopened || TERMINAL_STATES.has(s.state)) return null;
   const collects = 'it wrote its end mark, and kharos collects its final report one part per turn';
   const p = s.report_ask;
   const due = s.report_due;
@@ -317,7 +317,6 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
     cur.reopened = { at: now, after: lastPersonMessage(readStoredEvents(logPath(paths, cur.id)))?.key ?? null };
     cur.archived_at = null;
     cur.end_probe_due = null;
-    cur.report_ask = null;
     cur.report_due = null;
     cur.report_gap = null;
     return { was, used: activeCount(reg, at) };
