@@ -64,7 +64,7 @@ function reopenedVerdict(s: Session, events: readonly LogEvent[], verdict: Verdi
   const r = s.reopened;
   if (!r) return verdict;
   const sentAt = Date.parse(r.at);
-  const shown = r.after === null || (lastPersonMessage(events)?.key ?? null) !== r.after;
+  const shown = (lastPersonMessage(events)?.key ?? null) !== r.after;
   const expired = !(now - sentAt < REOPEN_SHOW_MS);
   if (shown || expired) s.reopened = null;
   if (!TERMINAL_STATES.has(verdict.state) || shown) return verdict;

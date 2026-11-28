@@ -295,6 +295,8 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
     if (!TERMINAL_STATES.has(was)) return null;
     // The log shows the old end until the message reaches it: a read before that does not end the session again.
     cur.reopened = { at: now, after: lastPersonMessage(readStoredEvents(logPath(paths, cur.id)))?.key ?? null };
+    cur.archived_at = null;
+    cur.end_probe_due = null;
     return { was, used: activeCount(reg, at) };
   });
   const lines = [`sent to ${s.id}; its reply shows on the next read.`];

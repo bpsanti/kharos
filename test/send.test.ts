@@ -145,6 +145,19 @@ test('send: a read that still finds the old end keeps a reopened session running
   assert.equal(activeCount(loadRegistry(sb.paths), sentAt + REOPEN_SHOW_MS + 1_000), 0);
 });
 
+test('send: a reopened session that list_runs saw archived runs on until its log shows the message', () => {
+  const sb = sandbox();
+  const id = endedOne(sb);
+  postToolUse(sb.ctx(at('2026-11-25T19:08:00Z')), h({ action: 'list_runs', trigger_id: TRIG }, response(200, { data: [{ id: SID, status: 'archived' }] }), 'reader'));
+  assert.ok(loadRegistry(sb.paths).sessions[id]!.archived_at, 'list_runs saw it archived');
+  const sentAt = at('2026-11-25T19:10:00Z');
+  sendMessage(sb.paths, id, 'Send part 1 of your final report again.', sb.env, sentAt);
+  read(sb, sentAt + MIN, ENDED);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'running', 'an archive seen before the message does not end the reopened session');
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished']);
+});
+
 test('send: the message showing in the log ends the reopening, even before the reply', () => {
   const sb = sandbox();
   const id = endedOne(sb);
