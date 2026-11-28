@@ -25,14 +25,20 @@ function h(ti: Record<string, unknown>, tool_response?: unknown, session = 'laun
 /** The fixture's log: a session that ends with KHAROS-DONE at 19:03:24. */
 const ENDED = fixture('log-question-background-done.txt');
 
-/** A session that ended, as its follower left it: the end read, and its alert handed on. */
-function endedOne(sb: Sandbox): string {
+/** A session whose run started, with its session id known. */
+function launched(sb: Sandbox): string {
   writeConfig(sb);
   const id = prepare(sb.paths, { instruction: 'Fix the typo.', claude_session: 'launcher', now: T0, env: sb.env, heads: () => HEADS_OK }).id;
   const pre = preToolUse(sb.ctx(T0), h({ action: 'create', body: { kharos_launch: id } }));
   postToolUse(sb.ctx(T0), h((pre?.hookSpecificOutput as any).updatedInput, response(200, { trigger: { id: TRIG } })));
   preToolUse(sb.ctx(T0), h({ action: 'run', trigger_id: TRIG }));
   postToolUse(sb.ctx(T0), h({ action: 'run', trigger_id: TRIG }, response(200, { session_id: SID })));
+  return id;
+}
+
+/** A session that ended, as its follower left it: the end read, and its alert handed on. */
+function endedOne(sb: Sandbox): string {
+  const id = launched(sb);
   read(sb, at('2026-11-25T19:05:00Z'), ENDED);
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'finished');
@@ -156,6 +162,31 @@ test('send: a reopened session that list_runs saw archived runs on until its log
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'running', 'an archive seen before the message does not end the reopened session');
   assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished']);
+});
+
+test('send: a session archived without an end mark, reopened, is not asked about or closed for its old turn before the message shows', () => {
+  const sb = sandbox();
+  const id = launched(sb);
+  const unmarked =
+    '[2026-11-25T18:57:37.000000Z] user: Fix the typo.\n' +
+    '[2026-11-25T18:57:40.000000Z] init: model=claude-sonnet-5-5 cwd=/home/user\n' +
+    '[2026-11-25T18:58:00.000000Z] assistant: Fixed the typo.\n' +
+    '[2026-11-25T18:58:00.100000Z] result: success is_error=false turns=1 duration=20s — Fixed the typo.\n';
+  postToolUse(sb.ctx(at('2026-11-25T18:59:00Z')), h({ action: 'list_runs', trigger_id: TRIG }, response(200, { data: [{ id: SID, status: 'archived' }] }), 'reader'));
+  read(sb, at('2026-11-25T18:59:01Z'), unmarked);
+  const ended = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(ended.state, 'ended_unmarked');
+  acknowledge(sb.paths, { id, alerts: ended.unacked } as WaitOutcome, 'shell', at('2026-11-25T18:59:01Z'));
+  const before = readOutbox(sb.paths).length;
+
+  const sentAt = at('2026-11-25T19:10:00Z');
+  sendMessage(sb.paths, id, 'Fix the second typo too.', sb.env, sentAt);
+  read(sb, sentAt + MIN, unmarked);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'running');
+  assert.equal(s.step, 'open');
+  assert.equal(s.end_probe_due, null, 'no question about the turn before the message');
+  assert.equal(readOutbox(sb.paths).length, before, 'no alert for the turn before the message');
 });
 
 test('send: the message showing in the log ends the reopening, even before the reply', () => {

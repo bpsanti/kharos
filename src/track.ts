@@ -67,8 +67,8 @@ function reopenedVerdict(s: Session, events: readonly LogEvent[], verdict: Verdi
   const shown = (lastPersonMessage(events)?.key ?? null) !== r.after;
   const expired = !(now - sentAt < REOPEN_SHOW_MS);
   if (shown || expired) s.reopened = null;
-  if (!TERMINAL_STATES.has(verdict.state) || shown) return verdict;
-  if (expired) return { ...verdict, reason: `${verdict.reason}; the message sent at ${hhmm(sentAt)} UTC did not show in its log within ${REOPEN_SHOW_MS / 60_000} min` };
+  if (shown) return verdict;
+  if (expired) return TERMINAL_STATES.has(verdict.state) ? { ...verdict, reason: `${verdict.reason}; the message sent at ${hhmm(sentAt)} UTC did not show in its log within ${REOPEN_SHOW_MS / 60_000} min` } : verdict;
   return { state: 'running', notice: null, reason: 'a message reopened the session after its end, and its log does not show the message yet' };
 }
 
