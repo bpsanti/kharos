@@ -1,7 +1,7 @@
 // What one read changes in a session record: store the result marks, classify, and queue the events.
 
 import { recordHookDecisions } from './approvals.ts';
-import { clean, readDoneMark, readQuestionMark } from './body.ts';
+import { clean, readDoneMark, readQuestionMark, REPORT_ASK_MARK } from './body.ts';
 import { classify, CONFIRM_TWICE, type Verdict } from './classify.ts';
 import { ConfigError, DEFAULT_WATCH, loadConfig, type WatchConfig } from './config.ts';
 import { buildEvent, enqueue, transition, type KharosEvent } from './events.ts';
@@ -27,14 +27,23 @@ const SAID = new Set(['assistant', 'result']);
  */
 const SYSTEM_USER_RE = /^\s*(?:[A-Z][A-Za-z]* hook feedback:|<task-notification>)/;
 
-/** A `user` event that Claude Code wrote, not a message from a person. */
+/** The message kharos sent to ask for one part of the final report, as the log shows it. */
+export function isReportAsk(e: LogEvent): boolean {
+  return e.kind === 'user' && e.text.trimStart().startsWith(REPORT_ASK_MARK);
+}
+
+/**
+ * A `user` event that is no message from a person: Claude Code wrote it, or kharos did to ask for a part
+ * of the final report, which leaves the end mark before it standing.
+ */
 export function isSystemUser(e: LogEvent): boolean {
-  return e.kind === 'user' && SYSTEM_USER_RE.test(e.text);
+  return e.kind === 'user' && (SYSTEM_USER_RE.test(e.text) || isReportAsk(e));
 }
 
 /**
  * Events after the last message from a person: marks in the prompt or in older turns do not count.
- * A hook's feedback or a task notification is no such message, so a mark written just before it stands.
+ * A hook's feedback, a task notification or kharos asking for a part of the final report is no such
+ * message, so a mark written just before it stands.
  */
 export function sinceLastUser(events: readonly LogEvent[]): LogEvent[] {
   let last = -1;
@@ -137,6 +146,11 @@ export function settle(ctx: TrackCtx, s: Session, verdict: Verdict, watch: Watch
   enqueue(ctx.paths, events);
   // The follower that holds the lease asks the session, once per closed turn.
   s.end_probe_due = applied.ask && s.step === 'open' && s.end_probe?.for !== applied.ask ? applied.ask : null;
+  // So does it ask for a part of the final report: once per closed turn, again only when the send failed.
+  const part = applied.askPart;
+  const sent = part && s.report_ask?.for === part.for && !s.report_ask.error;
+  s.report_due = part && s.step === 'open' && !sent ? part : null;
+  s.report_gap = applied.reportGap ?? null;
   if (expired) {
     s.step = 'closed';
     s.closed_at = new Date(ctx.now).toISOString();
@@ -208,7 +222,10 @@ export function applyRead(ctx: TrackCtx, s: Session, merged: MergeResult, header
 
   const watch = watchConfig(ctx.paths);
   const asked = s.end_probe ? { for: s.end_probe.for, at: Date.parse(s.end_probe.at), failed: Boolean(s.end_probe.error) } : null;
-  const read = classify({ events, seenStart: s.seen_start === true, startedAt: startedAt(s), deadlineMin: s.deadline_min, overdueRaised: typeof s.overdue_at === 'string', overdueOpen: s.notice?.event === 'session.overdue', now: ctx.now, watch, rules: () => askRulesOf(ctx, s), asked });
+  const reportAsked = s.report_ask ? { for: s.report_ask.for, at: Date.parse(s.report_ask.at), part: s.report_ask.part, tries: s.report_ask.tries, failed: Boolean(s.report_ask.error) } : null;
+  // A session the person closed is read only to free its slot, and an archived one takes no message.
+  const collect = s.step === 'open' && !s.closing_at && !s.archived_at;
+  const read = classify({ events, seenStart: s.seen_start === true, startedAt: startedAt(s), deadlineMin: s.deadline_min, overdueRaised: typeof s.overdue_at === 'string', overdueOpen: s.notice?.event === 'session.overdue', now: ctx.now, watch, rules: () => askRulesOf(ctx, s), asked, collect, reportAsked });
   const verdict = reopenedVerdict(s, events, read, ctx.now);
   // An older page says nothing new about an open prompt, so it is not the next read that confirms one.
   const emitted = fromCursor && hookMayAnswer(s, verdict) ? [] : settle(ctx, s, verdict, watch);

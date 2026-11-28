@@ -22,8 +22,9 @@ The rules are checked in this order, and the first that matches wins.
 | State | Rule | Notice |
 |---|---|---|
 | `invisible` | two failed reads in a row (HTTP error, the session missing from `list_runs`, an empty log for a session that had events), or the account logged in now is not the one that launched it | yes |
+| `turn_closed`, `running` | the end mark stands (one of the two rows below) and the log lacks a part of the final report, for a session that is not `closing` or archived | none: the follower asks for the next part ([below](#the-final-report-one-part-per-turn)) |
 | `failed` | `KHAROS-DONE` with `failed` | yes, terminal |
-| `finished` | `KHAROS-DONE` with `ok` after the last message from a person, no tool call after it in the same turn, and no `KHAROS-QUESTION` after it; turns that events woke later (an `init` with no `user`, such as pull request activity or CI) keep the mark once the last event is a `result` again | yes, terminal |
+| `finished` | `KHAROS-DONE` with `ok` after the last message from a person, no tool call after it in the same turn, and no `KHAROS-QUESTION` after it; turns that events woke later (an `init` with no `user`, such as pull request activity or CI, or kharos asking for a part of the final report) keep the mark once the last event is a `result` again | yes, terminal |
 | `waiting_permission` | a `permission prompt` event that is still open: the calls open at that moment do not all have results, and the model has not spoken again since; when the session's branch had the permission hook at launch, seen on two reads | yes, naming the tool |
 | `waiting_answer` | `KHAROS-QUESTION` in a closed turn, or `AskUserQuestion` as the last event | yes |
 | `usage_limit` | a plan usage limit in the last events of the turn, in text the service writes (an error `result`, an environment or system line), seen on two reads | yes |
@@ -39,7 +40,33 @@ The rules are checked in this order, and the first that matches wins.
 
 A session archived in `list_runs` without an end mark becomes `ended_unmarked`, terminal, at its next log read: an end mark that read brings still makes it `finished` or `failed`; a session a message reopened after its end is not, until that message shows in its log (below).
 
-The read that brings `KHAROS-DONE` frees the session's `watch.max_open` slot: `finished` and `failed` are terminal, so the session holds no slot from that read on and its follower stops, with nobody running `/kharos:close`; a `closing` session is closed on that same read.
+A session that wrote `KHAROS-DONE` ends on the read that brings the last part of its final report, or the reason kharos stopped asking for it: `finished` and `failed` are terminal, so the session holds no `watch.max_open` slot from that read on and its follower stops, with nobody running `/kharos:close`.
+A `closing` session is not asked for its report, and is closed on the read that brings the mark.
+
+### The final report, one part per turn
+
+The log keeps about 2000 characters of each message, and shows `[thinking]` in place of what a session thought.
+So kharos collects the final report after the end mark, one part per turn, since the last message of a turn is visible text:
+
+- Once the end mark stands and the last event is the `result` of a closed turn, the follower that holds the session's lease sends one message, as with `/kharos:send`: `kharos: send part <i>/<n> of your final report now. Answer with a single message that starts with the line KHAROS-PART <i>/<n> and holds that part: at most 1500 characters of plain text, nothing else, and no tool call after it.`
+  While the log has no part yet, the message asks for part 1 and for `<n>`, how many parts the report has.
+- The request is no message from a person: the end mark before it stands, and so does the session's result.
+- It is recorded before it is sent, with the closed turn it follows, so it goes once per turn; a send that fails is sent again on the next read, three times at most.
+- The read that brings a part sends the request for the next part the log lacks, so each part costs one turn of the session and one or two reads; a part the log already shows is never asked for again.
+- Meanwhile the session is `turn_closed`, or `running` while it answers, raises no notice, and keeps its slot; `/kharos:list` shows it as `collecting report`, and `kharos show` and `/kharos:result` say which part kharos asked for.
+  A read with no follower holds the end the same way and leaves the request to the next follower.
+- The deadline does not stop it, and it raises no `overdue`: the work is over.
+- The report belongs to the end mark of the work it describes: after a message from a person, the next end mark gets a collection of its own.
+
+kharos stops asking, and the session ends with a `reason` that says the report is incomplete and why, when:
+
+- a request, or the turn it started, brought nothing for `unmarked_end_min` (5);
+- a request could not be sent three times;
+- the report has more than 100 parts;
+- the requests sent reach one per part and two more, with a part still missing (an answer that came without its part).
+
+`/kharos:result` then names the missing parts with that reason, and the follower's end report carries it as `Final report: incomplete in the log (...)`.
+A part the log cut, because the session wrote more than it keeps, is shown as cut and is not asked for again.
 
 ### Closed once its pull requests ended
 
@@ -65,11 +92,11 @@ A background task may still wake the session while the log shows it started and 
 
 The question whether it finished:
 
-- is one message, sent by the follower that holds the session's lease, as with `/kharos:send`: `kharos: your turn closed without the end mark. If you have finished, send your final report in KHAROS-PART messages, then the KHAROS-DONE line as your last message. If not, go on with your work.`
+- is one message, sent by the follower that holds the session's lease, as with `/kharos:send`: `kharos: your turn closed without the end mark. If you have finished, send the KHAROS-DONE line as your last message. If not, go on with your work.`
 - is recorded before it is sent, with the closed turn it is about, so it goes once; a send that fails is kept with its reason, and `session.end_asked` (`progress`) says it was sent or why not;
 - is sent once per quiet period: about a turn the question itself started only when the session worked in it;
 - is never sent past the deadline, which would wake a session whose time is up, nor to a session the person closed, which is read only to free its slot;
-- ends the session only through its answer: `KHAROS-DONE` is `finished`, work is `running`, and an answer with neither, or none within `unmarked_end_min`, leaves the turn closed with `quiet_unmarked`, holding its slot;
+- ends the session only through its answer: `KHAROS-DONE` is the end mark, after which kharos collects the final report ([above](#the-final-report-one-part-per-turn)), work is `running`, and an answer with neither, or none within `unmarked_end_min`, leaves the turn closed with `quiet_unmarked`, holding its slot;
 - leaves such a session to its deadline, when it is closed with `session.deadline_closed` (`terminal`), which carries its last message, on a read after the one that raised the warning, so the warning goes out first.
 
 A message sent after the end (`/kharos:send` to a `finished`, `failed` or `ended_unmarked` session that is not closed):
@@ -90,6 +117,12 @@ A message sent after the end (`/kharos:send` to a `finished`, `failed` or `ended
 - Repeated calls of the same script are normal (waiting for CI, for example); only the same error in a row counts as a loop.
 - The end is said by the session itself, with a mark it sends as its own last message: the condensed log cuts each event at about a thousand characters, so a mark at the end of a long message would be lost.
 - The marks in the prompt (the footer) do not count: only `assistant` and `result` events after the last `user` event are read.
+- The final report is asked for one part per turn because of what recorded logs of many sessions show.
+  Those sessions were asked to send the report by themselves before the end mark, each part a message of its own with a call that does nothing after it.
+  Where almost every part should be, the log has `assistant: [thinking]` followed at once by the call: the session wrote the part while it thought, and the log never shows that.
+  The log does keep a visible message that follows a thinking step, before a call or at the end of a turn, so nothing was lost between the service and kharos.
+  Every part the same sessions sent as the only message of a turn, when asked, showed in the log.
+  The cap of 100 parts and the two spare requests bound what a session can make kharos ask for; `unmarked_end_min` is the same wait as for the question whether it finished.
 - `last_event_at` of `list_runs`, `worker_status` and the routine's `last_run` are not used as signs of life or of an end: each was seen to lag or to report the end of a turn as the end of the run.
 
 - A permission request shows in the log as `permission prompt <Tool>: {...}`.
@@ -124,6 +157,7 @@ An event is a one-line JSON object, `kharos.event.v1`:
 - `session.unfollowed` (`needs_you`) comes from a follower process that stops because reads keep failing: nobody reads the session until a follower starts again.
 - `reason` is a fixed text written by the classifier; it never copies the log, except the name of the tool a permission prompt is for, with the fixed text of its category.
   Only `session.waiting_answer` carries `question`, and only `session.finished` carries `summary`, both cleaned of control characters and cut.
+  The `reason` of `session.finished` and `session.failed` says when kharos collected the final report, or that it is incomplete in the log and why, with part numbers and a time only.
   The pull request URLs in the reason of `session.auto_closed` are the ones `session.pr_opened` carried, which only match `https://github.com/<owner>/<repo>/pull/<n>`.
 - Only `session.waiting_permission` carries `permission`: the name of the tool the prompt is for, and a fixed `category` of why it asks ([permissions.md](permissions.md#why-a-prompt-asks)).
   The tool's input (the command, the file, the URL, the query) is never copied into an event; the person reads it on the session's page.

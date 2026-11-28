@@ -147,6 +147,16 @@ export interface Session {
   archived_at?: string | null;
   /** A closed turn a read found to ask about: the key of its result. The follower that holds the lease sends the question. */
   end_probe_due?: string | null;
+  /**
+   * The part of the final report kharos last asked the session for, after it wrote its end mark: the key of
+   * the closed turn's result it was sent after, the part, when (written before the send, so it goes once),
+   * how many times it was sent, and why the last send failed when it did.
+   */
+  report_ask?: { for: string; part: number; at: string; tries: number; error?: string | null } | null;
+  /** A part a read found missing after the end mark: the follower that holds the lease asks for it. */
+  report_due?: { for: string; part: number; total: number | null } | null;
+  /** Why kharos stopped asking for the final report with a part still missing, when the session ended so. */
+  report_gap?: string | null;
   /** Alerts (notices and ends) that no follower handed on yet, oldest first; the next follower sends them. */
   unacked?: AlertRef[];
   /** What automatic permission preflight did at launch; absent or null when it was off. */

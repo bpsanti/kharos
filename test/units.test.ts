@@ -68,8 +68,8 @@ test('body: a --no-push launch leaves out only the line that asks to push work i
   const without = footer(extra, false);
   assert.ok(withPush.includes(PUSH_LINE));
   assert.ok(!without.includes(PUSH_LINE));
-  // Both ask for the report in numbered parts, since the log cuts each message; only a launch that
-  // pushes is also asked to put it where it stays whole.
+  // Both say how the report is collected, in numbered parts, since the log cuts each message; only a
+  // launch that pushes is also asked to put it where it stays whole.
   const [parts, whole] = reportLines(true);
   assert.deepEqual(reportLines(false), [parts]);
   assert.ok(withPush.includes(parts!) && without.includes(parts!));

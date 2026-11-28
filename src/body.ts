@@ -27,16 +27,31 @@ export const PART_MARK = 'KHAROS-PART';
 /** The most characters a report part should have: under the about 2000 the log keeps of a message. */
 export const PART_MAX = 1500;
 
+/** How the message starts that asks a session for one part of its final report; the log shows it so. */
+export const REPORT_ASK_MARK = 'kharos: send part';
+
 /**
  * The service cuts each message of the log the monitor reads to about 2000 characters, and the log never
- * shows what a session only thought. So a long report goes in numbered parts, each a message of its own,
- * and, when the session pushes, also where it stays whole.
+ * shows what a session only thought. A session that sends its report in parts by itself, with a call
+ * between them, can write a part while it thinks, and that part never shows. The last message of a turn is
+ * visible text, so the report is collected after the end mark, one part per turn, and, when the session
+ * pushes, it also goes where it stays whole.
  */
 export function reportLines(push: boolean): string[] {
   return [
-    `- The monitor reads a log that keeps about 2000 characters of each message, and only what you write as visible text. Send your final report before the end mark in numbered parts: each part a message of its own that starts with the line ${PART_MARK} <i>/<n> and holds at most ${PART_MAX} characters of plain text, with a call that does nothing (such as the Bash command true) after each part so the next one starts a new message. A short report is one part, ${PART_MARK} 1/1.`,
+    `- The monitor reads a log that keeps about 2000 characters of each message and never shows what you only thought, so it collects your final report after your end mark, one part per turn. It asks for each part in a message that starts with "${REPORT_ASK_MARK}". Answer each one with a single message that starts with the line ${PART_MARK} <i>/<n>, where <n> is how many parts the report has, and holds that part: at most ${PART_MAX} characters of plain text, nothing else, and no tool call after it. A short report is one part, ${PART_MARK} 1/1. Keep the report at hand, in a file for example, until every part was asked for.`,
     ...(push ? ['- Also put the whole report in the pull request description or in a file on your branch, where it stays whole.'] : []),
   ];
+}
+
+/**
+ * The message that asks a session that wrote its end mark for one part of its final report. `total` is
+ * null while no part reached the log, so the answer to the first one says how many there are.
+ */
+export function reportAsk(part: number, total: number | null): string {
+  const rest = `at most ${PART_MAX} characters of plain text, nothing else, and no tool call after it.`;
+  if (total === null) return `${REPORT_ASK_MARK} ${part} of your final report now. Answer with a single message that starts with the line ${PART_MARK} ${part}/<n>, where <n> is how many parts the report has, and holds that part: ${rest}`;
+  return `${REPORT_ASK_MARK} ${part}/${total} of your final report now. Answer with a single message that starts with the line ${PART_MARK} ${part}/${total} and holds that part: ${rest}`;
 }
 
 /** How the message starts that asks a session whose turn closed without the end mark whether it finished; the log shows it so. */
@@ -44,7 +59,7 @@ export const END_PROBE_MARK = 'kharos: your turn closed without the end mark.';
 
 /** The one message kharos sends a session whose turn closed without the end mark, quiet, with nothing left to wake it. */
 export function endProbe(): string {
-  return `${END_PROBE_MARK} If you have finished, send your final report in ${PART_MARK} messages, then the ${DONE_MARK} line as your last message. If not, go on with your work.`;
+  return `${END_PROBE_MARK} If you have finished, send the ${DONE_MARK} line as your last message. If not, go on with your work.`;
 }
 
 /** The footer line a `--no-push` launch leaves out. */

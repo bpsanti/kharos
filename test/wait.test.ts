@@ -8,7 +8,7 @@ import { main } from '../src/cli.ts';
 import { close, CommandError, followerProblems, list, result, sendMessage, show } from '../src/commands.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { enqueue, readOutbox } from '../src/events.ts';
-import { endProbe } from '../src/body.ts';
+import { endProbe, reportAsk } from '../src/body.ts';
 import { followLoop } from '../src/follow.ts';
 import { deliver } from '../src/outputs/index.ts';
 import { postToolUse, preToolUse, type HookInput } from '../src/hook.ts';
@@ -17,7 +17,7 @@ import { prepare } from '../src/launch.ts';
 import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { acknowledge, followersToStart, headlessRead, PLUGIN_ROOT, stopKey, wait, type Reader, type WaitOptions } from '../src/wait.ts';
 import { health } from '../src/follow.ts';
-import { captured, fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, fixture, HEADS_OK, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
 
 const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
 const TRIG = 'trig_01TESTROUTINEAAAAAAAAAAA';
@@ -95,6 +95,16 @@ function clocked(sb: Sandbox, start: number, read: Reader, extra: Partial<WaitOp
   return { run, now: () => t, set: (v: number) => (t = v) };
 }
 
+/**
+ * A recorded log whose session answers kharos's request for its final report, and the send that makes it
+ * answer; `clock.now` is set to the wait's clock once that exists.
+ */
+function reporting(text: string) {
+  const log = { text };
+  const clock = { now: () => 0 };
+  return { log, clock, send: reportAnswers(log, () => clock.now()) };
+}
+
 test('wait: returns the question when the session asks one, then the result when it ends', async () => {
   const sb = sandbox();
   const id = openOne(sb);
@@ -117,7 +127,12 @@ test('wait: returns the question when the session asks one, then the result when
 
   c.set(at('2026-11-25T19:01:20Z'));
   sendMessage(sb.paths, id, 'Use the word BANANA.', sb.env);
-  const ended = await clocked(sb, c.now(), reader(sb, () => log, calls), { since: asked.key }).run();
+  // After its end mark the session sends its final report, when kharos asks for it.
+  const r = reporting(log);
+  const last = clocked(sb, c.now(), reader(sb, () => r.log.text, calls), { since: asked.key, send: r.send });
+  r.clock.now = last.now;
+  const ended = await last.run();
+  c.set(last.now());
   assert.equal(ended.changed, true);
   assert.equal(ended.key, 'end:finished');
   assert.deepEqual(ended.result, { status: 'ok', pr: null, branch: null, summary: 'BANANA AVOCADO' });
@@ -160,7 +175,10 @@ test('wait: an answer sent with /kharos:send does not wake the follower before t
   assert.equal(quiet.waited_s, 90);
   assert.ok(quiet.reads >= 2);
   // Once the log shows the answer and the session working, the same key wakes only at the end.
-  const ended = await clocked(sb, at('2026-11-25T19:02:40Z'), reader(sb, () => log), { since: asked.key }).run();
+  const r = reporting(log);
+  const last = clocked(sb, at('2026-11-25T19:02:40Z'), reader(sb, () => r.log.text), { since: asked.key, send: r.send });
+  r.clock.now = last.now;
+  const ended = await last.run();
   assert.equal(ended.key, 'end:finished');
   assert.ok(Date.parse(loadRegistry(sb.paths).sessions[id]!.last_read_at!) >= at('2026-11-25T19:03:24Z'));
 });
@@ -340,7 +358,7 @@ test('followers: the open sessions no live follower reads, health and list count
   // A lease whose heartbeat is old follows nothing.
   assert.equal(health(sb.paths, T0 + 4 * MIN).ok, false);
 
-  postToolUse(sb.ctx(T0 + 5 * MIN), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, fixture('log-question-background-done.txt'))));
+  postToolUse(sb.ctx(T0 + 5 * MIN), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, withReport(fixture('log-question-background-done.txt')))));
   assert.match(followersToStart(sb.paths, id, T0 + 5 * MIN), /^k-0001 is not open \(finished\)/);
   const { stdout } = await captured(() => main(['wait', id], sb.env));
   const o = JSON.parse(stdout);
@@ -620,8 +638,9 @@ test('wait: a turn closed without the end mark, with nothing left to wake it, is
   // about once it is quiet for unmarked_end_min (5), within one read at most 60 s apart.
   assert.deepEqual(sent, [endProbe()]);
   assert.ok(sentAt - LAST_RESULT > 5 * MIN && sentAt - LAST_RESULT <= 5 * MIN + 65_000, `asked ${(sentAt - LAST_RESULT) / 1000} s after the turn closed`);
-  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send your final report in KHAROS-PART messages, then the KHAROS-DONE line as your last message\. If not, go on with your work\.$/);
-  // Its answer is read soon after, and the end is the session's own.
+  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send the KHAROS-DONE line as your last message\. If not, go on with your work\.$/);
+  // Its answer is read soon after, and the end is the session's own; the part of its report that the log
+  // shows before the mark is not asked for again.
   assert.equal(o.key, 'end:finished');
   assert.deepEqual(o.result, { status: 'ok', pr: null, branch: null, summary: 'typo fixed' });
   assert.ok(c.now() - sentAt <= 30_000, `answer read ${(c.now() - sentAt) / 1000} s after the question`);
@@ -793,24 +812,32 @@ const DONE_NO_RESULT = [
   line(62, 'assistant: KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}'),
 ].join('\n');
 
-test('end mark: a running session that writes KHAROS-DONE frees its slot and stops its follower at once, with nobody closing it', async () => {
+test('end mark: a running session that writes KHAROS-DONE frees its slot and stops its follower once its final report is in, with nobody closing it', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   // Running until the mark: the follower reads it busy first, then the mark arrives before the turn's result.
-  let log = DONE_NO_RESULT.split('\n').slice(0, 4).join('\n');
-  const c = clocked(sb, T0 + 40_000, reader(sb, () => log), { maxMs: 50_000 });
-  const busy = await c.run();
+  const busy = await clocked(sb, T0 + 40_000, reader(sb, () => DONE_NO_RESULT.split('\n').slice(0, 4).join('\n')), { maxMs: 50_000 }).run();
   assert.equal(busy.state, 'running');
-  assert.equal(activeCount(loadRegistry(sb.paths), c.now()), 1);
-  log = DONE_NO_RESULT;
-  const o = await clocked(sb, T0 + 63_000, reader(sb, () => log), { since: busy.key }).run();
+  postToolUse(sb.ctx(T0 + 63_000), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, DONE_NO_RESULT), 'reader'));
+  let s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([s.state, s.result.status], ['running', 'ok'], 'the mark is in, and its turn has not closed');
+  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 63_000), 1);
+  // The turn closes, kharos asks for the final report, and the session ends on the read that brings it.
+  const r = reporting([DONE_NO_RESULT, line(63, 'result: success is_error=false turns=3 duration=58s — KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}')].join('\n'));
+  const sent: string[] = [];
+  const c = clocked(sb, T0 + 64_000, reader(sb, () => r.log.text), { since: busy.key, send: (p, i, text, env) => (sent.push(text), r.send(p, i, text)) });
+  r.clock.now = c.now;
+  const o = await c.run();
+  const log = r.log.text;
   assert.equal(o.key, 'end:finished');
-  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual(sent, [reportAsk(1, null)]);
+  s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'finished');
   assert.equal(s.closing_at, undefined, 'nobody ran close');
-  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 64_000), 0, 'the slot is free on the read that saw the mark');
+  assert.equal(activeCount(loadRegistry(sb.paths), c.now()), 0, 'the slot is free on the read that brought the report');
+  assert.ok(c.now() - (T0 + 63_000) <= 60_000, `ended ${(c.now() - T0 - 63_000) / 1000} s after its turn closed`);
   // The follower has nothing left to read.
-  const again = await clocked(sb, T0 + 70_000, reader(sb, () => log), { since: o.key }).run();
+  const again = await clocked(sb, c.now(), reader(sb, () => log), { since: o.key }).run();
   assert.equal(again.changed, false);
   assert.equal(again.reads, 0);
 });

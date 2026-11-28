@@ -5,11 +5,11 @@
 // with the fixed category of why it asks.
 
 import type { WatchConfig } from './config.ts';
-import { lastMessage, lastMessageText, type LogEvent } from './logparse.ts';
+import { lastMessage, lastMessageText, reportParts, type LogEvent } from './logparse.ts';
 import { categoryText, describePermission, NO_RULES, type AskRules, type PermissionRequest } from './permission-request.ts';
 import type { State } from './registry.ts';
 import { END_PROBE_MARK } from './body.ts';
-import { isSystemUser, latestMarks, sinceLastUser } from './track.ts';
+import { isReportAsk, isSystemUser, latestMarks, sinceLastUser } from './track.ts';
 
 /** A condition someone should hear about. `null` means nothing to report. */
 export type NoticeKind =
@@ -46,6 +46,13 @@ export interface Verdict {
    * the deadline, with the last message the session wrote.
    */
   unanswered?: { said: string | null };
+  /**
+   * The end mark stands and the log lacks a part of the final report: kharos asks the session for it,
+   * after the closed turn whose result has this key. `total` is null while no part reached the log.
+   */
+  askPart?: { for: string; part: number; total: number | null };
+  /** The end comes with a part of the final report still missing: why kharos stopped asking for it. */
+  reportGap?: string;
 }
 
 export interface ClassifyInput {
@@ -65,7 +72,21 @@ export interface ClassifyInput {
   rules?: () => AskRules;
   /** The question kharos last sent about a closed turn: the key of that turn's result, when, and whether it failed. */
   asked?: { for: string; at: number; failed: boolean } | null;
+  /**
+   * kharos may ask the session for its final report once the end mark stands. Not for a session the
+   * person closed, which is read only to free its slot, nor for one the service archived.
+   */
+  collect?: boolean;
+  /** The part kharos last asked for: after which closed turn (its result's key), when, how many sends, and whether the last failed. */
+  reportAsked?: { for: string; at: number; part: number; tries: number; failed: boolean } | null;
 }
+
+/** The most parts of a final report kharos asks for; a longer report stays whole only on the session page. */
+export const REPORT_MAX_PARTS = 100;
+/** Requests beyond one per part, for an answer that came without its part. */
+const REPORT_SPARE_ASKS = 2;
+/** Sends of one request before kharos stops trying. */
+const REPORT_SEND_TRIES = 3;
 
 /** States that need to be seen on two reads in a row before they count. */
 export const CONFIRM_TWICE: ReadonlySet<State> = new Set(['usage_limit', 'looping']);
@@ -223,6 +244,73 @@ function endCheck(input: ClassifyInput, last: LogEvent, idleMin: number): Verdic
   return { state: 'turn_closed', notice: null, reason: `turn closed without the end mark, quiet for ${Math.round(idleMin)} min, with no background task left that could wake it; kharos asks the session whether it finished`, ask: last.key };
 }
 
+type Marks = ReturnType<typeof latestMarks>;
+
+/** The end the session's own mark gives, or null while the mark does not stand. */
+function markedEnd(marks: Marks, turn: readonly LogEvent[], last: LogEvent): Verdict | null {
+  // failed: the session said so
+  if (marks.done?.status === 'failed') return { state: 'failed', notice: 'failed', reason: 'the session reported that it failed' };
+
+  // finished: the end mark after the last message from a person, no work in its own turn after it,
+  // and no question after it. Events (pull request activity, CI) can wake a finished session with no
+  // message from a person (an `init` with no `user`), and so can a hook that holds the turn open (a
+  // repository's Stop hook asking to push) or kharos asking for a part of the final report; once those
+  // turns close again, the end mark stands.
+  if (marks.done?.status === 'ok' && marks.questionAt < marks.doneAt) {
+    const after = turn.slice(marks.doneAt + 1);
+    const woke = after.findIndex((e) => e.kind === 'init' || isSystemUser(e));
+    const sameTurn = woke < 0 ? after : after.slice(0, woke);
+    if (!sameTurn.some((e) => WORK.has(e.kind))) {
+      if (woke < 0) return { state: 'finished', notice: 'finished', reason: 'the session wrote its end mark' };
+      if (last.kind === 'result') return { state: 'finished', notice: 'finished', reason: 'the session wrote its end mark; the turns events woke later closed again' };
+    }
+  }
+  return null;
+}
+
+/**
+ * The final report, once the end mark stands. The log never shows what a session thought, and a session
+ * can write a part of its report while it thinks, between two calls; the last message of a turn is visible
+ * text. So kharos asks for each part the log does not have in a turn of its own (`askPart`), and the end
+ * waits until the report is in. A verdict that is not terminal holds the end
+ * meanwhile; the end comes with the reason when kharos stops asking: no answer within unmarked_end_min, a
+ * request that could not be sent, a report of more than REPORT_MAX_PARTS parts, or requests used up with
+ * a part still missing. Null when there is nothing to collect, so the end stands as it is. The deadline
+ * does not stop it: the work is over, and the report is what it was for.
+ */
+function reportCheck(input: ClassifyInput, turn: readonly LogEvent[], doneAt: number, last: LogEvent, end: Verdict | null): Verdict | null {
+  if (!input.collect) return null;
+  const { now, watch } = input;
+  const asks = turn.flatMap((e, i) => (i > doneAt && isReportAsk(e) ? [i] : []));
+  const lastAsk = asks.at(-1);
+  const answering = lastAsk !== undefined && !turn.slice(lastAsk + 1).some((e) => e.kind === 'result');
+  // The session went on by itself after its mark: the rules below read it.
+  if (!end && !answering) return null;
+  const report = reportParts(turn);
+  const next = report ? report.missing[0] : 1;
+  // The end as kharos's requests leave it: they woke the session, which says nothing about its end.
+  const own = end && asks.length ? { ...end, reason: end.state === 'failed' ? end.reason : 'the session wrote its end mark' } : end;
+  if (next === undefined) return own && asks.length ? { ...own, reason: `${own.reason}; kharos collected its final report` } : null;
+  const total = report?.total ?? null;
+  const part = (n: number) => `part ${n}${total === null ? '' : ` of ${total}`}`;
+  const incomplete = (why: string): Verdict | null => (own ? { ...own, reason: `${own.reason}; its final report is incomplete in the log: ${why}`, reportGap: why } : null);
+
+  // A turn still open: the one a request started, or the end mark's own before its result shows.
+  if (last.kind !== 'result') {
+    if ((now - last.t) / MIN > watch.unmarked_end_min) return incomplete(`the turn that would bring ${part(next)} did not close for ${watch.unmarked_end_min} min`);
+    return { state: 'running', notice: null, reason: answering ? `the session wrote its end mark; kharos asked it for ${part(next)} of its final report` : 'the session wrote its end mark; kharos asks for its final report once the turn closes' };
+  }
+  const sent = input.reportAsked?.for === last.key ? input.reportAsked : null;
+  if (sent && !sent.failed) {
+    if ((now - sent.at) / MIN <= watch.unmarked_end_min) return { state: 'turn_closed', notice: null, reason: `the session wrote its end mark; kharos asked it for ${part(sent.part)} of its final report` };
+    return incomplete(`kharos asked for ${part(sent.part)} at ${hhmm(sent.at)} UTC, and no answer came`);
+  }
+  if (sent && sent.tries >= REPORT_SEND_TRIES) return incomplete(`kharos could not send its request for ${part(sent.part)}`);
+  if (total !== null && total > REPORT_MAX_PARTS) return incomplete(`it has ${total} parts, and kharos asks for at most ${REPORT_MAX_PARTS}`);
+  if (asks.length >= (total ?? 1) + REPORT_SPARE_ASKS) return incomplete(`kharos asked ${asks.length} times, and ${part(next)} did not come`);
+  return { state: 'turn_closed', notice: null, reason: `the session wrote its end mark; kharos asks it for ${part(next)} of its final report`, askPart: { for: last.key, part: next, total } };
+}
+
 export function classify(input: ClassifyInput): Verdict {
   const { events, now, watch } = input;
   const last = events[events.length - 1];
@@ -234,22 +322,13 @@ export function classify(input: ClassifyInput): Verdict {
   const turn = sinceLastUser(events);
   const marks = latestMarks(events);
 
-  // failed: the session said so
-  if (marks.done?.status === 'failed') return { state: 'failed', notice: 'failed', reason: 'the session reported that it failed' };
-
-  // finished: the end mark after the last message from a person, no work in its own turn after it,
-  // and no question after it. Events (pull request activity, CI) can wake a finished session with no
-  // message from a person (an `init` with no `user`), and so can a hook that holds the turn open (a
-  // repository's Stop hook asking to push); once those turns close again, the end mark stands.
-  if (marks.done?.status === 'ok' && marks.questionAt < marks.doneAt) {
-    const after = turn.slice(marks.doneAt + 1);
-    const woke = after.findIndex((e) => e.kind === 'init' || isSystemUser(e));
-    const sameTurn = woke < 0 ? after : after.slice(0, woke);
-    if (!sameTurn.some((e) => WORK.has(e.kind))) {
-      if (woke < 0) return { state: 'finished', notice: 'finished', reason: 'the session wrote its end mark' };
-      if (last.kind === 'result') return { state: 'finished', notice: 'finished', reason: 'the session wrote its end mark; the turns events woke later closed again' };
-    }
+  // the end the session marked, held while kharos collects its final report
+  const end = markedEnd(marks, turn, last);
+  if (marks.done) {
+    const collecting = reportCheck(input, turn, marks.doneAt, last, end);
+    if (collecting) return collecting;
   }
+  if (end) return end;
 
   // waiting for a permission answer
   const pending = openPermission(events);

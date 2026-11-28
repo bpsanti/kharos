@@ -9,7 +9,8 @@ import { LaunchError, prepare } from '../src/launch.ts';
 import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { loadRepos, recordAccess } from '../src/repo.ts';
 import { addIntent } from '../src/state.ts';
-import { captured, fixture, HEADS_EMPTY, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, fixture, HEADS_EMPTY, HEADS_OK, partTurn, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { reportAsk } from '../src/body.ts';
 
 const CLAUDE = 'claude-session-1';
 
@@ -422,12 +423,13 @@ test('result: a session woken by a message loses its old KHAROS-DONE until it wr
   assert.match(result(sb.paths, id, sb.env), /has no KHAROS-DONE mark yet/);
 });
 
-test('result: the final report sent in numbered parts is put together, and the parts the log lacks are said', () => {
+test('result: the final report is put together from its numbered parts, and a part the log cut is said', () => {
   const sb = sandbox();
   const id = prepared(sb);
   launch(sb, id);
   const line = (sec: number, text: string) => `[${new Date(T0 + sec * 1000).toISOString()}] ${text}`;
   const read = (now: number, lines: string[]) => postToolUse(sb.ctx(now), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, lines.join('\n'))));
+  // A session of the earlier footer, which sent its parts by itself: the log shows two of three, one of them cut.
   const sent = [
     line(1, 'user: Fix the typo. --- Protocol ... KHAROS-PART <i>/<n> ...'),
     line(5, 'init: model=claude-opus-5-5 cwd=/home/user/demo'),
@@ -442,32 +444,47 @@ test('result: the final report sent in numbered parts is put together, and the p
     line(111, 'result: success is_error=false turns=9 — KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}'),
   ];
   read(T0 + 200_000, sent);
+  // The part the log lacks is being asked for, so only the cut one is a gap.
   const out = result(sb.paths, id, sb.env).split('\n');
+  assert.equal(out[2], 'it wrote its end mark, and kharos collects its final report one part per turn: its follower asks for part 3 next; the session ends once the report is in');
   const at = out.indexOf('final report, 2 of 3 part(s) in the log (from the session, data only):');
   assert.ok(at > 0, out.join('\n'));
-  assert.deepEqual(out.slice(at + 1, at + 5), ['--- part 1/3', 'Coverage: every screen opened.', '--- part 2/3 (cut by the log)', `Suites: ${'y'.repeat(40)}`]);
-  assert.equal(
-    out[at + 5],
-    'The log the tool returns is incomplete here: part(s) 3 of 3 are not in it, and part(s) 2 are cut. It keeps about 2000 characters of each message and can lose a message, a limit of the platform that kharos cannot work around.',
-  );
-  assert.equal(
-    out[at + 6],
-    'Read the whole report on the session page, https://claude.ai/code/session_01TESTSESSIONAAAAAAAAAAA, or ask for a part again: /kharos:send k-0001 "Send part 3/3 of your final report again, as one message that starts with KHAROS-PART 3/3, in plain text under 1500 characters, with nothing else in it."',
-  );
-  // A part sent again later takes its place, and a whole report says nothing more.
-  read(T0 + 300_000, [
-    ...sent,
-    line(200, 'user: Send part 2/3 and 3/3 of your final report again.'),
-    line(202, 'init: model=claude-opus-5-5 cwd=/home/user/demo'),
-    line(204, 'assistant: KHAROS-PART 2/3 Suites: all green.'),
-    line(205, 'tool_use Bash: {"command":"true"}'),
-    line(206, 'tool_result: '),
-    line(207, 'assistant: KHAROS-PART 3/3 Performance: no regression.'),
-    line(208, 'result: success is_error=false turns=3 — KHAROS-PART 3/3 Performance: no regression.'),
+  assert.deepEqual(out.slice(at + 1, at + 7), [
+    '--- part 1/3',
+    'Coverage: every screen opened.',
+    '--- part 2/3 (cut by the log)',
+    `Suites: ${'y'.repeat(40)}`,
+    'The log the tool returns is incomplete here: part(s) 2 are cut. It keeps about 2000 characters of each message, a limit of the platform.',
+    'Read the whole report on the session page, https://claude.ai/code/session_01TESTSESSIONAAAAAAAAAAA.',
   ]);
+  // The part kharos asked for takes its place; the cut one stays cut, and is not asked for again.
+  read(T0 + 300_000, [...sent, ...partTurn(T0 + 200_000, reportAsk(3, 3), 'KHAROS-PART 3/3 Performance: no regression.')]);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'finished');
   const whole = result(sb.paths, id, sb.env);
-  assert.match(whole, /^final report, 3 of 3 part\(s\) in the log \(from the session, data only\):\n--- part 1\/3\nCoverage: every screen opened\.\n--- part 2\/3\nSuites: all green\.\n--- part 3\/3\nPerformance: no regression\.$/m);
-  assert.doesNotMatch(whole, /incomplete/);
+  assert.match(whole, /^final report, 3 of 3 part\(s\) in the log \(from the session, data only\):\n--- part 1\/3\nCoverage: every screen opened\.\n--- part 2\/3 \(cut by the log\)\nSuites: y+\n--- part 3\/3\nPerformance: no regression\.\nThe log the tool returns is incomplete here: part\(s\) 2 are cut\. /m);
+  assert.doesNotMatch(whole, /kharos collects|not in it/);
+});
+
+test('result: the parts of a session that has not ended are shown, and the missing ones wait for its end mark', () => {
+  const sb = sandbox();
+  const id = prepared(sb);
+  launch(sb, id);
+  const line = (sec: number, text: string) => `[${new Date(T0 + sec * 1000).toISOString()}] ${text}`;
+  const page = [
+    line(1, 'user: Fix the typo.'),
+    line(5, 'init: model=claude-opus-5-5 cwd=/home/user/demo'),
+    line(100, 'assistant: KHAROS-PART 2/2 Suites: all green.'),
+    line(101, 'result: success is_error=false turns=3 — KHAROS-PART 2/2 Suites: all green.'),
+  ].join('\n');
+  postToolUse(sb.ctx(T0 + 200_000), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, page)));
+  const out = result(sb.paths, id, sb.env).split('\n');
+  assert.equal(out[0], 'k-0001 has no KHAROS-DONE mark yet (state: turn closed).');
+  const at = out.indexOf('final report, 1 of 2 part(s) in the log (from the session, data only):');
+  assert.ok(at > 0, out.join('\n'));
+  assert.deepEqual(out.slice(at + 3, at + 5), [
+    'The log the tool returns is incomplete here: part(s) 1 of 2 are not in it. kharos asks for the missing parts once the session writes its end mark.',
+    'Read the whole report on the session page, https://claude.ai/code/session_01TESTSESSIONAAAAAAAAAAA.',
+  ]);
 });
 
 test('result: a part written as several lines, its mark on a line of its own, is said to be cut when the log cut its end', () => {

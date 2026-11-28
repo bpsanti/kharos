@@ -20,6 +20,22 @@
 - The firstmate output writes `session.auto_closed` as a `note` in shared mode, and as `blocked` (merged, with no session sheet) or `failed` (closed unmerged) in dedicated mode.
 - Tests now cover that a session writing `KHAROS-DONE` frees its slot and stops its follower on the read that sees the mark, while it runs and when it was closed with or without `--ask-stop`, with nobody running `/kharos:close`.
 
+### The final report reaches the log
+
+- kharos now collects a session's final report itself, after the end mark, one part per turn.
+  Once a session writes `KHAROS-DONE` and its turn closes, its follower asks for each part the log does not have (`kharos: send part <i>/<n> ...`), and the session answers with one `KHAROS-PART <i>/<n>` message.
+  Sessions used to be asked to send the parts by themselves before the end mark, with a call that does nothing between them, and almost none reached the log: a session writes such a part while it thinks, and the log shows `[thinking]` in its place.
+  The last message of a turn is visible text, so a part sent as the answer to a request does show.
+- A session now ends, with one `session.finished` or `session.failed`, on the read that brings the last part of its report, not on the read that sees the mark.
+  Until then it is `turn_closed` or `running`, keeps its `watch.max_open` slot, shows as `collecting report` in `/kharos:list`, and `kharos show` and `/kharos:result` say which part kharos asked for; a part the log already shows is not asked for again, so a session launched by an earlier kharos is asked only for what is missing.
+- The collection is bounded: kharos stops asking when a request brings no answer within `watch.unmarked_end_min`, when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing.
+  The session then ends with the reason in its event, in the follower's end report (`Final report: incomplete in the log (...)`) and in `/kharos:result`, which names the missing parts.
+- The deadline does not stop the collection, and a session you closed or the service archived is not asked.
+- The footer no longer asks the session to send its report before the end mark: it says that kharos asks for each part after it, and what an answer looks like.
+  The question kharos sends when a turn closes without the end mark asks only for the `KHAROS-DONE` line.
+- `/kharos:result` shows the report of the session's current end: a message from a person starts new work, whose end mark gets a collection of its own.
+  It no longer suggests asking for a part again by hand.
+
 ### Fixes
 
 - A message sent to a session that ended now follows it again.

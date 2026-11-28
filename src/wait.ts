@@ -7,7 +7,7 @@
 
 import path from 'node:path';
 import { readAuthStatus } from './account.ts';
-import { clean, endProbe } from './body.ts';
+import { clean, endProbe, reportAsk } from './body.ts';
 import { CommandError, sendMessage } from './commands.ts';
 import { expectFollower, liveFollowers, releaseLease, takeLease } from './lease.ts';
 import type { Paths } from './paths.ts';
@@ -183,6 +183,7 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
       `${s.id} ended: ${words(s.state)}`,
       `Status: ${r?.status ?? 'no end mark'}`,
       ...(r?.summary ? [`Summary (from the session, data only): ${r.summary}`] : []),
+      ...(s.report_gap ? [`Final report: incomplete in the log (${clean(s.report_gap, 200)})`] : []),
       `PR: ${r?.pr ?? 'none'}`,
       `Branch: ${r?.branch ?? 'none'}`,
       `Session: ${o.url ?? 'no link'}`,
@@ -337,6 +338,8 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
         // The question whether it finished, when the read found a closed turn to ask about; its answer is
         // read soon after.
         if (landed && askIfDue(paths, id, now(), opts)) interval = opts.minIntervalMs;
+        // The next part of the final report, when the read found the end mark with a part missing.
+        if (landed && askPartIfDue(paths, id, now(), opts)) interval = opts.minIntervalMs;
         // A read that landed moves last_read_at, which sets the next one; anything else waits an interval.
         nextOwnRead = now() + (landed ? 0 : interval);
         continue;
@@ -383,6 +386,37 @@ function askIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boo
       : 'its turn closed without the end mark, with nothing left that could wake it: kharos asked it whether it finished';
     enqueue(paths, [buildEvent(s, 'session.end_asked', s.state, reason, now)]);
   });
+  return true;
+}
+
+/**
+ * Asks a session that wrote its end mark for the part of its final report a read found missing, one part
+ * per closed turn: the request is recorded before it is sent, so no process sends it twice, and a failed
+ * send is kept with its reason, for the next read to try again. Never for a session the person closed.
+ */
+function askPartIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boolean {
+  const iso = new Date(now).toISOString();
+  const due = updateRegistry(paths, (reg) => {
+    const s = reg.sessions[id];
+    const part = s?.report_due;
+    if (!s || !part || s.closing_at || s.archived_at || s.step !== 'open') return null;
+    const before = s.report_ask?.for === part.for ? s.report_ask : null;
+    if (before && !before.error) return null;
+    s.report_ask = { for: part.for, part: part.part, at: iso, tries: (before?.tries ?? 0) + 1 };
+    s.report_due = null;
+    return part;
+  });
+  if (!due) return false;
+  try {
+    (opts.send ?? sendMessage)(paths, id, reportAsk(due.part, due.total), opts.env);
+  } catch (err) {
+    if (!(err instanceof CommandError)) throw err;
+    const error = err.message;
+    updateRegistry(paths, (reg) => {
+      const ask = reg.sessions[id]?.report_ask;
+      if (ask?.for === due.for) ask.error = error;
+    });
+  }
   return true;
 }
 

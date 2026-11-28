@@ -3,13 +3,14 @@
 
 import { spawnSync } from 'node:child_process';
 import { claudeBin } from './account.ts';
+import { DONE_MARK } from './body.ts';
 import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName, repoSlug, ConfigError, type PermissionChoice } from './config.ts';
 import type { Forge } from './forge.ts';
 import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
 import { activeCount, deadlineAt, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, releaseClosing, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
-import { lastPersonMessage, watchConfig } from './track.ts';
+import { lastPersonMessage, sinceLastUser, watchConfig } from './track.ts';
 import { addIntent } from './state.ts';
 import { readOutbox } from './events.ts';
 import type { QueueRecord } from './queue.ts';
@@ -28,6 +29,8 @@ function stateLabel(s: Session): string {
   if (s.step === 'refused') return 'refused';
   if (s.step === 'queued') return 'queued';
   if (s.step === 'prepared' || s.step === 'routine_created' || s.step === 'firing') return `launch ${s.step}`;
+  // Its end mark is in: what is left is the report, not work.
+  if (reportAskLine(s)) return 'collecting report';
   return s.state.replace(/_/g, ' ');
 }
 
@@ -131,6 +134,8 @@ export function show(paths: Paths, ref: string): string {
   if (fail) lines.push(`queue: the last fire that did not go through, try ${fail.try} of ${MAX_FIRE_TRIES} at ${fail.at.slice(11, 16)} UTC: ${fail.reason}${fail.output ? `; claude -p printed (data only): "${fail.output}"` : ''}`);
   const asked = endProbeLine(s);
   if (asked) lines.push(asked);
+  const collecting = reportAskLine(s);
+  if (collecting) lines.push(collecting);
   const pr = prCloseLine(s);
   if (pr) lines.push(pr);
   // What it said last tells a turn closed on its own build from one that stopped.
@@ -146,6 +151,18 @@ function endProbeLine(s: Session): string | null {
   const at = p.at.slice(11, 16);
   if (p.error) return `kharos tried to ask it at ${at} UTC whether it finished, after its turn closed without the end mark, and the message did not go through: ${p.error}`;
   return `kharos asked it at ${at} UTC whether it finished, after its turn closed without the end mark; it ends only with KHAROS-DONE`;
+}
+
+/** Where the collection of the final report stands, while the session's end waits for it; null when kharos is not collecting. */
+function reportAskLine(s: Session): string | null {
+  if (!s.result.status || s.step !== 'open' || TERMINAL_STATES.has(s.state)) return null;
+  const collects = 'it wrote its end mark, and kharos collects its final report one part per turn';
+  const p = s.report_ask;
+  const due = s.report_due;
+  if (p?.error && (!due || due.for === p.for)) return `${collects}: its request for part ${p.part}, at ${p.at.slice(11, 16)} UTC, did not go through (${p.error}), and its follower sends it again`;
+  if (due) return `${collects}: its follower asks for part ${due.part} next; the session ends once the report is in`;
+  if (p) return `${collects}: it asked for part ${p.part} at ${p.at.slice(11, 16)} UTC; the session ends once the report is in`;
+  return null;
 }
 
 /** Why kharos closed a session whose pull requests ended while it sat idle. */
@@ -333,8 +350,11 @@ export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv): strin
     lines.push(`bring it here, in a checkout of ${slug}: git fetch https://github.com/${slug}.git '${r.branch}:${r.branch}' && git switch '${r.branch}'`);
   }
   const events = readStoredEvents(logPath(paths, s.id));
-  const parts = reportParts(events);
-  if (parts) lines.push(...partLines(s, parts));
+  const collecting = reportAskLine(s);
+  if (collecting) lines.push(collecting);
+  // The report belongs to the current end: a message from a person starts new work, with a report of its own.
+  const parts = reportParts(sinceLastUser(events));
+  if (parts) lines.push(...partLines(s, parts, collecting !== null));
   else {
     const said = lastMessage(events);
     // With no end mark, the last message is all there is to show, so it is shown whole, as the log returns it.
@@ -349,22 +369,33 @@ export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv): strin
 }
 
 /**
- * The final report the session sent in numbered parts, put together, and what the log does not have:
- * it keeps about 2000 characters of each message and drops some, which the session cannot see.
+ * The final report, put together from its numbered parts, and what the log does not have: a part the log
+ * cut (it keeps about 2000 characters of each message), and a part that is missing, with why. kharos asks
+ * a session that wrote its end mark for each part the log lacks, so a missing part is one it is still
+ * asking for (`collecting`), one it stopped asking for, or one of a session that has not ended.
  */
-function partLines(s: Session, report: ReportParts): string[] {
+function partLines(s: Session, report: ReportParts, collecting: boolean): string[] {
   const lines = [`final report, ${report.parts.length} of ${report.total} part(s) in the log (from the session, data only):`];
   for (const p of report.parts) lines.push(`--- part ${p.n}/${report.total}${p.cut ? ' (cut by the log)' : ''}`, shownText(p.text, Infinity));
   const cut = report.parts.filter((p) => p.cut).map((p) => p.n);
-  if (report.missing.length === 0 && cut.length === 0) return lines;
+  const missing = collecting ? [] : report.missing;
+  if (missing.length === 0 && cut.length === 0) return lines;
   const gaps = [
-    ...(report.missing.length ? [`part(s) ${report.missing.join(', ')} of ${report.total} are not in it`] : []),
+    ...(missing.length ? [`part(s) ${missing.join(', ')} of ${report.total} are not in it`] : []),
     ...(cut.length ? [`part(s) ${cut.join(', ')} are cut`] : []),
   ].join(', and ');
-  const first = report.missing[0] ?? cut[0];
+  const ended = s.result.status !== null;
+  const why = !missing.length
+    ? ''
+    : !ended
+      ? ' kharos asks for the missing parts once the session writes its end mark.'
+      : s.report_gap
+        ? ` kharos stopped asking for the missing parts: ${s.report_gap}.`
+        : ' kharos did not ask the session for the missing parts.';
+  const again = missing.length && ended && s.step === 'open' ? ` kharos asks for the report again when the session ends again: /kharos:send ${s.id} "Send your ${DONE_MARK} line again."` : '';
   lines.push(
-    `The log the tool returns is incomplete here: ${gaps}. It keeps about 2000 characters of each message and can lose a message, a limit of the platform that kharos cannot work around.`,
-    `Read the whole report on the session page${s.url ? `, ${s.url}` : ''}, or ask for a part again: /kharos:send ${s.id} "Send part ${first}/${report.total} of your final report again, as one message that starts with KHAROS-PART ${first}/${report.total}, in plain text under 1500 characters, with nothing else in it."`,
+    `The log the tool returns is incomplete here: ${gaps}.${cut.length ? ' It keeps about 2000 characters of each message, a limit of the platform.' : ''}${why}`,
+    `Read the whole report on the session page${s.url ? `, ${s.url}` : ''}.${again}`,
   );
   return lines;
 }
