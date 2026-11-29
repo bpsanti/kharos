@@ -9,8 +9,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clean, SHEET_MAX } from '../body.ts';
-import type { NoticeKind } from '../classify.ts';
-import { isTerminalNotice, sessionPr, type KharosEvent } from '../events.ts';
+import { sessionPr, type KharosEvent } from '../events.ts';
 import { isObject } from '../fsutil.ts';
 import type { Session } from '../registry.ts';
 import { childEnv } from './env.ts';
@@ -138,14 +137,15 @@ export function remoteWorker(ev: KharosEvent): RemoteWorker | null {
   };
 }
 
-/** The snapshot /kharos:close writes: the person ended the session, which raises no event. */
+/** The snapshot /kharos:close writes: the person ended the session, which raises no event; a session that failed stays failed. */
 export function closedWorker(s: Session, now: number): RemoteWorker {
   const pr = sessionPr(s);
+  const ended = s.last_notice?.event;
   return {
     v: 1,
     id: s.id,
     title: clean(s.title, 120),
-    state: 'done',
+    state: ended === 'session.failed' || ended === 'session.ended_unmarked' ? 'failed' : 'done',
     url: s.url,
     account: s.account,
     pr: pr?.startsWith('https://') ? pr : null,
@@ -214,9 +214,8 @@ export function writeRemoteWorker(t: FirstmateTarget, ev: KharosEvent, closedAt:
   appendWorker(t, worker, false);
 }
 
-/** Marks a closed session done where its record is still open; a session a terminal event ended keeps that end. */
+/** Ends a closed session's record where it is still open. */
 export function closeRemoteWorker(t: FirstmateTarget, s: Session, now: number): void {
-  if (s.last_notice && isTerminalNotice(s.last_notice.event.slice('session.'.length) as NoticeKind)) return;
   appendWorker(t, closedWorker(s, now), true);
 }
 

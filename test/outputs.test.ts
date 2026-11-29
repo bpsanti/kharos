@@ -399,3 +399,29 @@ test('firstmate: /kharos:close says when the configured outputs cannot be read',
   assert.match(close(sb.paths, s.id, T0 + 1000, null), /record could not be marked done: the configured outputs could not be read/);
   assert.deepEqual(remoteLines(home).map((l) => l.state), ['working']);
 });
+
+test('firstmate: /kharos:close writes the end an end event never wrote, keeping a failure failed', async () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  writeConfig(sb, { outputs: [{ type: 'firstmate', status_file: status, home, mode: 'shared', events: ['needs_you'] }] });
+  const { close } = await import('../src/commands.ts');
+  const { updateRegistry } = await import('../src/registry.ts');
+  const launch = () => prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK });
+  const filtered = launch();
+  const lost = launch();
+  const at = new Date(T0 + 500).toISOString();
+  enqueue(sb.paths, [
+    event({ session: filtered.id, event: 'session.waiting_answer', class: 'needs_you', id: 'a', at }),
+    event({ session: lost.id, event: 'session.waiting_answer', class: 'needs_you', id: 'b', at }),
+    event({ session: filtered.id, event: 'session.finished', class: 'terminal', id: 'c', at: new Date(T0 + 600).toISOString() }),
+  ]);
+  await deliver(ctx(sb));
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions[filtered.id]!.last_notice = { event: 'session.finished', at };
+    reg.sessions[lost.id]!.last_notice = { event: 'session.failed', at };
+  });
+  close(sb.paths, filtered.id, T0 + 1000, null);
+  close(sb.paths, lost.id, T0 + 1000, null);
+  const last = new Map(remoteLines(home).map((l) => [l.id, l.state]));
+  assert.deepEqual([last.get(filtered.id), last.get(lost.id)], ['done', 'failed']);
+});
