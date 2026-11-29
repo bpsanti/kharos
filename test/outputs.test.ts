@@ -266,7 +266,7 @@ function setNotices(sb: Sandbox, id: string, notice: EventName | null, last: Eve
 
 const lines = (file: string): string[] => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
 
-test('outputs: closing a session with an open notice resolves its firstmate key', async () => {
+test('outputs: closing a session that left its firstmate key open resolves it', async () => {
   for (const [notice, last] of [['session.waiting_permission', 'session.waiting_permission'], [null, 'session.failed'], [null, 'session.ended_unmarked'], [null, 'session.not_fired']] as const) {
     const sb = sandbox();
     const { id, status } = fmLaunch(sb);
@@ -298,4 +298,16 @@ test('outputs: closing writes nothing to a status file with no open key', async 
     assert.equal(fs.readFileSync(status, 'utf8'), text, `${mode} ${last}`);
     assert.equal(readOutbox(sb.paths).length, 0);
   }
+});
+
+test('outputs: closing a dedicated session that finished without its sheet resolves the blocked key', async () => {
+  const sb = sandbox();
+  const { id, status, home } = fmLaunch(sb, 'dedicated');
+  setNotices(sb, id, null, 'session.finished');
+  writeStatus({ status_file: status, home, mode: 'dedicated' }, event({ session: id, event: 'session.finished', class: 'terminal', state: 'finished' }), T0, null, sb.env);
+  assert.match(lines(status)[0]!, new RegExp(`^blocked \\[key=kharos-${id}\\] .*finished without the session sheet`));
+  const r = await captured(() => main(['close', id], sb.env));
+  assert.equal(r.value, 0);
+  assert.equal(lines(status).length, 2);
+  assert.match(lines(status)[1]!, new RegExp(`^resolved \\[key=kharos-${id}\\] \\[at=\\d+\\]: kharos ${id} closed by the person`));
 });

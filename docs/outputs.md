@@ -68,8 +68,8 @@ The adapter writes one line per event to one status file, given at launch and ne
 | auto_closed | `resolved [key=...]` if a notice was open, otherwise `note`, with the pull request | `blocked [key=...]` when every pull request was merged (no end mark, so no session sheet), otherwise `failed` |
 
 - A session that waits on you (`waiting_answer`, `waiting_permission`, `quiet_unmarked`, `turn_error`) gets its line again every `watch.remind_min` while it lasts, with the same key, so a decision a waiting session needs is asked again rather than lost; the other notices repeat every `watch.renotify_min`.
-- `session.closed` comes when you close or cancel a session that left a notice open, `failed` and `ended_unmarked` included ([states.md](states.md#closed-by-the-person)).
-  The adapter reads the status file for it, so it writes nothing when no line opened the key (a dedicated task's `failed`) or when a `resolved` line is already there.
+- `session.closed` comes every time you close or cancel a session ([states.md](states.md#closed-by-the-person)).
+  The adapter reads the status file for it and resolves the key whatever opened it (a notice, `failed`, `ended_unmarked`, or a dedicated session that finished without its session sheet); it writes nothing when no line opened the key (a dedicated task's `failed`) or when a `resolved` line is already there.
 - `shared` is for a task that has a local worker owning its status file: the adapter never writes `done` or `failed`, because a cloud session ending is not the task ending.
 - `dedicated` is for a status file that exists only for the cloud session.
   Every `done` there needs the session sheet (`FIM faltou=... ;; refiz=... ;; esperei=...`), so a dedicated launch asks the session for it in the `sheet` field of `KHAROS-DONE`; without it, or with a sheet longer than 600 characters, the adapter writes `blocked [key=...]: ... finished without the session sheet`.

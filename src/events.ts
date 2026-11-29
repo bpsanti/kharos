@@ -60,15 +60,6 @@ export function isTerminalNotice(n: NoticeKind | null): boolean {
   return n !== null && TERMINAL.has(n);
 }
 
-/** Reports that ask for a person and that no later `session.back` took back once the session stopped being read. */
-const LEFT_OPEN: ReadonlySet<EventName> = new Set(['session.failed', 'session.ended_unmarked', 'session.not_fired']);
-
-/** The notice a person may still see as open: the open one, or a last report that nothing answers by itself. */
-export function unresolvedNotice(s: Pick<Session, 'notice' | 'last_notice'>): EventName | null {
-  const last = s.last_notice?.event as EventName | undefined;
-  return (s.notice?.event as EventName | undefined) ?? (last && LEFT_OPEN.has(last) ? last : null);
-}
-
 export function buildEvent(s: Session, name: EventName, previousState: string, reason: string, now: number): KharosEvent {
   const kind = name.slice('session.'.length);
   const at = new Date(now).toISOString();

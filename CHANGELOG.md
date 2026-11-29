@@ -74,8 +74,8 @@
 - A permission prompt for a path outside the working directories (a write through a symlink that leaves the repository, for example) now says so: its category is `outside_directories`, no longer `unknown` with "a reason kharos cannot tell".
 - A permission notice that has waited less than a minute says `with no answer for less than 1 min`, not `0 min`.
 - `/kharos:close` now closes what was left open in the outputs.
-  A session closed, or a queued launch cancelled, with a notice open, or after `session.failed`, `session.ended_unmarked` or `session.not_fired`, raises one `session.closed` (`progress`), delivered at once.
-  The firstmate adapter turns it into `resolved [key=kharos-<id>]` when that key is still open in the status file; before, the `blocked` line stayed open for good.
+  Every session closed, and every queued launch cancelled, raises one `session.closed` (`progress`), delivered at once.
+  The firstmate adapter turns it into `resolved [key=kharos-<id>]` when that key is still open in the status file (a notice, `failed`, `ended_unmarked`, or a dedicated session that finished without its session sheet); before, the `blocked` line stayed open for good.
 - A message sent to a session that ended now follows it again.
   `kharos send` and `/kharos:send` used to set it back to `running` with nobody reading, so its reply never reached the log or the outputs, and it held its `watch.max_open` slot until someone ran `kharos follow <id> --detach`; a follower started before the send stopped at once, since the session still read as ended.
   The send now starts a follower process when no follower reads the session, and says that the session holds its slot again until it ends.

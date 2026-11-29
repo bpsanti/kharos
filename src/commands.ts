@@ -12,7 +12,7 @@ import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPa
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
 import { lastPersonMessage, sinceLastUser, watchConfig } from './track.ts';
 import { addIntent } from './state.ts';
-import { buildEvent, enqueue, readOutbox, unresolvedNotice } from './events.ts';
+import { buildEvent, enqueue, readOutbox } from './events.ts';
 import type { QueueRecord } from './queue.ts';
 import { loadUndelivered, MAX_ATTEMPTS } from './outputs/index.ts';
 
@@ -490,12 +490,8 @@ export function close(paths: Paths, ref: string, now: number, forge: Forge | nul
   updateRegistry(paths, (reg) => {
     const cur = reg.sessions[s.id];
     if (!cur || cur.step === 'closed') return;
-    // The person's word ends a notice left open: say so, so an output that holds it open can resolve it.
-    const open = unresolvedNotice(cur);
-    if (open) {
-      const reason = cur.step === 'queued' ? 'cancelled by the person while queued' : 'closed by the person';
-      enqueue(paths, [{ ...buildEvent(cur, 'session.closed', cur.state, reason, now), open_notice: open }]);
-    }
+    const reason = cur.step === 'queued' ? 'cancelled by the person while queued' : 'closed by the person';
+    enqueue(paths, [buildEvent(cur, 'session.closed', cur.state, reason, now)]);
     cur.notice = null;
     cur.step = 'closed';
     cur.closed_at = new Date(now).toISOString();
