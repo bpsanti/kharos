@@ -171,7 +171,7 @@ test('follow: a closed session that still runs raises no alert when its reads ke
   const sb = sandbox();
   const id = openOne(sb);
   close(sb.paths, id, T0 + MIN);
-  assert.ok(loadRegistry(sb.paths).sessions[id]?.closing_at);
+  assert.equal(loadRegistry(sb.paths).sessions[id]?.step, 'closed');
   const failure: WaitOutcome = { kharos: 'wait', id, state: 'running', notice: null, url: null, waited_s: 1, reads: 1, reader_cost_usd: 0, report: '', changed: false, key: 'ok', error: 'reads failed' };
   const code = await followLoop(sb.paths, {
     id,
@@ -189,7 +189,7 @@ test('follow: a closed session that still runs raises no alert when its reads ke
 test('follow: a detached follower runs on its own and writes to its log', async () => {
   const sb = sandbox();
   const id = openOne(sb);
-  close(sb.paths, id, T0 + MIN, null, { stopped: true });
+  close(sb.paths, id, T0 + MIN, null);
   // A closed session ends the loop at once, so the real process exits right after its first look.
   const pid = detachedSpawner(['follow', id], followerLog(sb.paths, id), sb.env);
   assert.ok(pid && pid > 0);
@@ -263,7 +263,7 @@ test('stop hook: a handover, the watcher, a closed or ended session, or no sessi
   assert.equal(calls.length, 1);
   fs.rmSync(sb.paths.followers, { recursive: true, force: true });
 
-  close(sb.paths, id, T0 + 50 * MIN, null, { stopped: true });
+  close(sb.paths, id, T0 + 50 * MIN, null);
   assert.equal(stop(ctx(T0 + 50 * MIN), input), null);
   assert.equal(calls.length, 1);
 });

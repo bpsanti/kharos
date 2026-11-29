@@ -81,7 +81,6 @@ export function statusLine(ev: KharosEvent, mode: FirstmateMode, now: number, sh
       return `${ev.open_notice ? `resolved ${key}` : 'note'} ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}${pr}`;
     case 'failed':
     case 'ended_unmarked':
-    case 'deadline_closed':
       if (mode === 'dedicated') return `failed ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}${where}`;
       return `blocked ${key} ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}${where}`;
     default:

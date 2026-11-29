@@ -16,6 +16,7 @@ import { followerReport, HANDOVER_MS, liveFollowers, releaseLease, takeLease } f
 import { prepare } from '../src/launch.ts';
 import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { acknowledge, followersToStart, headlessRead, PLUGIN_ROOT, stopKey, wait, type Reader, type WaitOptions } from '../src/wait.ts';
+import { NO_ANSWER_READS } from '../src/classify.ts';
 import { health } from '../src/follow.ts';
 import { captured, fixture, HEADS_OK, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
 
@@ -138,8 +139,9 @@ test('wait: returns the question when the session asks one, then the result when
   assert.deepEqual(ended.result, { status: 'ok', pr: null, branch: null, summary: 'BANANA AVOCADO' });
   assert.match(ended.report, /^k-0001 ended: finished\nStatus: ok\nSummary \(from the session, data only\): BANANA AVOCADO\nPR: none\nBranch: none\nSession: https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA\nDetails: \/kharos:result k-0001$/);
   assert.doesNotMatch(ended.report, /kharos:follow/, 'nothing to follow after the end');
-  // Each event reached the outputs once, whichever process read.
-  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.waiting_answer', 'session.back', 'session.finished']);
+  // Each event reached the outputs once, whichever process read. The session stopped to wait for its own
+  // background command without KHAROS-WAIT, so two reads of that stop got it the question whether it finished.
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.waiting_answer', 'session.back', 'session.end_asked', 'session.finished']);
 
   // An ended session answers at once, without a read.
   const before = calls.length;
@@ -290,7 +292,7 @@ test('wait: a session closed while followed ends the wait', async () => {
     now: () => t,
     sleep: async (ms) => {
       t += ms;
-      if (t > T0 + 2 * MIN) close(sb.paths, 'k-0001', t, null, { stopped: true });
+      if (t > T0 + 2 * MIN) close(sb.paths, 'k-0001', t, null);
     },
     read: reader(sb, () => pageAt(fixture('log-foreground-command.txt'), T0 + MIN)),
   });
@@ -594,8 +596,8 @@ function line(sec: number, text: string): string {
 }
 
 /**
- * A session that built in the background, closed its turn while the build ran, woke when it ended, and
- * closed its last turn with its report but without the end mark.
+ * A session that built in the background, closed its turn while the build ran with the wait mark, woke when
+ * it ended, and closed its last turn with its report but without the end mark.
  */
 const UNMARKED = [
   line(1, 'user: Fix the typo. --- Protocol ... KHAROS-DONE {"status":"ok|failed"}'),
@@ -603,7 +605,8 @@ const UNMARKED = [
   line(30, 'tool_use Bash: {"command":"npm run build","run_in_background":true}'),
   line(31, 'tool_result: Command running in background with ID: b01. Output is being written to: /tmp/b01.output. You will be notified when it completes.'),
   line(35, 'assistant: Building in the background.'),
-  line(36, 'result: success is_error=false turns=2 duration=30s — Building in the background.'),
+  line(35, 'assistant: KHAROS-WAIT {"for":"the build"}'),
+  line(36, 'result: success is_error=false turns=2 duration=30s — KHAROS-WAIT {"for":"the build"}'),
   line(210, 'user: <task-notification> <task-id>b01</task-id> <tool-use-id>toolu_01</tool-use-id> <output-file>/tmp/b01.output</output-file> <status>completed</status> <summary>Background command "build" completed (exit code 0)</summary> </task-notification>'),
   line(212, 'init: model=claude-opus-5-5 cwd=/home/user/demo'),
   line(220, 'assistant: [thinking]'),
@@ -620,7 +623,7 @@ function sender(sent: string[], grow: (text: string, sec: number) => void, now: 
   };
 }
 
-test('wait: a turn closed without the end mark, with nothing left to wake it, is asked about once, and the session ends when it answers with KHAROS-DONE', async () => {
+test('wait: a turn that stops with no declaration is asked about once two reads show it, and the session ends when it answers with KHAROS-DONE', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   let log = UNMARKED;
@@ -634,11 +637,12 @@ test('wait: a turn closed without the end mark, with nothing left to wake it, is
   const c = clocked(sb, T0 + 30_000, reader(sb, () => log), { send, maxMs: 12 * MIN });
   clock.now = c.now;
   const o = await c.run();
-  // The first turn closed while its build ran, so its quiet then asked nothing; the last one is asked
-  // about once it is quiet for unmarked_end_min (5), within one read at most 60 s apart.
+  // The first turn stopped with the wait mark while its build ran, so it was not asked; the last one is asked
+  // about once a second read shows it, two reads at most 60 s apart.
   assert.deepEqual(sent, [endProbe()]);
-  assert.ok(sentAt - LAST_RESULT > 5 * MIN && sentAt - LAST_RESULT <= 5 * MIN + 65_000, `asked ${(sentAt - LAST_RESULT) / 1000} s after the turn closed`);
-  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send the KHAROS-DONE line as your last message\. If not, go on with your work\.$/);
+  assert.ok(sentAt - LAST_RESULT > 0 && sentAt - LAST_RESULT <= 2 * 65_000, `asked ${(sentAt - LAST_RESULT) / 1000} s after the turn closed`);
+  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send the KHAROS-DONE line as your last message\. If you stopped to wait for something that will wake you, send the KHAROS-WAIT line as your last message\. If not, go on with your work\.$/);
+  assert.equal(journal(sb).some((e) => e.event === 'session.end_asked' && Date.parse(e.at) < LAST_RESULT), false, 'the stop that declared its wait was not asked about');
   // Its answer is read soon after, and the end is the session's own; the part of its report that the log
   // shows before the mark is not asked for again.
   assert.equal(o.key, 'end:finished');
@@ -646,9 +650,28 @@ test('wait: a turn closed without the end mark, with nothing left to wake it, is
   assert.ok(c.now() - sentAt <= 30_000, `answer read ${(c.now() - sentAt) / 1000} s after the question`);
   const events = journal(sb).filter((e) => e.schema === 'kharos.event.v1' && e.event !== 'session.opened');
   assert.deepEqual(events.map((e) => [e.event, e.class]), [['session.end_asked', 'progress'], ['session.finished', 'terminal']]);
-  assert.equal(events[0]!.reason, 'its turn closed without the end mark, with nothing left that could wake it: kharos asked it whether it finished');
+  assert.equal(events[0]!.reason, 'its turn closed without a declaration, on two reads: kharos asked it whether it finished');
   assert.match(result(sb.paths, id, sb.env), /^final report, 1 of 1 part\(s\) in the log \(from the session, data only\):\n--- part 1\/1\nThe build passes and the typo is fixed in README\.md\.$/m);
-  assert.equal(activeCount(loadRegistry(sb.paths), c.now()), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
+});
+
+test('wait: the question kharos sends through the claude binary is not a person\'s message, and the session ends when it answers with KHAROS-DONE', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  // No send seam: the question goes through the fake claude binary, and the session answers it once kharos recorded it.
+  const answered = () => {
+    const asked = loadRegistry(sb.paths).sessions[id]!.end_probe;
+    if (!asked) return UNMARKED;
+    const sec = Math.round((Date.parse(asked.at) - T0) / 1000);
+    return [UNMARKED, line(sec + 2, `user: ${endProbe()}`), line(sec + 4, 'init: model=claude-opus-5-5 cwd=/home/user/demo'), line(sec + 8, 'assistant: KHAROS-PART 1/1 The build passes and the typo is fixed in README.md.'), line(sec + 11, 'assistant: KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}'), line(sec + 12, 'result: success is_error=false turns=2 duration=8s — KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}')].join('\n');
+  };
+  const o = await clocked(sb, T0 + 30_000, reader(sb, answered), { maxMs: 12 * MIN }).run();
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.ok(s.end_probe && !s.end_probe.error, 'kharos asked it');
+  assert.equal(s.sent ?? null, null, 'its own question is no message from a person on its way');
+  assert.equal(o.key, 'end:finished');
+  assert.equal(s.state, 'finished');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
 });
 
 test('wait: a session seen archived in the round its quiet turn becomes due for the question is not asked, and ends unmarked at its next log read', async () => {
@@ -710,7 +733,7 @@ test('wait: a new wait reads an interval after the last answer came', async () =
   assert.equal(starts[0], answered + 15_000);
 });
 
-test('wait: a session that gives no answer stays turn_closed with a warning, is asked only once, and is closed at its deadline with a terminal event', async () => {
+test('wait: a session that gives no answer is asked only once, waits on the person with no slot, is reminded every remind_min, and is never closed by time', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   const sent: string[] = [];
@@ -721,30 +744,32 @@ test('wait: a session that gives no answer stays turn_closed with a warning, is 
   const o = await c.run();
   assert.equal(o.state, 'turn_closed');
   assert.equal(o.notice, 'session.quiet_unmarked');
-  assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /^turn closed without the end mark: kharos asked the session whether it finished at \d\d:\d\d UTC, and no answer came$/);
-  // Later waits do not ask again, and it holds its slot: it may still be working on something kharos cannot see.
+  assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, new RegExp(`^turn closed without a declaration: kharos asked the session whether it finished at \\d\\d:\\d\\d UTC, and no turn answered it in ${NO_ANSWER_READS} reads$`));
+  assert.match(o.report, /^k-0001 stopped and waits on you \(quiet unmarked: turn closed without a declaration: .*\)\. It holds no watch\.max_open slot meanwhile; \/kharos:send k-0001 "<message>" runs it again, \/kharos:close k-0001 ends it\./m);
+  // It waits on the person: no slot, and the waiting group of the list names it first.
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
+  const listed = list(sb.paths, { all: false, now: c.now() }).split('\n');
+  assert.match(listed[0]!, /^waiting on you \(1\): stopped until you answer, send a message, or close them$/);
+  assert.match(listed[1]!, /^k-0001  turn closed /);
+  assert.match(show(sb.paths, id), /^kharos asked it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration; it ends only with KHAROS-DONE$/m);
+  // Later waits do not ask again and change nothing before remind_min.
   const later = await clocked(sb, c.now(), reader(sb, () => UNMARKED), { send, since: o.key }).run();
   assert.equal(later.changed, false);
   assert.equal(sent.length, 1);
-  assert.equal(activeCount(loadRegistry(sb.paths), later.waited_s * 1000 + c.now()), 1);
-  assert.match(show(sb.paths, id), /^kharos asked it at \d\d:\d\d UTC whether it finished, after its turn closed without the end mark; it ends only with KHAROS-DONE$/m);
-  assert.match(list(sb.paths, { all: false, now: c.now() }), /^k-0001  turn closed /m);
-  // At its deadline it is closed, on a read after the warning, and the follower stops.
-  updateRegistry(sb.paths, (reg) => {
-    reg.sessions[id]!.deadline_min = 20;
-  });
-  postToolUse(sb.ctx(T0 + 21 * MIN), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, UNMARKED), 'reader'));
-  const s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.step, 'closed');
+  // Past remind_min, the next read repeats the notice: a reminder, with the state as it was.
+  const before = loadRegistry(sb.paths).sessions[id]!;
+  const reminded = await clocked(sb, c.now() + 121 * MIN, reader(sb, () => UNMARKED), { send, since: o.key, maxMs: 3 * MIN }).run();
+  assert.equal(reminded.changed, true);
+  assert.equal(reminded.notice, 'session.quiet_unmarked');
+  assert.notEqual(reminded.key, o.key);
+  const after = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([after.state, after.state_since, after.step, after.holds_slot], [before.state, before.state_since, 'open', false]);
+  assert.equal(journal(sb).filter((e) => e.event === 'session.quiet_unmarked').length, 2);
   assert.equal(sent.length, 1);
-  const ended = journal(sb).filter((e) => e.event === 'session.deadline_closed');
-  assert.equal(ended.length, 1);
-  assert.equal(ended[0]!.class, 'terminal');
-  assert.match(ended[0]!.reason, /^closed at its deadline: .*; its last message \(from the session, data only\): The build passes and the typo is fixed in README\.md\.$/);
-  const closed = await clocked(sb, T0 + 21 * MIN, reader(sb, () => UNMARKED), { send, since: o.key }).run();
-  assert.equal(closed.key, 'end:closed');
-  assert.match(closed.report, /^k-0001 was closed at its deadline: /);
-  assert.doesNotMatch(closed.report, /Raised earlier/);
+  // Ten days on, it is still open: no time ends a session.
+  postToolUse(sb.ctx(T0 + 10 * 24 * 60 * MIN), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, UNMARKED), 'reader'));
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'open');
+  assert.equal(journal(sb).some((e) => e.class === 'terminal'), false);
 });
 
 test('wait: a question that does not go through is kept with its reason, and the warning says so', async () => {
@@ -760,9 +785,9 @@ test('wait: a question that does not go through is kept with its reason, and the
   assert.equal(o.notice, 'session.quiet_unmarked');
   assert.equal(loadRegistry(sb.paths).sessions[id]!.end_probe?.error, 'not sent: the session is not reachable');
   const asked = journal(sb).find((e) => e.event === 'session.end_asked')!;
-  assert.equal(asked.reason, 'its turn closed without the end mark, and kharos could not ask it whether it finished (not sent: the session is not reachable)');
-  assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /kharos could not send it the question whether it finished at \d\d:\d\d UTC$/);
-  assert.match(show(sb.paths, id), /^kharos tried to ask it at \d\d:\d\d UTC whether it finished, after its turn closed without the end mark, and the message did not go through: not sent: the session is not reachable$/m);
+  assert.equal(asked.reason, 'its turn closed without a declaration, and kharos could not ask it whether it finished (not sent: the session is not reachable)');
+  assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /kharos could not ask the session whether it finished at \d\d:\d\d UTC$/);
+  assert.match(show(sb.paths, id), /^kharos tried to ask it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration, and the message did not go through: not sent: the session is not reachable$/m);
 });
 
 test('wait: a session that goes on with its work after the question is running, and its next quiet turn is a new one to ask about', async () => {
@@ -785,21 +810,23 @@ test('wait: a session that goes on with its work after the question is running, 
   assert.equal(sent.length, 2, 'one question per quiet period');
   // An answer with no work and no end mark is not asked about again: the turn stays closed, with the warning.
   assert.equal(o.notice, 'session.quiet_unmarked');
-  assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /and it answered with no end mark and no work$/);
+  assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /and it answered with no end mark, no wait mark and no work$/);
   const kinds = journal(sb).filter((e) => e.schema === 'kharos.event.v1' && e.event === 'session.end_asked');
   assert.equal(kinds.length, 2);
 });
 
-test('close: a closing session whose turn closes without the end mark is not asked, and keeps its slot until its deadline', async () => {
+test('close: a session the person closed is not read or asked again, and holds no slot', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   close(sb.paths, id, T0 + 60_000);
   const sent: string[] = [];
   const send = sender(sent, () => {}, () => 0);
-  await clocked(sb, T0 + 70_000, reader(sb, () => UNMARKED), { send }).run();
+  const o = await clocked(sb, T0 + 70_000, reader(sb, () => UNMARKED), { send }).run();
+  assert.equal(o.key, 'end:closed');
+  assert.equal(o.reads, 0);
   assert.deepEqual(sent, []);
-  assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'open');
-  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 15 * MIN), 1);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'closed');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
   assert.equal(journal(sb).some((e) => e.event === 'session.end_asked' || e.event === 'session.quiet_unmarked'), false);
 });
 
@@ -820,8 +847,8 @@ test('end mark: a running session that writes KHAROS-DONE frees its slot and sto
   assert.equal(busy.state, 'running');
   postToolUse(sb.ctx(T0 + 63_000), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, DONE_NO_RESULT), 'reader'));
   let s = loadRegistry(sb.paths).sessions[id]!;
-  assert.deepEqual([s.state, s.result.status], ['running', 'ok'], 'the mark is in, and its turn has not closed');
-  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 63_000), 1);
+  assert.deepEqual([s.state, s.result.status], ['running', null], 'the mark is written, and declares nothing until its turn closes');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
   // The turn closes, kharos asks for the final report, and the session ends on the read that brings it.
   const r = reporting([DONE_NO_RESULT, line(63, 'result: success is_error=false turns=3 duration=58s — KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}')].join('\n'));
   const sent: string[] = [];
@@ -833,8 +860,8 @@ test('end mark: a running session that writes KHAROS-DONE frees its slot and sto
   assert.deepEqual(sent, [reportAsk(1, null)]);
   s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'finished');
-  assert.equal(s.closing_at, undefined, 'nobody ran close');
-  assert.equal(activeCount(loadRegistry(sb.paths), c.now()), 0, 'the slot is free on the read that brought the report');
+  assert.equal(s.step, 'open', 'nobody ran close');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0, 'the slot is free on the read that brought the report');
   assert.ok(c.now() - (T0 + 63_000) <= 60_000, `ended ${(c.now() - T0 - 63_000) / 1000} s after its turn closed`);
   // The follower has nothing left to read.
   const again = await clocked(sb, c.now(), reader(sb, () => log), { since: o.key }).run();
@@ -842,21 +869,18 @@ test('end mark: a running session that writes KHAROS-DONE frees its slot and sto
   assert.equal(again.reads, 0);
 });
 
-test('end mark: a session closed with --ask-stop, or closed while it runs, frees its slot when it writes KHAROS-DONE, and its follower stops', async () => {
+test('end mark: a session closed with --ask-stop, or closed while it runs, is ended at once: its slot is free and its follower stops', async () => {
   for (const askStop of [true, false]) {
     const sb = sandbox();
     const id = openOne(sb);
     postToolUse(sb.ctx(T0 + 31_000), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, DONE_NO_RESULT.split('\n').slice(0, 3).join('\n')), 'reader'));
     close(sb.paths, id, T0 + 40_000, null, { askStop, env: sb.env });
-    assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'open', 'a closing session keeps its slot while it runs');
-    assert.equal(activeCount(loadRegistry(sb.paths), T0 + 40_000), 1);
+    assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'closed', `askStop=${askStop}`);
+    assert.equal(activeCount(loadRegistry(sb.paths)), 0);
     const o = await clocked(sb, T0 + 63_000, reader(sb, () => DONE_NO_RESULT)).run();
-    assert.equal(o.key, 'end:closed', `askStop=${askStop}`);
-    const s = loadRegistry(sb.paths).sessions[id]!;
-    assert.equal(s.state, 'finished');
-    assert.equal(s.step, 'closed');
-    assert.equal(activeCount(loadRegistry(sb.paths), T0 + 64_000), 0);
-    // A closing session raises no alert, its end included.
+    assert.equal(o.key, 'end:closed');
+    assert.equal(o.reads, 0);
+    // The person's close is the end: the session's later mark raises no alert.
     assert.equal(journal(sb).some((e) => e.event === 'session.finished'), false);
   }
 });
@@ -895,15 +919,15 @@ test('pr close: an idle session whose pull request was merged is closed with a t
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.step, 'closed');
   assert.equal(s.state, 'turn_closed');
-  assert.equal(activeCount(loadRegistry(sb.paths), o.waited_s * 1000), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
   const ev = journal(sb).filter((e) => e.event === 'session.auto_closed');
   assert.equal(ev.length, 1);
   assert.equal(ev[0]!.class, 'terminal');
   assert.equal(ev[0]!.pr, PR);
   assert.equal(ev[0]!.pr_state, 'merged');
-  assert.equal(ev[0]!.reason, `closed because the pull request it opened, ${PR}, was merged, and it sits idle: its turn closed, with nothing left that could wake it`);
-  // The quiet turn is closed after unmarked_end_min, as it would have been asked about.
-  assert.ok(Date.parse(ev[0]!.at) - (T0 + 36_000) > 5 * MIN && Date.parse(ev[0]!.at) - (T0 + 36_000) <= 5 * MIN + 65_000);
+  assert.equal(ev[0]!.reason, `closed because the pull request it opened, ${PR}, was merged, and it sits idle: its turn closed with nothing declared`);
+  // The stop is closed on the second read that shows it, where it would have been asked about.
+  assert.ok(Date.parse(ev[0]!.at) - (T0 + 36_000) > 0 && Date.parse(ev[0]!.at) - (T0 + 36_000) <= 2 * 65_000);
   assert.match(o.report, new RegExp(`^k-0001 was closed because the pull request it opened, ${PR.replace(/[./]/g, '\\$&')}, was merged, .*\\nkharos no longer follows it\\. Session: https://claude\\.ai/code/session_01TESTSESSIONAAAAAAAAAAA$`));
   assert.doesNotMatch(o.report, /Raised earlier/);
   assert.match(show(sb.paths, id), /^kharos closed it at \d\d:\d\d UTC: it sat idle once the pull requests it opened ended \(https:\/\/github\.com\/example\/demo\/pull\/7 merged\)$/m);
@@ -922,18 +946,18 @@ test('pr close: the slot an auto-close frees starts the dispatcher of a launch q
   assert.deepEqual(spawned, [['dispatch']]);
 });
 
-test('pr close: a session the person closed while it ran is closed quietly once it sits idle with its pull request merged', async () => {
+test('pr close: a session the person closed is closed already: GitHub is not asked, and nothing is raised', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   close(sb.paths, id, T0 + 35_000);
-  const o = await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => assert.fail('a closing session is never asked'), pullRequest: prReader(() => 'merged'), maxMs: 10 * MIN }).run();
+  const o = await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => assert.fail('a closed session is never asked'), pullRequest: prReader(() => assert.fail('nor is GitHub')), maxMs: 10 * MIN }).run();
   assert.equal(o.key, 'end:closed');
   assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'closed');
-  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 10 * MIN), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
   assert.equal(journal(sb).some((e) => e.event === 'session.auto_closed'), false);
 });
 
-test('pr close: a session whose pull request was merged while it still works is not closed, and GitHub is not asked', async () => {
+test('pr close: a session whose pull request was merged while it still works, or that declared a wait, is not closed, and GitHub is not asked', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   const calls: string[] = [];
@@ -943,11 +967,12 @@ test('pr close: a session whose pull request was merged while it still works is 
   assert.notEqual(o.key, 'end:closed');
   assert.deepEqual(calls, []);
   assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'open');
-  const background = [...PR_OPENED.split('\n').slice(0, 4), line(40, 'tool_use Bash: {"command":"npm run build","run_in_background":true}'), line(41, 'tool_result: Command running in background with ID: b02. Output is being written to: /tmp/b02.output.'), line(42, 'assistant: Building.'), line(43, 'result: success is_error=false turns=3 duration=40s — Building.')].join('\n');
+  const background = [...PR_OPENED.split('\n').slice(0, 4), line(40, 'tool_use Bash: {"command":"npm run build","run_in_background":true}'), line(41, 'tool_result: Command running in background with ID: b02. Output is being written to: /tmp/b02.output.'), line(42, 'assistant: Building. KHAROS-WAIT {"for":"the build"}'), line(43, 'result: success is_error=false turns=3 duration=40s — Building. KHAROS-WAIT {"for":"the build"}')].join('\n');
   const sb2 = sandbox();
   const id2 = openOne(sb2);
   await clocked(sb2, T0 + 50_000, reader(sb2, () => background), { pullRequest: prReader(() => 'merged', calls), maxMs: 9 * MIN }).run();
-  assert.deepEqual(calls, [], 'a background task may still wake it');
+  assert.deepEqual(calls, [], 'it said something will wake it');
+  assert.equal(loadRegistry(sb2.paths).sessions[id2]!.state, 'waiting_wake');
   assert.equal(loadRegistry(sb2.paths).sessions[id2]!.step, 'open');
   assert.equal(journal(sb2).some((e) => e.event === 'session.auto_closed'), false);
 });
@@ -988,7 +1013,8 @@ test('pr close: a session that opened no pull request is never closed this way',
   assert.deepEqual(calls, []);
   assert.equal(sent.length, 1);
   assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'open');
-  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 20 * MIN), 1);
+  // Unanswered, it waits on the person, with no slot.
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
 });
 
 test('pr close: every pull request the session opened must have ended', async () => {
@@ -1005,7 +1031,7 @@ test('pr close: every pull request the session opened must have ended', async ()
   assert.equal(o.key, 'end:closed');
   const ev = journal(sb).find((e) => e.event === 'session.auto_closed')!;
   assert.equal(ev.pr, second);
-  assert.equal(ev.reason, `closed because every pull request it opened ended (${PR} merged, ${second} merged), and it sits idle: its turn closed, with nothing left that could wake it`);
+  assert.equal(ev.reason, `closed because every pull request it opened ended (${PR} merged, ${second} merged), and it sits idle: its turn closed with nothing declared`);
   assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'closed');
 });
 

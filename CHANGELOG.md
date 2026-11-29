@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### A session ends only on a declaration
+
+- A session now ends only when someone declares it: its own `KHAROS-DONE` at a turn end, `/kharos:close`, every pull request it opened merged or closed while it stopped with nothing declared, or the platform (archived, removed, or an environment that never started).
+  No rule ends a session at a time any more; time only raises notices, and a notice never changes whether a session ended.
+- The deadline is gone: `--deadline`, a profile's `deadline_min`, `session.overdue` and `session.deadline_closed` no longer exist.
+  `prepare --deadline` is refused with a message that says what replaces it.
+- `/kharos:close` ends a session at once and frees its slot: the `closing` state and `--stopped` are gone, and `--ask-stop` still asks the session to stop first.
+  A closed session is not read or asked anything again, and raises no event.
+- A mark counts at a turn end: what the session said after its last tool call, the `result` line included, or before a repository's Stop hook held its turn open.
+  An ended session that events wake stays ended, whatever it says in those turns; only a message from a person reopens it.
+- New mark `KHAROS-WAIT {"for":"..."}`: a session that stops while something it started or follows will wake it says so, and is `waiting_wake`, keeps its slot and is not asked whether it finished.
+  The launch footer and the question whether it finished name it.
+- The question whether it finished goes once two reads in a row show the same turn end with nothing declared, instead of after `watch.unmarked_end_min` of quiet with no background task left.
+  kharos no longer reads background tasks from the log, and `watch.unmarked_end_min` and `watch.quiet_end_min` are gone.
+  Only the answer settles it: `KHAROS-DONE` ends the session, `KHAROS-WAIT` makes it wait, and work makes it run; with no declaration it waits on you.
+  A message kharos sent (the question, or a request for a part of the final report) counts as unanswered after 12 reads that still show the same turn end.
+- `watch.max_open` now bounds the sessions that run: a session holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way.
+  A session that stopped and waits on you (a question, a permission prompt, or a declaration it did not give) holds none, so a queued launch can take its place; answering several of them at once runs each again, and the count can pass the cap for a while, which `/kharos:list` says.
+- A session that waits on you is reminded of every `watch.remind_min` (new, 120 minutes by default) while it lasts, with its `needs_you` notice again and no change of state, and `/kharos:list` shows such sessions first, under `waiting on you`.
+- A message sent with `/kharos:send` to any session that is not closed, and does not wait on a permission prompt, is a message on its way until its log shows it: the session runs and holds its slot meanwhile, however long that takes, instead of falling back to the old end after 5 minutes.
+- A pull request is registered from the platform's `code change published: <URL>` line and from the pull request `KHAROS-DONE` names, besides the call that created it, so the close once its pull requests ended reaches the sessions that open one.
+- A session that `list_runs` reads with no run of it, on two answers in a row, was removed by the platform: it ends as `ended_unmarked`, with a reason that says so.
+- A page of the log that says its older events did not fit (`showing the newest N transcript event(s) on this page; the M older one(s) did not fit ...`) is read as partial, as one that says older events exist.
+- Events of one timestamp that a page's edge splits keep the order the log has, whatever order the pages came in; a gap before a page is found even when its events share a timestamp with the stored ones.
+
+### Migrating
+
+- Configuration: `deadline_min` in a profile and `watch.unmarked_end_min`, `watch.quiet_end_min` still load and are ignored; `/kharos:doctor` names them, and the next change kharos writes to the file drops them.
+- Scripts and orchestrators: drop `--deadline` from `kharos prepare` and `--stopped` from `kharos close`; stop expecting `session.overdue` and `session.deadline_closed`; a `session.quiet_unmarked`, `session.waiting_answer`, `session.waiting_permission` or `session.turn_error` notice may now come again every `watch.remind_min` with the same name.
+- The registry: a session an earlier version left `closing` is read as closed, and a message sent after an end as a message on its way; a session left `overdue` is read again from its log at its next read.
+- Sessions launched before this version have no `KHAROS-WAIT` line in their footer: a stop that waits for its own background task is asked whether it finished, and its answer settles it.
+
 ### Updating kharos
 
 - `/kharos:doctor` shows the installed kharos and the latest release on GitHub, and when a newer one is out, the `CHANGELOG.md` sections between them.

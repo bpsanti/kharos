@@ -279,10 +279,17 @@ export function postToolUse(ctx: Ctx, input: HookInput): HookOutput {
         }
         const row = s.session_id ? rows.find((x) => x.id === s.session_id) : rows[0];
         if (s.session_id && !row && s.step === 'open') {
-          // The account sees the routine but not its session: another login, or a deleted session.
-          failedRead(ctx, s, 'list_runs does not show the session');
-          return reshape(r.status, { kharos: s.id, read: 'failed' }, `kharos: ${s.id} is not in list_runs (${s.read_failures} failed read(s) in a row).`);
+          // The routine, which a launch has alone, is readable and its one run is gone: on two such reads in a
+          // row, the platform removed the session. A follower reads only with the account that launched it, so
+          // another login shows as invisible before any read.
+          s.missing_runs = (s.missing_runs ?? 0) + 1;
+          if (s.missing_runs >= 2 && !TERMINAL_STATES.has(s.state)) {
+            settle(ctx, s, { state: 'ended_unmarked', notice: 'ended_unmarked', reason: 'the session is no longer in list_runs: the platform removed it' });
+            return reshape(r.status, { kharos: s.id, step: s.step }, `kharos: ${s.id} is no longer in list_runs: it was removed.`);
+          }
+          return reshape(r.status, { kharos: s.id, run_status: null }, `kharos: ${s.id} is not in list_runs; a second such read says it was removed.`);
         }
+        s.missing_runs = 0;
         if (!s.session_id && row && (s.step === 'firing' || s.step === 'routine_created')) {
           openSession(s, row.id, row.url, ctx.now);
           enqueue(ctx.paths, [buildEvent(s, 'session.opened', 'launching', 'the cloud session started', ctx.now)]);
@@ -407,11 +414,11 @@ function applyRuns(ctx: Ctx, s: Session, row: { status: string | null; worker_st
 /**
  * Stores a log page and updates the session; returns the one-line answer for the model. A session list_runs
  * saw archived ends unmarked here when a page of its log was read and still leaves it without an end; a
- * failed or empty read, or a message that reopened it and does not show in its log yet, leaves it as it is.
+ * failed or empty read, or a message sent to it that its log does not show yet, leaves it as it is.
  */
 function readLogInto(ctx: Ctx, s: Session, r: ReturnType<typeof readToolResponse>, ti: Record<string, unknown>): string {
   const out = readLogPage(ctx, s, r, ti);
-  if (!s.archived_at || s.reopened || s.read_failures > 0 || s.step !== 'open' || TERMINAL_STATES.has(s.state)) return out;
+  if (!s.archived_at || s.sent || s.read_failures > 0 || s.step !== 'open' || TERMINAL_STATES.has(s.state)) return out;
   settle(ctx, s, { state: 'ended_unmarked', notice: 'ended_unmarked', reason: 'the session was archived without an end mark' });
   return `${out} The session was archived without an end mark.`;
 }
@@ -425,8 +432,8 @@ function readLogPage(ctx: Ctx, s: Session, r: ReturnType<typeof readToolResponse
   }
   const header = readLogHeader(r);
   const page = parseLog(r.summary);
-  const merged = mergePage(logPath(ctx.paths, s.id), page);
   const fromCursor = typeof ti.cursor === 'string';
+  const merged = mergePage(logPath(ctx.paths, s.id), page, { before: fromCursor ? (s.gap_before ?? null) : null });
   return applyRead(ctx, s, merged, header, fromCursor, page);
 }
 

@@ -40,6 +40,22 @@ test('doctor: a ready profile passes, with the Claude side still to be seen', ()
   assert.doesNotMatch(formatChecks(checks), /^info/m, 'information lines show only with --verbose');
 });
 
+test('doctor: the keys of the deadline and of the timed ends are named as ignored, and the configuration still loads', () => {
+  const sb = sandbox();
+  writeConfig(sb, {
+    profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01TESTENVIRONMENT', deadline_min: 120 } },
+    watch: { unmarked_end_min: 5, quiet_end_min: 40 },
+  });
+  const checks = runDoctor(sb.paths, { now: T0, env: sb.env }, deps());
+  const text = formatChecks(checks);
+  assert.match(text, /^warn {2}config: watch\.unmarked_end_min, watch\.quiet_end_min, profiles\.demo\.deadline_min are ignored: kharos no longer ends a session at a time, only on a declaration/m);
+  assert.match(text, /Remove them from .*config\.json; the next change kharos writes there drops them too\./);
+  assert.doesNotMatch(text, /^fail {2}config/m);
+  // Without them, nothing is said.
+  writeConfig(sb);
+  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps())), /are ignored|is ignored/);
+});
+
 test('doctor: each gap comes with its fix', () => {
   const sb = sandbox();
   writeConfig(sb);

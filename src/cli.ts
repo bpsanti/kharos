@@ -48,7 +48,7 @@ const NO_FLAGS: FlagSpec = { booleans: [], values: [] };
 export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   prepare: {
     booleans: ['no-push', 'queue'],
-    values: ['profile', 'model', 'revision', 'title', 'deadline', 'file', 'session', 'output', 'status-file', 'firstmate-home', 'firstmate-mode'],
+    values: ['profile', 'model', 'revision', 'title', 'file', 'session', 'output', 'status-file', 'firstmate-home', 'firstmate-mode'],
   },
   action: { booleans: [], values: ['session'] },
   resume: NO_FLAGS,
@@ -58,7 +58,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   log: { booleans: ['full'], values: ['session'] },
   send: NO_FLAGS,
   result: NO_FLAGS,
-  close: { booleans: ['ask-stop', 'stopped'], values: [] },
+  close: { booleans: ['ask-stop'], values: [] },
   dispatch: NO_FLAGS,
   environments: { booleans: [], values: ['session', 'repo'] },
   'env-guide': { booleans: ['copy', 'open'], values: ['repo', 'revision', 'profile'] },
@@ -86,7 +86,9 @@ const REMOVED_FLAGS: Record<string, string> = {
   cached: 'was removed: a shell read without --session already prints the stored events',
   json: 'was removed',
   model: 'was removed from setup: set the model per launch with /kharos:run, or in the configuration file',
-  deadline: 'was removed from setup: set the deadline per launch with /kharos:run, or in the configuration file',
+  deadline:
+    'was removed: kharos never ends a session at a time any more. A session ends with its own KHAROS-DONE, with /kharos:close, once every pull request it opened is merged or closed, or when the platform archives or removes it; launch again without --deadline',
+  stopped: 'was removed: /kharos:close ends the session and frees its watch.max_open slot at once',
   tools: 'was removed',
   connectors: 'was removed',
   'no-connectors': 'was removed',
@@ -171,10 +173,10 @@ function need(args: Args, i: number, what: string): string {
 }
 
 const USAGE = `usage: kharos <command>
-  prepare [--profile p] [--model m] [--revision r] [--title t] [--deadline min] [--file f] [--no-push] [--queue] [--session id]   (instruction on stdin)
+  prepare [--profile p] [--model m] [--revision r] [--title t] [--file f] [--no-push] [--queue] [--session id]   (instruction on stdin)
           [--output firstmate --status-file <home>/state/<task>.status --firstmate-home <home> [--firstmate-mode shared|dedicated]]
   resume <id> | rearm <id> | show <id> | list [--all] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
-  send <id>   (text on stdin) | result <id> | close <id> [--ask-stop] [--stopped]
+  send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
@@ -217,7 +219,6 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           ...(flag(args, 'model') !== undefined ? { model: flag(args, 'model') as string } : {}),
           ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}),
           ...(flag(args, 'title') !== undefined ? { title: flag(args, 'title') as string } : {}),
-          ...(intFlag(args, 'deadline') !== undefined ? { deadline_min: intFlag(args, 'deadline') as number } : {}),
           claude_session: flag(args, 'session') ?? null,
           now,
           env,
@@ -230,7 +231,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           notice();
           return 0;
         }
-        out(`${s.id} prepared: ${s.profile}, ${s.model}, deadline ${s.deadline_min} min${s.no_push ? ', no push asked' : ''}.${pre ? `\n${pre}` : ''}\nNext: call RemoteTrigger with action "create" and body {"kharos_launch":"${s.id}"}.`);
+        out(`${s.id} prepared: ${s.profile}, ${s.model}${s.no_push ? ', no push asked' : ''}.${pre ? `\n${pre}` : ''}\nNext: call RemoteTrigger with action "create" and body {"kharos_launch":"${s.id}"}.`);
         notice();
         return 0;
       }
@@ -270,7 +271,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         out(cmd.result(paths, need(args, 0, 'session id'), env));
         return 0;
       case 'close':
-        out(cmd.close(paths, need(args, 0, 'session id'), now, ghForge(realGh(env)), { askStop: args.flags['ask-stop'] === true, stopped: args.flags.stopped === true, env }));
+        out(cmd.close(paths, need(args, 0, 'session id'), now, ghForge(realGh(env)), { askStop: args.flags['ask-stop'] === true, env }));
         // A slot may be free now for a queued launch.
         kickQueue(paths, now, env);
         return 0;

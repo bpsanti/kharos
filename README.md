@@ -84,12 +84,12 @@ Set `"update": { "notify": false }` in the configuration to turn the line off.
 |---|---|
 | `/kharos:setup [owner/repo] [--profile p] [--revision branch]` | Takes this Claude account from zero to ready for a repository, once, then writes its launch profile |
 | `/kharos:doctor [--profile p] [--verbose]` | Checks login, plan, configuration, repository, Claude access, environment and permission rules, with the action for each gap; shows a newer kharos release, with what changed, and updates the plugin on your yes ([Updating](#updating)); `--verbose` adds limits and policy counts |
-| `/kharos:run "<instruction>" [--profile p] [--revision branch] [--model m] [--title t] [--deadline min] [--file path] [--no-push] [--queue]` | Launches one cloud session, records it, and starts its follower in the background; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the footer line that asks the session to push work in progress; `--queue` queues a launch that finds every slot taken |
-| `/kharos:list [--all]` | Lists followed sessions from the local registry, with their followers and the open slots |
+| `/kharos:run "<instruction>" [--profile p] [--revision branch] [--model m] [--title t] [--file path] [--no-push] [--queue]` | Launches one cloud session, records it, and starts its follower in the background; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the footer line that asks the session to push work in progress; `--queue` queues a launch that finds every slot taken |
+| `/kharos:list [--all]` | Lists followed sessions from the local registry, the ones waiting on you first, with their followers and the slots in use |
 | `/kharos:log <id> [lines]` | Shows the last lines of a session's log |
-| `/kharos:send <id> "<text>"` | Sends a message into the session; the reply shows on the next read. A session that ended runs again: it holds its slot again, and a follower process reads it until it ends again |
+| `/kharos:send <id> "<text>"` | Sends a message into the session; the reply shows on the next read. A session that stopped or ended runs again (one that waits on a permission prompt does not: answer it on its page): it holds a slot while it runs, without a check of `watch.max_open` (answering several at once can pass the cap, by design), and a follower process reads it when none does |
 | `/kharos:result <id>` | Shows the end mark, pull request and branch, the final report kharos collected, put together from its numbered parts (or the last message), and how to bring the work here |
-| `/kharos:close <id> [--ask-stop] [--stopped]` | Stops following a session, and shows where to delete its routine; `--ask-stop` first sends the session a request to stop; cancels a queued launch. A session that still runs is `closing` (below) |
+| `/kharos:close <id> [--ask-stop]` | Ends a session for kharos at once: it is no longer followed and frees its slot; shows where to delete its routine; `--ask-stop` first sends the session a request to stop; cancels a queued launch |
 | `/kharos:permissions [on\|off\|state]` | Unblock all: frees every permission prompt kharos can free for this account, in one step, after one confirmation; `off` takes back what it turned on; `state` shows where it stands. It never changes a repository's own files |
 
 Commands that spend plan usage or change state can only be started by you, not by the model.
@@ -98,7 +98,7 @@ Both forms work: `/kharos:log k-0001` and `/kharos log k-0001`; `/kharos` alone 
 
 ### For scripts
 
-The `kharos` CLI also serves scripts and orchestrators, with no model: `kharos prepare` (with `--output firstmate --status-file <file> --firstmate-home <home>` for the firstmate adapter), `show`, `list`, `log <id> [lines] [--full]` (the events already stored), `send`, `result`, `close [--ask-stop] [--stopped]`, `follow <id> [--detach]`, `wait`, `followers`, `health` (exits with 1 when an open session has no live follower, for cron or launchd) and `permissions approvals` (what the permission hook allowed).
+The `kharos` CLI also serves scripts and orchestrators, with no model: `kharos prepare` (with `--output firstmate --status-file <file> --firstmate-home <home>` for the firstmate adapter), `show`, `list`, `log <id> [lines] [--full]` (the events already stored), `send`, `result`, `close [--ask-stop]`, `follow <id> [--detach]`, `wait`, `followers`, `health` (exits with 1 when an open session has no live follower, for cron or launchd) and `permissions approvals` (what the permission hook allowed).
 `kharos help` lists every command.
 
 ## How a launch works
@@ -117,27 +117,28 @@ The person checks the routine page, and when it shows no run and no Claude Code 
 The re-arm is accepted only within 10 minutes of an empty `list_runs`, asks for its own approval, and fires nothing; `/kharos:run --resume <id>` then fires it once.
 A run that the auto mode classifier refused needs no re-arm: Claude Code tells kharos about that refusal, so the launch goes back to "routine created" and `/kharos:run --resume <id>` fires it once; a refusal in a permission dialog, or in a headless session that is not in auto mode, reaches no hook, so it keeps the re-arm path.
 
-### Closing a session
+### How a session ends
 
-A session closed while it still runs keeps its `watch.max_open` slot: it is `closing`, and kharos goes on reading it, with no alerts, only to free the slot when the session ends or when its deadline passes, whichever comes first.
-`kharos close <id> --stopped` frees the slot at once, for a session you saw stop.
-Freeing the slot never stops the session: only `--ask-stop` asks it to stop (it commits and pushes what it has first, unless the launch was `--no-push`), and only its page stops it.
+A session ends only when someone declares it, and never at a time:
 
-A session frees its slot by itself in two cases, with nobody running `/kharos:close`:
-
-- It writes `KHAROS-DONE`: its follower asks it for its final report, one part per turn ([The final report](#the-final-report)), and the read that brings the last part makes it `finished` (or `failed`), frees its slot and stops its follower.
-  A session that was `closing` is not asked: it is closed on the read that sees the mark.
-- It opened a pull request, every pull request it opened is merged or closed, and it sits idle: its turn closed, no call is open, no background task it started can still wake it, and it has been quiet for `watch.unmarked_end_min` (5 minutes).
+- **The session**: it writes `KHAROS-DONE` at the end of a turn.
+  Its follower asks it for its final report, one part per turn ([The final report](#the-final-report)), and the read that brings the last part makes it `finished` (or `failed`), frees its slot and stops its follower.
+- **You**: `/kharos:close <id>` ends it for kharos at once and frees its slot.
+  That never stops the cloud session: only `--ask-stop` asks it to stop (it commits and pushes what it has first, unless the launch was `--no-push`), and only its page stops it.
+- **GitHub**: it opened a pull request, every pull request it opened is merged or closed, and it stopped with nothing declared, a stop that two reads in a row showed.
   The follower then closes it with `session.auto_closed` (`terminal`), which names the pull request and whether it was merged, instead of asking it whether it finished.
-  The follower asks GitHub through your own `gh`, only while the session sits idle, and keeps the answer for 5 minutes; a merge is never asked again.
+  kharos knows the pull requests the platform says the session published (`code change published`), the ones its calls created, and the one its `KHAROS-DONE` names.
+  The follower asks GitHub through your own `gh`, only while the session sits stopped, and keeps the answer for 5 minutes; a merge is never asked again.
   While `gh` fails, it is asked again only after those 5 minutes, so a `gh` that is logged out or offline does not hold up every read.
-  A session that is working is never closed this way, however its pull request stands, and a session that opened no pull request is never closed this way.
-  Closing it never stops the cloud session; kharos only stops following it.
+  A session that works, waits, or asks is never closed this way, however its pull request stands, and neither is one that opened no pull request.
+- **The platform**: the session was archived or removed with no end mark (`session.ended_unmarked`), or its environment failed before it started (`session.failed`).
+
+Closing it never stops the cloud session; kharos only stops following it.
 
 ### Queued launches
 
 A launch refused because every `watch.max_open` slot is taken can wait instead: `/kharos:run --queue "<instruction>"` runs every check and the permission preflight as usual, stores the routine body, and records the launch as `queued`, with nothing created.
-When a slot frees (a session ends, is closed or is refused, a closing one ends or reaches its deadline, or an idle one is closed once its pull requests ended), the hook, command or follower that sees it starts a dispatcher, which fires the oldest queued launch it can fire now, then the next while slots are free:
+When a slot frees (a session ends, is closed or is refused, stops to wait on a person, or is closed once its pull requests ended), the hook, command or follower that sees it starts a dispatcher, which fires the oldest queued launch it can fire now, then the next while slots are free:
 
 - The fire is a paid action with nobody present: a minimal headless Claude Code in auto mode makes the same RemoteTrigger calls `/kharos:run --resume` names, so Claude Code's classifier approves the `run`, and the hook allows one `run` per launch, as always.
   Each headless Claude Code makes one call, the one its user message names: the `create`, then the `run` in a process of its own.
@@ -211,13 +212,18 @@ See [docs/follow.md](docs/follow.md) for how it works and its limits.
 
 ### What a follower reports
 
-Each read is classified by code, not by the model: `running`, `turn_closed`, `silent`, `waiting_answer`, `waiting_permission`, `looping`, `overdue`, `usage_limit`, `invisible`, `finished`, `failed`.
-A session ends with its own `KHAROS-DONE` mark (also as its answer to the question below), at its deadline after that question brought no mark, or once every pull request it opened is merged or closed while it sits idle ([Closing a session](#closing-a-session)); "could not read" is never taken for "finished".
-When a turn closes without the mark and stays quiet for `watch.unmarked_end_min` (5 minutes), with no background task left that could wake it (every task it started, a background command, a `Monitor` or a background agent, has ended, by its notice of the end, a wait on its output that saw it end, or a stop that worked), the follower asks the session once whether it finished: one short message that asks for the `KHAROS-DONE` line, or to go on with its work.
-The session ends when it answers with `KHAROS-DONE`, and is `running` again when it goes on working; with no answer, or an answer with neither, it stays `turn_closed` with the `session.quiet_unmarked` warning, keeps its `watch.max_open` slot, and is closed at its deadline with `session.deadline_closed` (`terminal`), which carries its last message.
-It is asked once per quiet period, never past its deadline, and never once you closed it.
-A session whose pull requests all ended is closed instead of asked ([Closing a session](#closing-a-session)).
-While a task it started may still wake it, a closed turn is only a warning after `watch.quiet_end_min` (40 minutes).
+Each read is classified by code, not by the model: `provisioning`, `running`, `silent`, `looping`, `waiting_wake`, `turn_closed`, `waiting_answer`, `waiting_permission`, `usage_limit`, `invisible`, `finished`, `failed`, `ended_unmarked`.
+A session ends only on a declaration ([How a session ends](#how-a-session-ends)); no time ends it, and "could not read" is never taken for "finished".
+A session marks each turn end, as its launch footer asks: `KHAROS-DONE` when the work is over, `KHAROS-QUESTION` when it needs an answer, and `KHAROS-WAIT` when it stops while something it started or follows will wake it (a background command, a CI run it waits on); `waiting_wake` keeps its slot.
+When a turn stops with no mark, and two reads in a row show that same stop, the follower asks the session once whether it finished: one short message that asks for the `KHAROS-DONE` line, the `KHAROS-WAIT` line, or more work.
+Only the answer settles it: `KHAROS-DONE` ends the session, `KHAROS-WAIT` makes it wait, and work makes it `running` again.
+An answer with none of them, or none at all, leaves it `turn_closed` with `session.quiet_unmarked`: it waits on you, as a session with an open question or an open permission prompt does.
+
+A session that waits on you holds no `watch.max_open` slot, so nothing else brings it to mind: its notice comes again every `watch.remind_min` (120 minutes) while it lasts, without changing its state, and `/kharos:list` shows it first, under `waiting on you`, with its link.
+`watch.max_open` therefore bounds the sessions that run: one holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way.
+`/kharos:send` does not check `watch.max_open`: when you answer several stopped sessions at once, each runs again whatever the count, so more than `watch.max_open` can run for a while.
+This is by design, not a bug: the slot follows the turn, so a stopped session that waits on you holds none until you answer it.
+`/kharos:list` says so, and a queued launch waits until the count is under the cap again.
 A session waiting at a permission prompt raises a notice that names the tool and a fixed category of why it asks (an ask rule of the organization, an ask rule of the repository, a check of Claude Code itself that no rule can allow, the auto mode classifier after blocked calls, or a reason kharos cannot tell), with the link to the session, where a person answers it.
 Only the tool name and a fixed category leave the machine: what the tool would run never does.
 `kharos health` exits with 1 when an open session has no live follower, for launchd, cron or any other check.
@@ -234,12 +240,11 @@ The last message of a turn does show, so kharos collects the report itself, afte
 - The session answers with one message that starts with `KHAROS-PART <i>/<n>` and holds that part, and the read that brings it sends the request for the next one.
 - The session is `finished` (or `failed`) on the read that brings the last part, with one `session.finished` (or `session.failed`); until then it is `turn_closed` or `running`, keeps its `watch.max_open` slot, shows as `collecting report` in `/kharos:list`, and `/kharos:result` says which part kharos asked for.
 - A part the log already shows is not asked for again.
-- The deadline does not stop the collection: the work is over, and the report is what it was for.
 
-kharos stops asking, and the session ends with the reason in its event and in `/kharos:result`, when a request brings no turn within `watch.unmarked_end_min` (5 minutes), when the turn of the end mark does not close within it, when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing.
+kharos stops asking, and the session ends with the reason in its event and in `/kharos:result`, when a request brings no turn while 12 reads in a row still show the turn it followed, when a request could not be sent three times, when the report has more than 100 parts, or when two requests beyond one per part still left a part missing.
 A turn that a request opened and that stays open is read by the usual rules (`running`, then `silent`), and the end waits for that turn to close.
 `/kharos:result` then shows the parts that came and names the missing ones; the session page has the whole text.
-A session you closed, or one the service archived, is not asked.
+A session the service archived is not asked, and one you closed is not read again.
 
 ## Permission prompts
 
@@ -299,8 +304,8 @@ Each Claude account has its own files: with a `CLAUDE_CONFIG_DIR` other than `~/
 |---|---|
 | Runs started by hand, per routine | 30 per hour |
 | Runs started by hand, per account | 100 per hour |
-| Concurrent cloud sessions | exists; no published number (`watch.max_open` is a local cap, 10 by default, that `/kharos:setup` asks once; `--queue` waits for a slot instead of being refused) |
-| Session cost | not readable: the run log the tool returns carries no token usage or cost, so kharos cannot show what a session spent; the usage page of claude.ai does, and `--deadline` raises an overdue notice past a set time |
+| Concurrent cloud sessions | exists; no published number (`watch.max_open` is a local cap on the sessions that run, 10 by default, that `/kharos:setup` asks once; `--queue` waits for a slot instead of being refused) |
+| Session cost | not readable: the run log the tool returns carries no token usage or cost, so kharos cannot show what a session spent; the usage page of claude.ai does |
 | Message length in the log | each message is cut to about two thousand characters and flattened to one line, and what a session only thought never shows; kharos asks a session that ended for its final report one part per turn, at most 100 parts ([The final report](#the-final-report)), `/kharos:result` puts them together and names the parts that are missing or cut, and the session page has the whole text |
 | Deleting a routine | not possible through the tool: each launch leaves a disabled routine, and `/kharos:close` prints the link of its page, where it is deleted |
 | Stopping a session | not possible through the tool: `/kharos:close --ask-stop` asks the session to stop, and its page stops it |

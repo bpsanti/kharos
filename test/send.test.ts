@@ -9,7 +9,6 @@ import { postToolUse, preToolUse, type HookInput } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
 import { followerReport, liveFollowers, takeLease } from '../src/lease.ts';
 import { activeCount, loadRegistry } from '../src/registry.ts';
-import { REOPEN_SHOW_MS } from '../src/track.ts';
 import { acknowledge, type Reader, type WaitOutcome } from '../src/wait.ts';
 import { fixture, HEADS_OK, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
 
@@ -43,7 +42,7 @@ function endedOne(sb: Sandbox): string {
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'finished');
   acknowledge(sb.paths, { id, alerts: s.unacked } as WaitOutcome, 'shell', at('2026-11-25T19:05:00Z'));
-  assert.equal(activeCount(loadRegistry(sb.paths), at('2026-11-25T19:05:00Z')), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
   return id;
 }
 
@@ -82,7 +81,7 @@ test('send: a message to an ended session starts a follower, which reads the rep
   const out = sendAndFollow(sb.paths, id, 'Send part 1 of your final report again.', sb.env, spawner, () => sentAt);
   assert.equal(fs.readFileSync(`${sb.dir}/sent.txt`, 'utf8'), 'Send part 1 of your final report again.');
   assert.match(out, /^sent to k-0001; its reply shows on the next read\.$/m);
-  assert.match(out, /^It had finished, and runs again: it holds a watch\.max_open slot until it ends again \(1 of 10 in use\)\.$/m);
+  assert.match(out, /^It had finished, and runs again: it holds a watch\.max_open slot while it runs \(1 of 10 in use\)\.$/m);
   assert.match(out, /^No follower read k-0001, so a follower process reads it now \(pid \d+\) until it ends, and writes each change to .*k-0001\.follower\.log\.$/m);
   assert.deepEqual(calls, [['follow', id]]);
   assert.deepEqual(followerReport(sb.paths, sentAt).map((f) => [f.id, f.kind]), [[id, 'shell']]);
@@ -120,35 +119,40 @@ test('send: a message to an ended session starts a follower, which reads the rep
 
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'finished');
-  assert.equal(s.reopened, null);
-  assert.equal(activeCount(loadRegistry(sb.paths), t), 0, 'the next end frees the slot again');
+  assert.equal(s.sent, null);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0, 'the next end frees the slot again');
   assert.equal(liveFollowers(sb.paths, t).size, 0, 'the follower gave the lease back at the end');
   // One end for each turn that ended, none for a read that still showed the old end.
   assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished', 'session.finished']);
 });
 
-test('send: a read that still finds the old end keeps a reopened session running, for at most 5 minutes', () => {
+test('send: a read that still finds the old end keeps the session running until its log shows the message, however long that takes', () => {
   const sb = sandbox();
   const id = endedOne(sb);
   const sentAt = at('2026-11-25T19:10:00Z');
   sendMessage(sb.paths, id, 'Send part 1 of your final report again.', sb.env, sentAt);
-  assert.equal(loadRegistry(sb.paths).sessions[id]!.reopened?.at, new Date(sentAt).toISOString());
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.sent?.at, new Date(sentAt).toISOString());
 
   read(sb, sentAt + MIN, ENDED);
   let s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'running');
-  assert.ok(s.reopened, 'still waiting for the message');
-  assert.equal(activeCount(loadRegistry(sb.paths), sentAt + MIN), 1);
+  assert.ok(s.sent, 'still waiting for the message');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
 
-  // The message never shows: once REOPEN_SHOW_MS has passed, the end the log shows stands, with the reason.
-  read(sb, sentAt + REOPEN_SHOW_MS + 1_000, ENDED);
+  // The message never shows: no time restores the old end. The silence is a warning, and the slot stays held.
+  read(sb, sentAt + 6 * 60 * MIN, ENDED);
   s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([s.state, s.notice?.event], ['silent', 'session.silent_severe']);
+  assert.ok(s.sent);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
+  assert.deepEqual(readOutbox(sb.paths).map((x) => x.event.event), ['session.opened', 'session.finished', 'session.silent_severe']);
+
+  // It shows at last, with the reply: the session ends again.
+  read(sb, sentAt + 6 * 60 * MIN + MIN, ENDED + ASKED + REPLY);
+  s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.sent, null);
   assert.equal(s.state, 'finished');
-  assert.equal(s.reopened, null);
-  const last = readOutbox(sb.paths).at(-1)!.event;
-  assert.equal(last.event, 'session.finished');
-  assert.equal(last.reason, 'the session wrote its end mark; kharos collected its final report; the message sent at 19:10 UTC did not show in its log within 5 min');
-  assert.equal(activeCount(loadRegistry(sb.paths), sentAt + REOPEN_SHOW_MS + 1_000), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
 });
 
 test('send: a reopened session that list_runs saw archived runs on until its log shows the message', () => {
@@ -208,7 +212,7 @@ test('send: the message showing in the log ends the reopening, even before the r
   sendMessage(sb.paths, id, 'Send part 1 of your final report again.', sb.env, sentAt);
   read(sb, sentAt + 30_000, ENDED + ASKED);
   const s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.reopened, null);
+  assert.equal(s.sent, null);
   assert.notEqual(s.state, 'finished', 'the old end mark is before the message, so it no longer counts');
 });
 
@@ -231,4 +235,21 @@ test('send: an open session that a follower reads, or a closed one, gets no seco
   assert.equal(said, 'sent to k-0001; its reply shows on the next read.');
   assert.equal(calls.length, 0);
   assert.equal(loadRegistry(other.paths).sessions[closed]!.step, 'closed');
+});
+
+test('send: a message to a session waiting on a permission prompt leaves it waiting on the person, without a slot', () => {
+  const sb = sandbox();
+  const id = launched(sb);
+  const log = fixture('log-permission-prompt.txt').split('\n').filter((l) => !l.includes('20:22:04')).join('\n');
+  read(sb, at('2026-11-25T20:21:00Z'), log);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'waiting_permission');
+  const out = sendMessage(sb.paths, id, 'Skip step 2.', sb.env, at('2026-11-25T20:22:00Z'));
+  assert.match(out, /waiting on a permission request, which a message does not answer/);
+  // The message queues behind the prompt in the log; the prompt is still the person's to answer.
+  for (const [now, page] of [[at('2026-11-25T20:22:30Z'), log], [at('2026-11-25T20:23:00Z'), fixture('log-permission-prompt.txt')]] as const) {
+    read(sb, now, page);
+    const s = loadRegistry(sb.paths).sessions[id]!;
+    assert.deepEqual([s.state, s.notice?.event, s.sent ?? null], ['waiting_permission', 'session.waiting_permission', null]);
+    assert.equal(activeCount(loadRegistry(sb.paths)), 0);
+  }
 });

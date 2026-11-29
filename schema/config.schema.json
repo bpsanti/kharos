@@ -110,8 +110,8 @@
         },
         "deadline_min": {
           "type": "integer",
-          "minimum": 1,
-          "default": 180
+          "deprecated": true,
+          "description": "Ignored: kharos never ends a session at a time. A session ends with its own KHAROS-DONE, /kharos:close, its pull requests ending, or the platform archiving or removing it. The doctor warns while the file sets it."
         },
         "environment_name": {
           "type": "string",
@@ -161,15 +161,13 @@
         },
         "quiet_end_min": {
           "type": "integer",
-          "minimum": 1,
-          "default": 40,
-          "description": "Minutes of quiet after a turn closed without an end mark, while a background task it started may still wake it, before kharos warns (session.quiet_unmarked)."
+          "deprecated": true,
+          "description": "Ignored: no rule reads the time since a turn closed any more. The doctor warns while the file sets it."
         },
         "unmarked_end_min": {
           "type": "integer",
-          "minimum": 1,
-          "default": 5,
-          "description": "Minutes of quiet after a turn closed without an end mark, with no background task left that could wake it, before kharos asks the session once whether it finished; with no end mark as long again after that, it warns (session.quiet_unmarked)."
+          "deprecated": true,
+          "description": "Ignored: kharos asks a session whether it finished once two reads show the same turn end, not after a time. The doctor warns while the file sets it."
         },
         "loop_failures": {
           "type": "integer",
@@ -179,13 +177,20 @@
         "renotify_min": {
           "type": "integer",
           "minimum": 1,
-          "default": 60
+          "default": 60,
+          "description": "Minutes between repeats of a notice that does not wait on a person (silent, looping, usage limit, invisible)."
+        },
+        "remind_min": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120,
+          "description": "Minutes between reminders of a session that stopped and waits on a person: an open question, an open permission prompt, or a turn that stopped with no declaration. A reminder never changes the state."
         },
         "max_open": {
           "type": "integer",
           "minimum": 1,
           "default": 10,
-          "description": "How many launches may be open at once; /kharos:setup asks it once. Each open session spends plan usage, and the service publishes no limit of its own."
+          "description": "How many sessions may run at once; /kharos:setup asks it once. A session holds a slot while its turn is open, while it declared KHAROS-WAIT, or while a message to it is on its way; one stopped and waiting on a person holds none, so answering several at once can run more than this. Each running session spends plan usage, and the service publishes no limit of its own."
         }
       }
     },

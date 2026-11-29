@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { claudeBin, readAuthStatus, type AuthStatus } from './account.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
-import { ConfigError, loadConfig, otherAccount, repoSlug, type Config, type Profile } from './config.ts';
+import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
 import { StateError } from './fsutil.ts';
 import type { Paths } from './paths.ts';
 import { assess, parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
@@ -195,6 +195,12 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
   if (names.length === 0) add('fail', 'profile', 'the configuration has no profile', ['Run /kharos:setup.']);
   add('ok', 'config', `${paths.config} (${Object.keys(config.profiles).length} profile(s), default ${config.default_profile ?? 'none'})${paths.account ? `, the files of Claude config folder ${paths.account}` : ''}`);
   pendingMigration(paths, opts.shared ?? null, auth?.account ?? null, add);
+  const retired = retiredKeys(paths);
+  if (retired.length) {
+    add('warn', 'config', `${retired.join(', ')} ${retired.length === 1 ? 'is' : 'are'} ignored: kharos no longer ends a session at a time, only on a declaration (its KHAROS-DONE, /kharos:close, its pull requests ending, or the platform archiving or removing it)`, [
+      `Remove ${retired.length === 1 ? 'it' : 'them'} from ${paths.config}; the next change kharos writes there drops ${retired.length === 1 ? 'it' : 'them'} too.`,
+    ]);
+  }
   const policy = accountPolicy(paths, deps.managedPolicy());
   if (policy.status === 'found' && policy.noCopy) {
     const at = loadConfirmation(paths, 'no-org-settings')?.confirmed_at.slice(0, 10) ?? 'an earlier day';
@@ -247,7 +253,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
   if (reg) {
     const hourAgo = opts.now - 3600_000;
     const fires = Object.values(reg.sessions).filter((s) => s.fired_at && Date.parse(s.fired_at) > hourAgo).length;
-    add('info', 'limits', `${activeCount(reg, opts.now)} open of watch.max_open ${config.watch.max_open}; ${fires} fire(s) in the last hour (the service allows about 100 per account per hour, 30 per routine)`);
+    add('info', 'limits', `${activeCount(reg)} running of watch.max_open ${config.watch.max_open}; ${fires} fire(s) in the last hour (the service allows about 100 per account per hour, 30 per routine)`);
   }
   if (reg) {
     const problems = followerProblems(paths, opts.now);

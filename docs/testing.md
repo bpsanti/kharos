@@ -12,9 +12,29 @@ The tests use a fake `claude` binary and a temporary `KHAROS_HOME`, and never re
 They set `KHAROS_RELEASES_API=off`, which turns off every read of kharos's latest release; the tests of the update check point it at a local server instead.
 The log fixtures in `test/fixtures/` are recorded test sessions with their ids replaced; any new fixture must be synthetic or anonymized.
 
+`test/endstate.test.ts` checks the end model with property tests (fast-check, a development dependency only): logs generated as `get_run_log` text and parsed by kharos's own parser.
+They check that a session ends only on its own end mark at a turn end, that no time decides a state or a slot, that an ended session never runs again or takes a slot until a person speaks, that a session holds a slot exactly while it can run without a person, that the forge's word is taken only from a session that stopped with nothing declared, and that pages read as kharos reads them give the state of the whole log.
+`FAST_CHECK_RUNS` sets the cases per property (300 by default); run more before a change to the classifier:
+
+```
+FAST_CHECK_RUNS=20000 node --test --disable-warning=ExperimentalWarning test/endstate.test.ts
+```
+
+## Replaying your own sessions
+
+`test/replay.test.ts` replays synthetic logs of each kind of ending in the repository.
+The logs of real sessions hold their text and stay on your machine, so their replay is local and off by default: name kharos state folders in `KHAROS_REPLAY`, separated by `:`, and the test reads each one's `sessions.json` and `logs/` read-only, prints how kharos recorded each session against what the end model makes of its stored log, and fails on a difference other than the two expected ones (an end mark whose turn end the stored log does not have yet, and a session an earlier version left in its deadline state).
+
+```
+KHAROS_REPLAY="$HOME/.local/state/kharos:$HOME/.local/state/kharos/accounts/<account>" \
+  node --test --disable-warning=ExperimentalWarning --test-reporter=tap test/replay.test.ts
+```
+
+It never writes to those folders, and what it prints stays in your terminal.
+
 ## End to end, with real cloud sessions
 
-Each run spends plan usage, so keep the task small and the deadline short.
+Each run spends plan usage, so keep the task small.
 
 1. Use a separate state folder, so the test does not touch your own sessions:
    ```
@@ -42,6 +62,8 @@ What to provoke:
 | Question | an instruction that asks a question with `KHAROS-QUESTION` before changing anything; answer it with `/kharos:send` |
 | Mid-run message | `/kharos:send` while the session works; the reply shows on the next read |
 | End | the session's `KHAROS-DONE` mark, with the pull request |
+| Wait | an instruction that runs `sleep 180` in the background and stops its turn with `KHAROS-WAIT`, then once without it: the first is `waiting_wake` and is not asked, the second is asked whether it finished after two reads |
+| Waiting on you | an instruction that stops with no mark and answers the question with words only: `quiet_unmarked`, no slot, listed under `waiting on you`, and reminded after `remind_min` |
 | Follower after an answer | answer a question with `/kharos:send`; the next report must be the next change, not the same question |
 | Message after the end | `/kharos:send` to a session that ended; the send starts a follower process, the reply shows in `kharos log --full`, and the next `KHAROS-DONE` frees the slot |
 | Follower after a restart | close the launching Claude Code session while the cloud session runs, open it again, and end a turn: the Stop hook starts a follower process |

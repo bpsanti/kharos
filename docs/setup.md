@@ -19,9 +19,10 @@ It shows one list of everything a launch needs, in the order each step depends o
    Picking it is that confirmation: setup shows the full list of what unblock all frees before it asks, and when you pick that mode it turns all of it on itself, with no separate command for you to run.
 7. Profile: written only when the steps above are settled, as the default profile when it is the first one.
 
-Once per account, it also asks how many cloud sessions may be open at once (`watch.max_open`), with the question it asks anyway, or alone before the profile is written.
+Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), with the question it asks anyway, or alone before the profile is written.
 It offers 10 (the default), 5 or 20, and any number can be named.
-The cap is kharos's own: each open session spends plan usage like any other session, the service publishes no limit on concurrent cloud sessions, and it caps runs started by hand at 30 per routine and 100 per account per hour.
+The cap is kharos's own: each running session spends plan usage like any other session, the service publishes no limit on concurrent cloud sessions, and it caps runs started by hand at 30 per routine and 100 per account per hour.
+A session holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way; one stopped and waiting on you holds none, so answering several of them at once can run more than the cap for a while ([states.md](states.md#the-slot)).
 
 It works on the first gap, checks again after you fix it, and asks only what it cannot settle itself.
 Run again, it asks nothing it already knows.
@@ -38,7 +39,8 @@ A profile that an earlier kharos wrote with a mode that is gone (`standard`, `ho
 `--permissions default` is accepted as `as-is`, and `auto-unblock` as `unblock-all`.
 
 `kharos setup` takes `--repo`, `--profile`, `--revision`, `--from-schedule`, `--environment`, `--confirmed`, `--permissions` (with `--unblock-expect <token>` for `unblock-all`, and `--no-org-settings` when that token is the one for the statement that the account has no organization settings), `--max-open`, `--adopt` and `--no-remote-tool`; `/kharos:setup` passes them for you.
-The other fields of a profile (`model`, `deadline_min`, `allowed_tools`, `connectors`) are edited in the configuration file, and `/kharos:run` takes `--model` and `--deadline` for one launch.
+The other fields of a profile (`model`, `allowed_tools`, `connectors`) are edited in the configuration file, and `/kharos:run` takes `--model` for one launch.
+A profile's `deadline_min`, and `watch.unmarked_end_min` and `watch.quiet_end_min`, are no longer read: a configuration that sets them still loads, and `/kharos:doctor` says they are ignored.
 
 ## Commit identity
 
@@ -128,7 +130,8 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 | `managed hooks only` | the managed settings set `allowManagedHooksOnly`, so no repository hook runs and the permission hook never answers a prompt (warning) | ask the organization's administrator to narrow the rules instead |
 | `unblock all` | one line for everything unblock all frees: on (warning), partly on with what is missing and why (warning), or off | `/kharos:permissions` turns on the rest, unless every part available here is on already; `/kharos:permissions off` takes back what unblock all turned on |
 | `permission hook` | `permission_hook` is on (warning); per profile, what the branch's hook answers (broad rules marked), a missing or changed script or rules file, a hook on the branch while the setting is off, or mirrored organization ask rules while the organization disables bypass mode (warning) | `/kharos:permissions off` when unblock all turned it on, otherwise `permission_hook: false` in the configuration; a hook on the branch itself is changed or removed in its files there |
-| `limits` | (information) open sessions against `watch.max_open`, and fires in the last hour | wait, or close finished sessions |
+| `config` | the configuration still sets `deadline_min`, `watch.unmarked_end_min` or `watch.quiet_end_min`, which kharos no longer reads (warning) | remove them from the file |
+| `limits` | (information) running sessions against `watch.max_open`, and fires in the last hour | wait, or close finished sessions |
 
 ## Claude's access to the repository
 

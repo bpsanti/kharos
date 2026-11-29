@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { readAuthStatus } from '../src/account.ts';
 import { footer, reportAsk } from '../src/body.ts';
-import { classify, REPORT_MAX_PARTS, type Verdict } from '../src/classify.ts';
+import { classify, NO_ANSWER_READS, REPORT_MAX_PARTS, type Verdict } from '../src/classify.ts';
 import { close, CommandError, list, result, sendMessage, show } from '../src/commands.ts';
 import { DEFAULT_WATCH } from '../src/config.ts';
 import { postToolUse, preToolUse, type HookInput } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
 import { parseLog } from '../src/logparse.ts';
-import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
+import { activeCount, loadRegistry } from '../src/registry.ts';
 import { acknowledge, wait, type Reader, type WaitOptions } from '../src/wait.ts';
 import { HEADS_OK, partTurn, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
 
@@ -139,7 +139,7 @@ test('report: a session whose parts never reached the log is asked for each part
   const shown: string[] = [];
   const f = follower(sb, T0 + 90_000, () => log.text, (now) => (p, i, text) => {
     // While kharos collects the report the session holds its slot, and says so.
-    slots.push(activeCount(loadRegistry(sb.paths), now()));
+    slots.push(activeCount(loadRegistry(sb.paths)));
     shown.push(show(sb.paths, id).split('\n')[2] ?? '');
     reportAnswers(log, now, REPORT, sent)(p, i, text);
   });
@@ -171,7 +171,7 @@ test('report: a session whose parts never reached the log is asked for each part
   assert.deepEqual(ends(sb).map((e) => [e.event, e.reason, e.summary]), [['session.finished', 'the session wrote its end mark; kharos collected its final report', 'typo fixed']]);
   assert.doesNotMatch(o.report, /Final report/);
   assert.ok(Date.parse(ends(sb)[0]!.at) > ENDED_AT + 30_000, 'the end waits for the report');
-  assert.equal(activeCount(loadRegistry(sb.paths), f.now()), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
   // Each part came within one read of its request: the next request goes out on the read that brings a part.
   assert.ok(f.now() - ENDED_AT <= 3 * 45_000, `the report took ${(f.now() - ENDED_AT) / 1000} s`);
 });
@@ -210,7 +210,7 @@ test('report: a part the log already shows is not asked for again', async () => 
   assert.match(result(sb.paths, id, sb.env), /^final report, 3 of 3 part\(s\) in the log \(from the session, data only\):\n--- part 1\/3\nCoverage: every screen opened\.\n--- part 2\/3\nSuites: all green\.\n--- part 3\/3\nPerformance: no regression\.$/m);
 });
 
-test('report: a session that does not answer is asked once, held for unmarked_end_min, and then ends with the reason', async () => {
+test('report: a session that does not answer is asked once, held for NO_ANSWER_READS reads, and then ends with the reason', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   const sent: string[] = [];
@@ -223,10 +223,11 @@ test('report: a session that does not answer is asked once, held for unmarked_en
   assert.equal(o.key, 'end:finished');
   assert.deepEqual(sent, [reportAsk(1, null)]);
   const [end] = ends(sb);
-  assert.match(end!.reason, /^the session wrote its end mark; its final report is incomplete in the log: kharos asked for part 1 at \d\d:\d\d UTC, and no answer came$/);
-  assert.ok(Date.parse(end!.at) - sentAt > 5 * MIN && Date.parse(end!.at) - sentAt <= 5 * MIN + 65_000, `ended ${(Date.parse(end!.at) - sentAt) / 1000} s after the request`);
+  assert.match(end!.reason, new RegExp(`^the session wrote its end mark; its final report is incomplete in the log: kharos asked for part 1 at \\d\\d:\\d\\d UTC, and no turn answered it in ${NO_ANSWER_READS} reads$`));
+  // A count of reads, which back off to one a minute: several minutes, whatever the clock says.
+  assert.ok(Date.parse(end!.at) - sentAt > 5 * MIN && Date.parse(end!.at) - sentAt <= 12 * MIN, `ended ${(Date.parse(end!.at) - sentAt) / 1000} s after the request`);
   assert.equal(ends(sb).length, 1);
-  assert.equal(activeCount(loadRegistry(sb.paths), f.now()), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
   // With no part at all, the result says so in the summary only: there is no report to show.
   assert.doesNotMatch(result(sb.paths, id, sb.env), /final report/);
 });
@@ -277,7 +278,7 @@ test('report: a session that answers every request with its end mark again is as
     ends(sb).map((e) => [e.event, e.reason]),
     [['session.finished', 'the session wrote its end mark; its final report is incomplete in the log: kharos asked 3 times, and part 1 did not come']],
   );
-  assert.equal(activeCount(loadRegistry(sb.paths), f.now()), 0);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
 });
 
 test('report: a message that reopens a session whose collection ended leaves no request of the old report behind', async () => {
@@ -294,23 +295,23 @@ test('report: a message that reopens a session whose collection ended leaves no 
   assert.doesNotMatch(show(sb.paths, id), /collects its final report/);
 });
 
-test('report: a reopened session whose message never shows ends again with its old report gap, and is not asked for a part', async () => {
+test('report: a session a message reopened runs, holds its slot and is not asked for a part while its log does not show the message, however long', async () => {
   const sb = sandbox();
   const id = openOne(sb);
-  // The collection asked for part 1, and no answer came within unmarked_end_min.
+  // The collection asked for part 1, and no turn answered it.
   const f = follower(sb, T0 + 90_000, () => ENDED, () => () => {});
   assert.equal((await f.run()).key, 'end:finished');
   const t = f.now() + MIN;
   sendMessage(sb.paths, id, 'Now fix the other typo.', sb.env, t);
   assert.match(list(sb.paths, { all: false, now: t }), /^k-0001  running /m);
-  // The message never shows in the log: past the reopen window, the old end stands again.
-  const later = t + 5 * MIN + 1_000;
-  postToolUse(sb.ctx(later), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, ENDED), 'reader'));
+  const before = ends(sb).length;
+  // The message never shows in the log: no time restores the old end.
+  postToolUse(sb.ctx(t + 5 * 60 * MIN), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, ENDED), 'reader'));
   const s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.state, 'finished');
+  assert.equal(s.state, 'silent');
   assert.equal(s.report_due, null);
-  assert.equal(activeCount(loadRegistry(sb.paths), later), 0);
-  assert.match(ends(sb).at(-1)!.reason, /^the session wrote its end mark; its final report is incomplete in the log: kharos asked for part 1 at \d\d:\d\d UTC, and no answer came; the message sent at \d\d:\d\d UTC did not show in its log within 5 min$/);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
+  assert.equal(ends(sb).length, before);
 });
 
 test('report: a request that cannot be sent is sent again, three times at most', async () => {
@@ -356,12 +357,9 @@ test('report: a request that cannot be sent is sent again, three times at most',
   assert.ok(f.now() - ENDED_AT < 5 * MIN, 'three failed sends do not wait for an answer');
 });
 
-test('report: a session past its deadline is still asked for its report, and raises no overdue notice', async () => {
+test('report: a session is asked for its report and raises no notice of its own', async () => {
   const sb = sandbox();
-  const id = openOne(sb);
-  updateRegistry(sb.paths, (reg) => {
-    reg.sessions[id]!.deadline_min = 1;
-  });
+  openOne(sb);
   const log = { text: ENDED };
   const sent: string[] = [];
   const o = await follower(sb, T0 + 90_000, () => log.text, (now) => reportAnswers(log, now, REPORT, sent)).run();
@@ -370,7 +368,7 @@ test('report: a session past its deadline is still asked for its report, and rai
   assert.deepEqual(journal(sb).filter((e) => e.schema === 'kharos.event.v1').map((e) => e.event), ['session.opened', 'session.finished']);
 });
 
-test('report: a session the person closed is not asked for its report, and ends on the read that sees the mark', async () => {
+test('report: a session the person closed is not read or asked for its report any more', async () => {
   const sb = sandbox();
   const id = openOne(sb);
   postToolUse(sb.ctx(T0 + 40_000), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, WORK.join('\n')), 'reader'));
@@ -379,7 +377,8 @@ test('report: a session the person closed is not asked for its report, and ends 
   const o = await follower(sb, T0 + 90_000, () => ENDED, () => (_p, _i, text) => void sent.push(text)).run();
   assert.equal(o.key, 'end:closed');
   assert.deepEqual(sent, []);
-  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'finished');
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.step, 'closed');
+  assert.equal(ends(sb).length, 0);
 });
 
 test('report: a session whose pull request was merged is asked for its report, not closed as idle', async () => {
@@ -419,7 +418,7 @@ test('report: a read without a follower holds the end and leaves the request to 
   assert.equal(s.result.status, 'ok');
   assert.deepEqual([s.report_due?.part, s.report_due?.total], [1, null]);
   assert.equal(ends(sb).length, 0);
-  assert.equal(activeCount(loadRegistry(sb.paths), T0 + 90_000), 1);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
   assert.match(list(sb.paths, { all: false, now: T0 + 90_000 }), /^k-0001  collecting report /m);
   assert.match(result(sb.paths, id, sb.env), /^it wrote its end mark, and kharos collects its final report one part per turn: its follower asks for part 1 next; the session ends once the report is in$/m);
   // However long nobody follows it, the end is not given up: the request has not gone out yet.
@@ -438,7 +437,7 @@ test('report: a read without a follower holds the end and leaves the request to 
 /** The verdict on a log read `afterSec` seconds after its last event, for a session kharos may ask for its report. */
 function verdict(lines: string[], afterSec = 5, over: Partial<Parameters<typeof classify>[0]> = {}): Verdict {
   const { events } = parseLog(lines.join('\n'));
-  return classify({ events, seenStart: true, startedAt: T0, deadlineMin: 180, now: events.at(-1)!.t + afterSec * 1000, watch: DEFAULT_WATCH, collect: true, ...over });
+  return classify({ events, seenStart: true, startedAt: T0, now: events.at(-1)!.t + afterSec * 1000, watch: DEFAULT_WATCH, collect: true, ...over });
 }
 
 test('report: the end mark alone is the end where kharos may not ask: an archived session, or one the person closed', () => {
@@ -446,18 +445,15 @@ test('report: the end mark alone is the end where kharos may not ask: an archive
   assert.equal(verdict([...WORK, ...END]).state, 'turn_closed');
 });
 
-test('report: the request waits for the turn of the end mark to close', () => {
-  // A read can land between the mark and the result of its turn: a message sent then would join that turn.
+test('report: the end mark counts at its turn end, and the request waits for it', () => {
+  // A read can land between the mark and the result of its turn: the mark declares nothing yet, and a
+  // message sent then would join that turn.
   const open = [...WORK, END[0]!];
-  assert.deepEqual(verdict(open, 1), { state: 'running', notice: null, reason: 'the session wrote its end mark; kharos asks for its final report once the turn closes' });
+  assert.deepEqual(verdict(open, 1), { state: 'running', notice: null, reason: 'running', slot: true });
   assert.deepEqual(verdict([...WORK, ...END], 1).askPart, { for: parseLog(END[1]!).events[0]!.key, part: 1, total: null });
-  // A turn that never closes does not hold the end for ever.
-  assert.deepEqual(verdict(open, 5 * 60 + 1), {
-    state: 'finished',
-    notice: 'finished',
-    reason: 'the session wrote its end mark; its final report is incomplete in the log: the turn that would bring part 1 did not close for 5 min',
-    reportGap: 'the turn that would bring part 1 did not close for 5 min',
-  });
+  // A turn that never closes is an open turn: silent after silence_min, never an end.
+  const quiet = verdict(open, 16 * 60);
+  assert.deepEqual([quiet.state, quiet.notice], ['silent', 'silent']);
 });
 
 test('report: a session that failed is asked for its report too', () => {
@@ -471,7 +467,7 @@ test('report: a session that failed is asked for its report too', () => {
 
 test('report: while the session answers a request it is running, and a quiet open turn gives the request up', () => {
   const answering = [...WORK, ...END, ...partTurn(T0 + 90_000, reportAsk(2, 3), 'KHAROS-PART 2/3 Suites: all green.').slice(0, 3)];
-  assert.deepEqual(verdict(answering), { state: 'running', notice: null, reason: 'the session wrote its end mark; kharos asked it for part 1 of its final report' });
+  assert.deepEqual(verdict(answering), { state: 'running', notice: null, reason: 'the session wrote its end mark; kharos asked it for part 1 of its final report', slot: true });
   // The turn stays open with no new event: the rules below read it, and the end waits for the turn to close.
   const stuck = verdict(answering, 5 * 60 + 1);
   assert.deepEqual([stuck.state, stuck.notice, stuck.askPart], ['running', null, undefined]);
@@ -502,9 +498,10 @@ test('report: a message from a person after the end starts new work, whose end h
   assert.deepEqual([verdict(again).state, verdict(again).askPart?.part, verdict(again).askPart?.total], ['turn_closed', 1, null]);
 });
 
-test('report: a session that asks a question after its end mark, or works on, is not asked for a report', () => {
+test('report: a question after the end mark leaves the work ended, and a mark before more work in its turn is no end', () => {
+  // Events woke the ended session and it asked something: only a person reopens the work, so its report is asked for.
   const question = [...WORK, ...END, line(90, 'init: model=claude-opus-5-5 cwd=/home/user/demo'), line(95, 'assistant: KHAROS-QUESTION {"question":"Should I also fix the other typo?"}'), line(96, 'result: success is_error=false turns=1 duration=5s — KHAROS-QUESTION {"question":"Should I also fix the other typo?"}')];
-  assert.deepEqual([verdict(question).state, verdict(question).askPart], ['waiting_answer', undefined]);
+  assert.deepEqual([verdict(question).state, verdict(question).askPart?.part], ['turn_closed', 1]);
   const working = [...WORK, END[0]!, line(85, 'tool_use Bash: {"command":"npm run build"}')];
   assert.deepEqual([verdict(working).state, verdict(working).askPart], ['running', undefined]);
 });

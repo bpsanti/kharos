@@ -1,14 +1,14 @@
-// Turning state changes into events. An event is emitted when a notice opens, again every renotify_min
-// while it lasts, and once when the session goes back to normal; delivery is at least once, and the
-// event id lets a receiver drop a repeat.
+// Turning state changes into events. An event is emitted when a notice opens, again while it lasts (every
+// remind_min for a notice that waits on a person, every renotify_min for the rest), and once when the
+// session goes back to normal; delivery is at least once, and the event id lets a receiver drop a repeat.
 
 import { clean, SHEET_MAX } from './body.ts';
 import type { NoticeKind, Verdict } from './classify.ts';
-import { repoSlug } from './config.ts';
+import { DEFAULT_WATCH, repoSlug } from './config.ts';
 import { appendLine, isObject, readState, withLock, writeJsonAtomic } from './fsutil.ts';
 import type { Paths } from './paths.ts';
 import type { PermissionCategory } from './permission-request.ts';
-import type { Session } from './registry.ts';
+import { WAITS_ON_YOU, type Session } from './registry.ts';
 
 export const EVENT_SCHEMA = 'kharos.event.v1';
 export const MARK_SCHEMA = 'kharos.mark.v1';
@@ -47,7 +47,7 @@ export interface KharosEvent {
   pr_state?: 'merged' | 'closed';
 }
 
-const TERMINAL: ReadonlySet<NoticeKind> = new Set(['finished', 'failed', 'ended_unmarked', 'deadline_closed', 'auto_closed']);
+const TERMINAL: ReadonlySet<NoticeKind> = new Set(['finished', 'failed', 'ended_unmarked', 'auto_closed']);
 
 export function classOf(name: EventName): EventClass {
   const kind = name.slice('session.'.length) as NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked';
@@ -92,10 +92,12 @@ export function buildEvent(s: Session, name: EventName, previousState: string, r
 /**
  * Applies a verdict to a session and returns the events it causes. A verdict that needs a second read
  * (`confirm`) only counts when the previous read saw the same state, and for a permission prompt the
- * same prompt. A permission prompt is reported once, again after renotify_min while it stays open, and
- * as soon as it counts when it replaces another.
+ * same prompt. A notice is reported once, again while it stays open, and a permission prompt as soon as it
+ * counts when it replaces another. A notice that waits on a person (an open question, an open permission
+ * prompt, a turn that stopped with no declaration) comes again every remindMin, the rest every renotifyMin;
+ * a reminder changes nothing else.
  */
-export function transition(s: Session, verdict: Verdict, now: number, renotifyMin: number, confirm: boolean): KharosEvent[] {
+export function transition(s: Session, verdict: Verdict, now: number, renotifyMin: number, confirm: boolean, remindMin: number = DEFAULT_WATCH.remind_min): KharosEvent[] {
   const prompt = verdict.permission ?? null;
   if (confirm) {
     if (s.pending_state?.state !== verdict.state || s.pending_state.key !== prompt?.key) {
@@ -117,12 +119,12 @@ export function transition(s: Session, verdict: Verdict, now: number, renotifyMi
   if (verdict.notice) {
     const name = `session.${verdict.notice}` as EventName;
     const repeat = (open?.event === name && !newPrompt) || (isTerminalNotice(verdict.notice) && s.last_notice?.event === name);
-    const due = repeat && open !== null && !isTerminalNotice(verdict.notice) && now - Date.parse(open.at) >= renotifyMin * 60_000;
+    const every = WAITS_ON_YOU.has(name) ? remindMin : renotifyMin;
+    const due = repeat && open !== null && !isTerminalNotice(verdict.notice) && now - Date.parse(open.at) >= every * 60_000;
     if (!repeat || due) {
       out.push(buildEvent(s, name, previous, verdict.reason, now));
       s.notice = isTerminalNotice(verdict.notice) ? null : { event: name, at: iso };
       s.last_notice = { event: name, at: iso };
-      if (verdict.notice === 'overdue') s.overdue_at ??= iso;
     }
     if (isTerminalNotice(verdict.notice)) s.notice = null;
   } else if (open) {

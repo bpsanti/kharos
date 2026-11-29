@@ -21,7 +21,7 @@ export type Step =
   | 'firing' // `run` allowed; the session id is not known yet
   | 'open' // a session exists and is followed
   | 'refused' // the service refused the create or the fire; nothing runs
-  | 'closed'; // taken out of follow-up: by the person, at the deadline, or once the pull requests it opened ended while it sat idle
+  | 'closed'; // taken out of follow-up: by the person (/kharos:close), or once the pull requests it opened ended while it sat idle
 
 export type State =
   | 'launching'
@@ -31,11 +31,12 @@ export type State =
   | 'waiting_permission'
   | 'waiting_answer'
   | 'usage_limit'
-  | 'overdue'
   | 'looping'
   | 'provisioning'
   | 'silent'
   | 'turn_closed'
+  /** The turn stopped with KHAROS-WAIT: the session said something it started or follows will wake it. */
+  | 'waiting_wake'
   | 'running'
   | 'ended_unmarked';
 
@@ -64,7 +65,6 @@ export interface Session {
   revision: string;
   model: string;
   environment: string;
-  deadline_min: number;
   instruction_sha256: string;
   launched_by: string | null;
   trigger_id: string | null;
@@ -80,8 +80,6 @@ export interface Session {
   pr_states?: Record<string, { state: PullRequestState; at: string }>;
   /** When gh last failed to tell where one of those pull requests stands, and why; gh is not asked again before PR_STATE_TTL_MS. */
   pr_check_failed?: { at: string; error: string } | null;
-  /** When session.overdue was raised, once per session: a session a message reopens past its deadline does not raise it again. */
-  overdue_at?: string | null;
   /** When list_runs last came back empty while the launch was firing; a person may re-arm it after that. */
   runs_seen_empty_at: string | null;
   step: Step;
@@ -105,17 +103,14 @@ export interface Session {
   result: Result;
   /** A next older page a reader must read because the newest page did not reach the events it had. */
   pending_cursor: string | null;
+  /** The key of the oldest event of the page that left that gap: the older page goes right before it. */
+  gap_before?: string | null;
   /** Some read reached the start of the session, so a missing init line means it is still provisioning. */
   seen_start: boolean;
   /** Outputs given to this launch only, such as the firstmate adapter. */
   extra_outputs: OutputConfig[];
   cursor_reads: number;
   closed_at: string | null;
-  /**
-   * When the person closed it while it still ran: kharos goes on reading it, with no alerts, only to free its
-   * watch.max_open slot when it ends or its deadline passes, whichever comes first; then it is closed.
-   */
-  closing_at?: string | null;
   error: string | null;
   /**
    * The rules of the kharos permission hook on the branch at launch, read only when permission_hook is
@@ -132,21 +127,33 @@ export interface Session {
   /** Present on a launch made with --queue that found every slot taken: its place in the queue and its fires. */
   queue?: QueueRecord;
   /**
-   * The question kharos sent after a turn closed without the end mark, quiet, with nothing left to wake it:
-   * the key of that turn's result, when it was sent (written before the send, so it goes once), and why the
-   * send failed when it did.
+   * The question kharos sent after a turn closed without a declaration: the key of that turn's result, when it
+   * was sent (written before the send, so it goes once), and why the send failed when it did.
    */
   end_probe?: { for: string; at: string; error?: string | null } | null;
   /**
-   * A message sent into the session after it ended, which runs it again: when it was sent, and the key of
-   * the newest message from a person in the stored log then. Until the log shows a newer one, or
-   * REOPEN_SHOW_MS passes, a read that still finds the old end does not end the session again.
+   * A message the person sent that the log does not show yet: when it was sent, and the key of the newest
+   * message from a person in the stored log then. Until a read shows a newer one, the session runs: what the
+   * log shows is from before the message.
    */
-  reopened?: { at: string; after: string | null } | null;
+  sent?: { at: string; after: string | null } | null;
   /** When list_runs first showed the session archived; the next log read without an end mark ends it unmarked. */
   archived_at?: string | null;
+  /** Readable list_runs answers in a row that did not show the session: two say the platform removed it. */
+  missing_runs?: number;
   /** A closed turn a read found to ask about: the key of its result. The follower that holds the lease sends the question. */
   end_probe_due?: string | null;
+  /**
+   * The last turn end the newest page showed, by the key of its result, and on how many of those reads in a
+   * row: a turn end seen on two is not a Stop hook holding the turn, so kharos may ask about it.
+   */
+  stop_reads?: { key: string; reads: number } | null;
+  /**
+   * Whether the last read found the session able to run without a new act of a person: its turn is open, it
+   * declared that something will wake it, or a message to it is on its way. Only such a session holds a
+   * watch.max_open slot; absent in records written before it existed, read as true.
+   */
+  holds_slot?: boolean;
   /**
    * The part of the final report kharos last asked the session for, after it wrote its end mark: the key of
    * the closed turn's result it was sent after, the part, when (written before the send, so it goes once),
@@ -184,7 +191,33 @@ function empty(): Registry {
 
 export function loadRegistry(paths: Paths): Registry {
   const valid = (v: unknown) => isObject(v) && typeof v.next_seq === 'number' && isObject(v.sessions) && Object.values(v.sessions).every(isObject);
-  return readState<Registry>(paths.registry, valid, 'a kharos registry (it needs "next_seq" and "sessions" of objects)') ?? empty();
+  const reg = readState<Registry>(paths.registry, valid, 'a kharos registry (it needs "next_seq" and "sessions" of objects)') ?? empty();
+  for (const s of Object.values(reg.sessions)) upgrade(s as Session & Legacy);
+  return reg;
+}
+
+/** Fields of records that earlier versions wrote. */
+interface Legacy {
+  /** The person closed it while it ran, and kharos read on until it ended or its deadline passed. */
+  closing_at?: string | null;
+  reopened?: { at: string; after: string | null } | null;
+}
+
+/**
+ * Reads a record an earlier version wrote as this version would have written it: a session the person
+ * closed while it ran is closed, since a close now takes effect at once, and a message sent after an end
+ * is a message on its way.
+ */
+function upgrade(s: Session & Legacy): void {
+  if (typeof s.closing_at === 'string' && s.step === 'open') {
+    s.step = 'closed';
+    s.closed_at ??= s.closing_at;
+  }
+  delete s.closing_at;
+  if (s.reopened !== undefined) {
+    s.sent ??= s.reopened;
+    delete s.reopened;
+  }
 }
 
 /** Reads, changes and writes the registry under its lock. */
@@ -218,8 +251,8 @@ export function bySessionId(reg: Registry, sessionId: string): Session | undefin
 }
 
 /**
- * When a session started, in ms: the deadline counts from it. The open of the cloud session, not the
- * launch's preparation, so a refused fire, an approval or a queue wait are not counted; records from
+ * When a session started, in ms: the slow-provisioning notice counts from it. The open of the cloud session,
+ * not the launch's preparation, so a refused fire, an approval or a queue wait are not counted; records from
  * before kharos kept it fall back to the last fire, then to the preparation.
  */
 export function startedAt(s: Pick<Session, 'opened_at' | 'fired_at' | 'created_at'>): number {
@@ -244,32 +277,19 @@ export function collectGarbage(paths: Paths, reg: Registry, now: number): void {
   }
 }
 
-/** When a session's deadline passes, in ms: its start plus its deadline. */
-export function deadlineAt(s: Pick<Session, 'opened_at' | 'fired_at' | 'created_at' | 'deadline_min'>): number {
-  return startedAt(s) + s.deadline_min * 60_000;
+/**
+ * A launch that holds a slot against max_open: one on its way to the cloud, or a session that can run
+ * without a new act of a person (its turn is open, it declared that something will wake it, or a message
+ * to it is on its way). An ended session holds none, nor one stopped and waiting on a person, nor a queued
+ * launch, which waits for one.
+ */
+export function holdsSlot(s: Session): boolean {
+  if (s.step === 'closed' || s.step === 'refused' || s.step === 'queued' || TERMINAL_STATES.has(s.state)) return false;
+  return s.step !== 'open' || s.holds_slot !== false;
 }
 
-/** A session the person closed while it ran, that ended or reached its deadline: its slot is free now. */
-export function closingDone(s: Session, now: number): boolean {
-  return typeof s.closing_at === 'string' && s.step === 'open' && (TERMINAL_STATES.has(s.state) || now >= deadlineAt(s));
-}
-
-/** Closes a closing session whose slot is free now; true when it did. */
-export function releaseClosing(s: Session, now: number): boolean {
-  if (!closingDone(s, now)) return false;
-  s.step = 'closed';
-  s.closed_at = new Date(now).toISOString();
-  s.notice = null;
-  return true;
-}
-
-/** A launch that holds a slot against max_open: anything that may run and is not finished; a queued launch waits for one. */
-function holdsSlot(s: Session, now: number): boolean {
-  return s.step !== 'closed' && s.step !== 'refused' && s.step !== 'queued' && !TERMINAL_STATES.has(s.state) && !closingDone(s, now);
-}
-
-export function activeCount(reg: Pick<Registry, 'sessions'>, now: number = Date.now()): number {
-  return Object.values(reg.sessions).filter((s) => holdsSlot(s, now)).length;
+export function activeCount(reg: Pick<Registry, 'sessions'>): number {
+  return Object.values(reg.sessions).filter(holdsSlot).length;
 }
 
 /** Tries of one queued launch before kharos stops firing it and asks the person. */
@@ -288,20 +308,22 @@ export function queuedLaunches(sessions: Iterable<Session>): Session[] {
   return [...sessions].filter((s) => s.step === 'queued' && !leftToPerson(s)).sort((a, b) => (a.queue?.queued_at ?? a.created_at).localeCompare(b.queue?.queued_at ?? b.created_at) || a.id.localeCompare(b.id));
 }
 
-const WAITING_ON_A_PERSON = new Set<State>(['waiting_answer', 'waiting_permission']);
-
-/** The launches that hold a slot, each with its state; one that waits on a person says for how long. */
-export function slotHolders(reg: Registry, now: number): string {
+/** The launches that hold a slot, each with its state. */
+export function slotHolders(reg: Pick<Registry, 'sessions'>): string {
   const rows = Object.values(reg.sessions)
-    .filter((s) => holdsSlot(s, now))
+    .filter(holdsSlot)
     .sort((a, b) => a.id.localeCompare(b.id))
-    .map((s) => {
-      if (s.step !== 'open') return `${s.id} launch ${s.step.replace(/_/g, ' ')}`;
-      if (s.closing_at) return `${s.id} closing until it ends or ${new Date(deadlineAt(s)).toISOString().slice(11, 16)} UTC`;
-      const label = `${s.id} ${s.state.replace(/_/g, ' ')}`;
-      return WAITING_ON_A_PERSON.has(s.state) ? `${label} for ${Math.max(0, Math.round((now - Date.parse(s.state_since)) / 60_000))} min` : label;
-    });
+    .map((s) => (s.step !== 'open' ? `${s.id} launch ${s.step.replace(/_/g, ' ')}` : `${s.id} ${s.state.replace(/_/g, ' ')}`));
   return rows.length ? rows.join(', ') : 'none';
+}
+
+/** The notices that wait on a person: an open question, an open permission prompt, a turn that stopped with no declaration. */
+export const WAITS_ON_YOU: ReadonlySet<string> = new Set(['session.waiting_answer', 'session.waiting_permission', 'session.quiet_unmarked', 'session.turn_error']);
+
+/** A session that stopped and waits on a person: it holds no slot, and is reminded of every watch.remind_min. */
+export function waitsOnYou(s: Session): boolean {
+  if (s.step !== 'open' || TERMINAL_STATES.has(s.state) || s.sent) return false;
+  return s.state === 'waiting_answer' || s.state === 'waiting_permission' || (s.notice !== null && WAITS_ON_YOU.has(s.notice.event));
 }
 
 export function bodyPath(paths: Paths, id: string): string {

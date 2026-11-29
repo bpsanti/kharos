@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { endProbe } from '../src/body.ts';
-import { classify, normalizeError, sameErrorRun, type Verdict } from '../src/classify.ts';
+import { classify, NO_ANSWER_READS, normalizeError, readWork, sameErrorRun, type Verdict } from '../src/classify.ts';
 import { DEFAULT_WATCH } from '../src/config.ts';
 import { transition } from '../src/events.ts';
 import { parseLog, type LogEvent } from '../src/logparse.ts';
 import type { Session } from '../src/registry.ts';
-import { latestMarks, sinceLastUser } from '../src/track.ts';
+import { sinceLastUser } from '../src/track.ts';
 import { fixture } from './helpers.ts';
 
 const BASE = Date.parse('2026-11-25T17:51:00Z');
@@ -20,7 +20,7 @@ function log(rows: [number, string, string | null, string][]): LogEvent[] {
 }
 
 function at(events: LogEvent[], nowSec: number, over: Partial<Parameters<typeof classify>[0]> = {}): Verdict {
-  return classify({ events, seenStart: true, startedAt: BASE, deadlineMin: 180, now: BASE + nowSec * 1000, watch: DEFAULT_WATCH, ...over });
+  return classify({ events, seenStart: true, startedAt: BASE, now: BASE + nowSec * 1000, watch: DEFAULT_WATCH, ...over });
 }
 
 const START: [number, string, string | null, string][] = [
@@ -35,7 +35,7 @@ function replay(events: LogEvent[], stepSec: number, extraSec: number, over: Par
   const t1 = events[events.length - 1]!.t + extraSec * 1000;
   const seen: string[] = [];
   for (let now = t0; now <= t1; now += stepSec * 1000) {
-    const v = classify({ events: events.filter((e) => e.t <= now), seenStart: true, startedAt: t0, deadlineMin: 180, now, watch: DEFAULT_WATCH, ...over });
+    const v = classify({ events: events.filter((e) => e.t <= now), seenStart: true, startedAt: t0, now, watch: DEFAULT_WATCH, ...over });
     const label = v.notice ? `${v.state}/${v.notice}` : v.state;
     if (seen[seen.length - 1] !== label) seen.push(label);
   }
@@ -56,139 +56,101 @@ test('classify: the end mark inside the prompt is not an end', () => {
 test('classify: a short session ends finished', () => {
   const page = parseLog(fixture('log-write-done.txt'));
   const now = page.events[page.events.length - 1]!.t + 5000;
-  assert.equal(classify({ events: page.events, seenStart: true, startedAt: page.events[0]!.t, deadlineMin: 60, now, watch: DEFAULT_WATCH }).state, 'finished');
+  assert.equal(classify({ events: page.events, seenStart: true, startedAt: page.events[0]!.t, now, watch: DEFAULT_WATCH }).state, 'finished');
 });
 
 test('classify: a ten-minute foreground command is quiet, not silent', () => {
   const events = log([...START, [130, 'tool_use', 'Bash', '{"command":"cargo test","timeout":600000}'], [721, 'tool_result', null, 'test result: ok']]);
   assert.equal(at(events.slice(0, 4), 720).state, 'running'); // 591 s with no event
-  assert.deepEqual(at(events.slice(0, 4), 130 + 16 * 60), { state: 'silent', notice: 'silent', reason: 'no new event for 16 min in an open turn' });
+  assert.deepEqual(at(events.slice(0, 4), 130 + 16 * 60), { state: 'silent', notice: 'silent', reason: 'no new event for 16 min in an open turn', slot: true });
   assert.equal(at(events.slice(0, 4), 130 + 46 * 60).notice, 'silent_severe');
 });
 
-test('classify: a closed turn with nothing left to wake it is asked about once after unmarked_end_min, and ends only with KHAROS-DONE', () => {
+test('classify: a turn that stops with no declaration is asked about once, after two reads show it, and ends only with KHAROS-DONE', () => {
   const rows: [number, string, string | null, string][] = [...START, [200, 'assistant', null, 'all done'], [201, 'result', null, 'success is_error=false turns=9 — all done']];
   const events = log(rows);
   const closedKey = events.at(-1)!.key;
-  assert.deepEqual(at(events, 201 + 4 * 60), { state: 'turn_closed', notice: null, reason: 'turn closed' });
-  assert.deepEqual(at(events, 201 + 6 * 60), {
+  const reads = (n: number) => ({ stopReads: { key: closedKey, reads: n } });
+  // One read: a Stop hook may still hold the turn, so nothing is asked; the time since does not matter.
+  assert.deepEqual(at(events, 202, reads(1)), { state: 'turn_closed', notice: null, reason: 'turn closed without a declaration', slot: true });
+  assert.deepEqual(at(events, 201 + 600 * 60, reads(1)), at(events, 202, reads(1)));
+  assert.deepEqual(at(events, 230, reads(2)), {
     state: 'turn_closed',
     notice: null,
-    reason: 'turn closed without the end mark, quiet for 6 min, with no background task left that could wake it; kharos asks the session whether it finished',
+    reason: 'turn closed without a declaration, on two reads; kharos asks the session whether it finished',
     ask: closedKey,
+    slot: true,
   });
-  // Asked: no second question about the same turn; no answer within unmarked_end_min is a warning, not an end.
-  const sent = { for: closedKey, at: BASE + (201 + 6 * 60) * 1000, failed: false };
-  assert.deepEqual(at(events, 201 + 8 * 60, { asked: sent }), { state: 'turn_closed', notice: null, reason: 'turn closed without the end mark; kharos asked the session whether it finished' });
-  assert.deepEqual(at(events, 201 + 12 * 60, { asked: sent }), {
+  // Asked: no second question about the same turn; the session holds its slot while the answer may come.
+  const sent = { for: closedKey, at: BASE + 230 * 1000, failed: false };
+  assert.deepEqual(at(events, 260, { asked: sent, ...reads(3) }), { state: 'turn_closed', notice: null, reason: 'turn closed without a declaration; kharos asked the session whether it finished', slot: true });
+  // No turn answered it in NO_ANSWER_READS reads: a notice for the person, never an end, and no slot.
+  assert.deepEqual(at(events, 900, { asked: sent, ...reads(NO_ANSWER_READS) }), {
     state: 'turn_closed',
     notice: 'quiet_unmarked',
-    unanswered: { said: 'all done' },
-    reason: 'turn closed without the end mark: kharos asked the session whether it finished at 18:00 UTC, and no answer came',
+    slot: false,
+    reason: `turn closed without a declaration: kharos asked the session whether it finished at 17:54 UTC, and no turn answered it in ${NO_ANSWER_READS} reads`,
   });
-  assert.match(at(events, 201 + 12 * 60, { asked: { ...sent, failed: true } }).reason, /kharos could not send it the question whether it finished at 18:00 UTC$/);
+  assert.match(at(events, 260, { asked: { ...sent, failed: true }, ...reads(3) }).reason, /kharos could not ask the session whether it finished at 17:54 UTC$/);
   // It answers with the end mark: finished.
   const probe: [number, string, string | null, string] = [570, 'user', null, `${endProbe()}`];
   const done = log([...rows, probe, [572, 'init', null, 'model=x'], [580, 'assistant', null, 'KHAROS-PART 1/1 All done.'], [582, 'assistant', null, 'KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}'], [583, 'result', null, 'success is_error=false']]);
   assert.equal(at(done, 600, { asked: sent }).state, 'finished');
-  // It answers with words only: the turn stays closed, with the warning, and it is not asked again.
+  // It answers with the wait mark: it waits, and holds its slot.
+  const waits = log([...rows, probe, [572, 'init', null, 'model=x'], [582, 'assistant', null, 'KHAROS-WAIT {"for":"CI"}'], [583, 'result', null, 'success is_error=false']]);
+  assert.deepEqual(at(waits, 600, { asked: sent }), { state: 'waiting_wake', notice: null, reason: 'the session stopped with KHAROS-WAIT: something it started or follows will wake it', slot: true });
+  // It answers with words only: the turn stays closed, with the notice, and it is not asked again.
   const words = log([...rows, probe, [572, 'init', null, 'model=x'], [580, 'assistant', null, 'I have not finished yet.'], [581, 'result', null, 'success is_error=false']]);
-  assert.deepEqual(at(words, 581 + 6 * 60, { asked: sent }), {
+  assert.deepEqual(at(words, 590, { asked: sent, stopReads: { key: words.at(-1)!.key, reads: 5 } }), {
     state: 'turn_closed',
     notice: 'quiet_unmarked',
-    unanswered: { said: 'I have not finished yet.' },
-    reason: 'turn closed without the end mark: kharos asked the session whether it finished, and it answered with no end mark and no work',
+    slot: false,
+    reason: 'turn closed without a declaration: kharos asked the session whether it finished, and it answered with no end mark, no wait mark and no work',
   });
-  // It goes on with its work: running; when that turn closes and goes quiet, it is a new quiet period, asked about again.
+  // It goes on with its work: running; when that turn stops, it is asked about again.
   const work = [...rows, probe, [572, 'init', null, 'model=x'], [580, 'tool_use', 'Bash', '{"command":"npm test"}'], [590, 'tool_result', null, 'ok']] as [number, string, string | null, string][];
   assert.equal(at(log(work), 600, { asked: sent }).state, 'running');
   const again = log([...work, [600, 'assistant', null, 'Tests pass.'], [601, 'result', null, 'success is_error=false']]);
-  assert.equal(at(again, 601 + 6 * 60, { asked: sent }).ask, again.at(-1)!.key);
-  // Past the deadline nothing is sent: the turn stays closed with the warning.
-  assert.match(at(events, 201 + 6 * 60, { deadlineMin: 5 }).reason, /past the deadline: kharos does not ask a session whose time is up$/);
-  assert.equal(at(events, 201 + 6 * 60, { deadlineMin: 5 }).ask, undefined);
+  assert.equal(at(again, 610, { asked: sent, stopReads: { key: again.at(-1)!.key, reads: 2 } }).ask, again.at(-1)!.key);
   // Anything new after the closed turn reads as running again.
   const woke = log([...START, [200, 'assistant', null, 'waiting'], [201, 'result', null, 'success is_error=false'], [828, 'init', null, 'model=x']]);
   assert.equal(at(woke, 830).state, 'running');
   // A closed turn that asked a question or ended with an error is not asked about.
   const asked = log([...START, [200, 'assistant', null, 'KHAROS-QUESTION {"question":"Which one?"}'], [201, 'result', null, 'success is_error=false']]);
-  assert.equal(at(asked, 201 + 30 * 60).state, 'waiting_answer');
+  assert.equal(at(asked, 201 + 30 * 60, { stopReads: { key: asked.at(-1)!.key, reads: 9 } }).state, 'waiting_answer');
   const error = log([...START, [201, 'result', null, 'error_during_execution is_error=true']]);
-  assert.equal(at(error, 201 + 30 * 60).notice, 'turn_error');
+  assert.equal(at(error, 201 + 30 * 60, { stopReads: { key: error.at(-1)!.key, reads: 9 } }).notice, 'turn_error');
+  assert.equal(at(error, 201 + 30 * 60, { stopReads: { key: error.at(-1)!.key, reads: 9 } }).ask, undefined);
 });
 
-/** The result of a call that started a background task, as the log shows it. */
-const STARTS: [number, string, string | null, string][] = [
-  [150, 'tool_result', null, 'Command running in background with ID: b01. Output is being written to: /tmp/b01.output. You will be notified when it completes.'],
-  [150, 'tool_result', null, 'Monitor started (task b01, expires in 30m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event.'],
-  [150, 'tool_result', null, 'Async agent launched successfully. (This tool result is internal metadata.) agentId: b01 (internal ID - do not mention to user.)'],
-];
-
-test('classify: an unanswered closed turn carries the last message the session wrote, not a thinking step or a cut note', () => {
-  const sent = (events: ReturnType<typeof log>) => ({ for: events.at(-1)!.key, at: BASE + 207 * 1000, failed: false });
-  const thinking = log([...START, [200, 'assistant', null, 'The report is in the PR.'], [202, 'assistant', null, '[thinking]'], [203, 'tool_use', 'Bash', '{"command":"git status"}'], [204, 'tool_result', null, 'clean'], [205, 'result', null, 'success is_error=false turns=9']]);
-  assert.deepEqual(at(thinking, 205 + 12 * 60, { asked: sent(thinking) }).unanswered, { said: 'The report is in the PR.' });
-  const resultOnly = log([...START, [205, 'result', null, 'success is_error=false turns=9 — Everything is merged… [+812 chars]']]);
-  assert.deepEqual(at(resultOnly, 205 + 12 * 60, { asked: sent(resultOnly) }).unanswered, { said: 'Everything is merged' });
+test('classify: KHAROS-WAIT holds for one stop: what wakes the session owes a new declaration', () => {
+  const rows: [number, string, string | null, string][] = [
+    ...START,
+    [149, 'tool_use', 'Bash', '{"command":"cargo build","run_in_background":true}'],
+    [150, 'tool_result', null, 'Command running in background with ID: b01.'],
+    [200, 'assistant', null, 'The build runs in the background. KHAROS-WAIT {"for":"the build"}'],
+    [201, 'result', null, 'success is_error=false'],
+  ];
+  assert.equal(at(log(rows), 210).state, 'waiting_wake');
+  // A long wait is a warning, never an end, and the session keeps its slot.
+  const long = at(log(rows), 201 + 60 * 60);
+  assert.deepEqual([long.state, long.notice, long.slot], ['waiting_wake', 'silent', true]);
+  // The build's end wakes it, and the turn that follows stops with no mark: it owes a declaration again.
+  const woken = log([...rows, [400, 'user', null, '<task-notification> <task-id>b01</task-id> <status>completed</status> </task-notification>'], [401, 'init', null, 'model=x'], [410, 'assistant', null, 'Build passed.'], [411, 'result', null, 'success is_error=false']]);
+  assert.equal(at(woken, 420, { stopReads: { key: woken.at(-1)!.key, reads: 2 } }).ask, woken.at(-1)!.key);
+  // A question stands over a later wait.
+  const asked = log([...START, [200, 'assistant', null, 'KHAROS-QUESTION {"question":"Which one?"}'], [201, 'result', null, 'success'], [300, 'init', null, 'x'], [301, 'assistant', null, 'KHAROS-WAIT {"for":"x"}'], [302, 'result', null, 'success']]);
+  assert.equal(at(asked, 310).state, 'waiting_answer');
 });
 
-test('classify: a turn that closed while a background task it started may wake it warns only after quiet_end_min', () => {
-  for (const started of STARTS) {
-    const events = log([...START, [149, 'tool_use', 'Bash', '{"command":"cargo build","run_in_background":true}'], started, [200, 'assistant', null, 'The server is still compiling'], [201, 'result', null, 'success is_error=false']]);
-    assert.deepEqual(at(events, 201 + 10 * 60), { state: 'turn_closed', notice: null, reason: 'turn closed; a background task it started may wake it' }, started[3]);
-    // A Monitor that expires in 30 minutes wakes nothing after that; the others may run on.
-    if (/^Monitor/.test(started[3])) assert.equal(typeof at(events, 201 + 41 * 60).ask, 'string');
-    else {
-      assert.equal(at(events, 201 + 41 * 60).notice, 'quiet_unmarked');
-      assert.match(at(events, 201 + 41 * 60).reason, /a background task it started may still wake it$/);
-    }
+test('classify: no time decides how a stopped session stands, only its declarations and the reads that saw it', () => {
+  const rows: [number, string, string | null, string][] = [...START, [200, 'assistant', null, 'all done'], [201, 'result', null, 'success is_error=false']];
+  const events = log(rows);
+  const key = events.at(-1)!.key;
+  for (const nowSec of [202, 201 + 60, 201 + 24 * 3600, 201 + 30 * 24 * 3600]) {
+    const v = at(events, nowSec, { stopReads: { key, reads: 1 } });
+    assert.deepEqual([v.state, v.notice, v.ask, v.slot], ['turn_closed', null, undefined, true], String(nowSec));
   }
-  // A task of an earlier turn that has not ended can still wake it: a person's message since does not end it.
-  const earlier = log([...START, STARTS[0]!, [160, 'result', null, 'success'], [170, 'user', null, 'go on'], [200, 'assistant', null, 'ok'], [201, 'result', null, 'success']]);
-  assert.equal(at(earlier, 201 + 10 * 60).reason, 'turn closed; a background task it started may wake it');
-  // A start whose result names no task is counted while its turn lasts.
-  const unnamed = log([...START, [150, 'tool_result', null, 'Command was moved to the background.'], [200, 'assistant', null, 'ok'], [201, 'result', null, 'success']]);
-  assert.equal(at(unnamed, 201 + 10 * 60).state, 'turn_closed');
-});
-
-test('classify: once every background task it started has ended, a closed quiet turn is asked about', () => {
-  const ended = (status: string): [number, string, string | null, string] => [190, 'user', null, `<task-notification> <task-id>b01</task-id> <tool-use-id>toolu_01</tool-use-id> <output-file>/tmp/b01.output</output-file> <status>${status}</status> <summary>Background command "build" completed (exit code 0)</summary> </task-notification>`];
-  for (const started of STARTS) {
-    for (const status of ['completed', 'failed', 'killed']) {
-      const events = log([...START, started, ended(status), [200, 'assistant', null, 'Report: all green'], [201, 'result', null, 'success is_error=false']]);
-      assert.equal(typeof at(events, 201 + 6 * 60).ask, 'string', `${started[3]} ${status}`);
-    }
-  }
-  // A Monitor's last notice says it expired.
-  const expired: [number, string, string | null, string] = [190, 'user', null, '<task-notification> <task-id>b01</task-id> <summary>Monitor event: "wait for the build"</summary> <event>[Monitor expired after 30m with 2 events delivered. Re-arm it if you still need the watch.]</event> </task-notification>'];
-  assert.equal(typeof at(log([...START, STARTS[1]!, expired, [200, 'assistant', null, 'done'], [201, 'result', null, 'success']]), 201 + 6 * 60).ask, 'string');
-  // A Monitor's event that is not its last leaves it open, and so does the end of another task.
-  const event: [number, string, string | null, string] = [190, 'user', null, '<task-notification> <task-id>b01</task-id> <summary>Monitor event: "wait for the build"</summary> <event>compiling 40%</event> </task-notification>'];
-  assert.equal(at(log([...START, STARTS[1]!, event, [200, 'assistant', null, 'waiting'], [201, 'result', null, 'success']]), 201 + 6 * 60).state, 'turn_closed');
-  const other = ended('completed');
-  other[3] = other[3].replace('b01', 'b02');
-  assert.equal(at(log([...START, STARTS[0]!, other, [200, 'assistant', null, 'waiting'], [201, 'result', null, 'success']]), 201 + 6 * 60).state, 'turn_closed');
-  // A wait on the task's output that saw it end, or a stop that worked, ends it too; a wait that saw it
-  // still running does not, and neither does one on another task.
-  const waited = (status: string, task = 'b01'): [number, string, string | null, string] => [190, 'tool_result', null, `<retrieval_status>success</retrieval_status> <task_id>${task}</task_id> <task_type>local_bash</task_type> <status>${status}</status> <exit_code>0</exit_code> <output>built</output>`];
-  for (const status of ['completed', 'failed', 'killed']) {
-    const events = log([...START, STARTS[0]!, [180, 'tool_use', 'TaskOutput', '{"task_id":"b01","block":true}'], waited(status), [200, 'assistant', null, 'Report: all green'], [201, 'result', null, 'success is_error=false']]);
-    assert.equal(typeof at(events, 201 + 6 * 60).ask, 'string', status);
-  }
-  const running = log([...START, STARTS[0]!, [180, 'tool_use', 'TaskOutput', '{"task_id":"b01","block":false}'], waited('running'), [200, 'assistant', null, 'waiting'], [201, 'result', null, 'success']]);
-  assert.equal(at(running, 201 + 6 * 60).state, 'turn_closed');
-  const otherWait = log([...START, STARTS[0]!, [180, 'tool_use', 'TaskOutput', '{"task_id":"b02"}'], waited('completed', 'b02'), [200, 'assistant', null, 'waiting'], [201, 'result', null, 'success']]);
-  assert.equal(at(otherWait, 201 + 6 * 60).state, 'turn_closed');
-  for (const stopped of ['{"message":"Successfully stopped task: b01 (npm run build)","task_id":"b01"}', '{"message":"Successfully killed shell: b01 (npm run build)","shell_id":"b01"}']) {
-    const events = log([...START, STARTS[0]!, [180, 'tool_use', 'TaskStop', '{"task_id":"b01"}'], [181, 'tool_result', null, stopped], [200, 'assistant', null, 'Stopped the build'], [201, 'result', null, 'success is_error=false']]);
-    assert.equal(typeof at(events, 201 + 6 * 60).ask, 'string', stopped);
-  }
-  // A foreground agent returns its report inside the turn, so nothing is left to wake it.
-  const foreground = log([...START, [150, 'tool_use', 'Agent', '{"description":"Search the code","prompt":"..."}'], [180, 'tool_result', null, 'The parser lives in src/logparse.ts.'], [200, 'assistant', null, 'Found it'], [201, 'result', null, 'success is_error=false']]);
-  assert.equal(typeof at(foreground, 201 + 6 * 60).ask, 'string');
-  // A result that only mentions background work started none.
-  const mention = log([...START, [150, 'tool_use', 'Agent', '{"description":"Check the server"}'], [180, 'tool_result', null, 'The dev server is running in the background on port 3000, launched in the background by the setup script.'], [200, 'assistant', null, 'ok'], [201, 'result', null, 'success is_error=false']]);
-  assert.equal(typeof at(mention, 201 + 6 * 60).ask, 'string');
 });
 
 test('classify: repeated calls that succeed, or a hook that blocks one, are not a loop', () => {
@@ -221,14 +183,15 @@ test('classify: the same error four times in a row is a loop; other errors are n
 
 test('classify: failure, permission, deadline, usage limit and provisioning', () => {
   assert.equal(at(log([[0, 'user', null, 'x'], [5, 'env[error]', null, 'Clone failed']]), 10).state, 'failed');
-  assert.equal(at(log([...START, [300, 'assistant', null, 'KHAROS-DONE {"status":"failed","pr":null,"branch":null,"summary":"tests do not pass"}']]), 301).state, 'failed');
+  assert.equal(at(log([...START, [300, 'assistant', null, 'KHAROS-DONE {"status":"failed","pr":null,"branch":null,"summary":"tests do not pass"}'], [301, 'result', null, 'success is_error=false']]), 302).state, 'failed');
   const perm = log([...START, [130, 'tool_use', 'Bash', '{"command":"git push"}'], [131, 'permission_request', 'Bash', 'git push']]);
   assert.equal(at(perm, 400).state, 'waiting_permission');
   assert.equal(at(log([...START, [130, 'tool_use', 'Bash', '{}'], [131, 'permission_request', 'Bash', 'x'], [200, 'tool_result', null, 'ok']]), 210).state, 'running');
-  assert.equal(at(log([...START, [130, 'tool_use', 'Bash', '{}']]), 181 * 60).state, 'overdue');
+  // Running for days is not an end, and no deadline notice exists.
+  assert.equal(at(log([...START, [130, 'tool_use', 'Bash', '{}'], [131, 'tool_result', null, 'ok']]), 132 + 3 * 24 * 3600).notice, 'silent_severe');
   assert.equal(at(log([...START, [130, 'result', null, 'error is_error=true — You\'ve hit your usage limit']]), 140).state, 'usage_limit');
   assert.equal(at(log([...START, [130, 'system[api_error]', null, 'rate_limit_error: usage limit reached']]), 140).state, 'usage_limit');
-  assert.deepEqual(at(log(START.slice(0, 2)), 60), { state: 'provisioning', notice: null, reason: 'provisioning' });
+  assert.deepEqual(at(log(START.slice(0, 2)), 60), { state: 'provisioning', notice: null, reason: 'provisioning', slot: true });
   assert.equal(at(log(START.slice(0, 2)), 16 * 60).notice, 'provisioning_slow');
   // A page that starts in the middle of a session has no init line, and that does not mean provisioning.
   assert.equal(at(log([[0, 'tool_result', null, 'ok']]), 30, { seenStart: false }).state, 'running');
@@ -236,7 +199,7 @@ test('classify: failure, permission, deadline, usage limit and provisioning', ()
 });
 
 test('classify: a turn that ended with an error is a warning, and the usage limit wins over it', () => {
-  assert.deepEqual(at(log([...START, [300, 'result', null, 'error_during_execution is_error=true']]), 301), { state: 'turn_closed', notice: 'turn_error', reason: 'turn ended with an error' });
+  assert.deepEqual(at(log([...START, [300, 'result', null, 'error_during_execution is_error=true']]), 301), { state: 'turn_closed', notice: 'turn_error', reason: 'turn ended with an error', slot: false });
   const limited = log([...START, [300, 'assistant', null, 'working'], [301, 'result', null, "error_during_execution is_error=true — You've hit your usage limit"]]);
   assert.equal(at(limited, 310).state, 'usage_limit');
 });
@@ -267,7 +230,7 @@ test('classify: an environment error counts only in the current turn and before 
 
 function session(over: Partial<Session> = {}): Session {
   return {
-    id: 'k-0001', title: 't', profile: 'p', account: 'a', repo: 'https://github.com/example/demo', revision: 'main', model: 'm', environment: 'env_1', deadline_min: 180,
+    id: 'k-0001', title: 't', profile: 'p', account: 'a', repo: 'https://github.com/example/demo', revision: 'main', model: 'm', environment: 'env_1',
     instruction_sha256: '', launched_by: null, trigger_id: 'trig_1', session_id: 'cse_1', url: 'https://claude.ai/code/session_1', created_at: new Date(BASE).toISOString(),
     fired_at: null, step: 'open', state: 'running', state_since: new Date(BASE).toISOString(), pending_state: null, last_event_at: null, last_read_at: null, reads: 0,
     read_failures: 0, closed_turns: 0, notice: null, last_notice: null, result: { status: null, pr: null, branch: null, summary: null, question: null },
@@ -315,14 +278,14 @@ test('classify: a real permission prompt, with a parallel call answered, waits f
   const prompt = page.events.find((e) => e.kind === 'permission prompt');
   assert.equal(prompt?.tool, 'Bash');
   const now = page.events[page.events.length - 1]!.t + 60_000;
-  const v = classify({ events: page.events, seenStart: true, startedAt: page.events[0]!.t, deadlineMin: 30, now, watch: DEFAULT_WATCH });
+  const v = classify({ events: page.events, seenStart: true, startedAt: page.events[0]!.t, now, watch: DEFAULT_WATCH });
   assert.equal(v.state, 'waiting_permission');
   // A message from a person queues behind the prompt; it does not answer it.
   const queued = log([[0, 'user', null, 'Skip that step.']]).map((e) => ({ ...e, t: now, ts: new Date(now).toISOString() }));
-  assert.equal(classify({ events: [...page.events, ...queued], seenStart: true, startedAt: page.events[0]!.t, deadlineMin: 30, now, watch: DEFAULT_WATCH }).state, 'waiting_permission');
+  assert.equal(classify({ events: [...page.events, ...queued], seenStart: true, startedAt: page.events[0]!.t, now, watch: DEFAULT_WATCH }).state, 'waiting_permission');
   // The model speaking again means the prompt was answered.
   const moved = [...page.events, { ...queued[0]!, kind: 'assistant', text: 'Skipped.' }];
-  assert.notEqual(classify({ events: moved, seenStart: true, startedAt: page.events[0]!.t, deadlineMin: 30, now, watch: DEFAULT_WATCH }).state, 'waiting_permission');
+  assert.notEqual(classify({ events: moved, seenStart: true, startedAt: page.events[0]!.t, now, watch: DEFAULT_WATCH }).state, 'waiting_permission');
 });
 
 test('log: kinds of several words, and MCP tool names', () => {
@@ -331,7 +294,7 @@ test('log: kinds of several words, and MCP tool names', () => {
   assert.equal(page.events[2]?.text, 'Mid: run');
 });
 
-test('classify: an end mark stands when pull request events wake the session and it closes again', () => {
+test('classify: an end mark stands when pull request events wake the session, while that turn runs and once it closes', () => {
   const done: [number, string, string | null, string][] = [
     ...START,
     [200, 'assistant', null, 'Opened the PR. KHAROS-DONE {"status":"ok","pr":"https://github.com/example/demo/pull/4","branch":"fix","summary":"fixed"}'],
@@ -339,9 +302,11 @@ test('classify: an end mark stands when pull request events wake the session and
     [202, 'init', null, 'model=x'],
     [203, 'tool_use', 'mcp__github__pull_request_read', '{"method":"get_check_runs"}'],
   ];
-  assert.equal(at(log(done), 210).state, 'running');
+  assert.equal(at(log(done), 210).state, 'finished');
   const closed = log([...done, [205, 'tool_result', null, '{"total_count":3}'], [206, 'assistant', null, 'CI still running.'], [207, 'result', null, 'success is_error=false']]);
   assert.equal(at(closed, 300).state, 'finished');
+  // The mark counts at its turn end: written, with the result not in the log yet, it declares nothing.
+  assert.equal(at(log(done.slice(0, 4)), 200).state, 'running');
 });
 
 test('classify: a tool call in the same turn after the end mark keeps the session running', () => {
@@ -355,7 +320,7 @@ test('classify: a tool call in the same turn after the end mark keeps the sessio
   assert.notEqual(at(closed, 300).state, 'finished');
 });
 
-test('classify: a question in a turn that events woke after the end mark is waiting for an answer', () => {
+test('classify: a question in a turn that events woke after the end mark does not reopen the work; only a person does', () => {
   const rows: [number, string, string | null, string][] = [
     ...START,
     [200, 'assistant', null, 'KHAROS-DONE {"status":"ok","pr":"https://github.com/example/demo/pull/4","branch":"fix","summary":"fixed"}'],
@@ -364,63 +329,47 @@ test('classify: a question in a turn that events woke after the end mark is wait
     [203, 'assistant', null, 'KHAROS-QUESTION {"question":"CI fails on lint, should I fix it?"}'],
     [204, 'result', null, 'success is_error=false'],
   ];
-  assert.equal(at(log(rows), 300).state, 'waiting_answer');
+  assert.equal(at(log(rows), 300).state, 'finished');
+  assert.equal(at(log([...rows, [400, 'user', null, 'Yes, fix the lint.'], [401, 'init', null, 'model=x'], [402, 'tool_use', 'Bash', '{}']]), 410).state, 'running');
 });
 
 test('classify: a question stands when a Stop hook of the repository answers right after it', () => {
   const page = parseLog(fixture('log-stop-hook-question.txt'));
   const v = at(page.events, 0, { now: page.events[page.events.length - 1]!.t + 30_000, startedAt: page.events[0]!.t });
   assert.equal(v.state, 'waiting_answer');
-  assert.match(latestMarks(page.events).question ?? '', /pre-push check refused it/);
+  assert.match(readWork(page.events).question ?? '', /pre-push check refused it/);
 });
 
 test('classify: an end mark stands when a Stop hook makes the session push before its turn closes', () => {
   const page = parseLog(fixture('log-stop-hook-done.txt'));
   const events = page.events;
   assert.equal(at(events, 0, { now: events[events.length - 1]!.t + 30_000, startedAt: events[0]!.t }).state, 'finished');
-  // While the push still runs, the turn is open: not an end yet.
+  // The Stop hook ran because the session ended its turn: the mark before it is that stop's declaration. While
+  // the push the hook asked for still runs, the end waits for that turn to close before kharos collects the report.
   const pushing = events.slice(0, 7);
   assert.equal(pushing[pushing.length - 1]!.kind, 'tool_use');
-  assert.equal(at(pushing, 0, { now: events[6]!.t + 5000, startedAt: events[0]!.t }).state, 'running');
+  assert.equal(at(pushing, 0, { now: events[6]!.t + 5000, startedAt: events[0]!.t }).state, 'finished');
+  assert.equal(at(pushing, 0, { now: events[6]!.t + 5000, startedAt: events[0]!.t, collect: true }).state, 'running');
+  // Before the Stop hook's feedback, the mark is in a turn that has not stopped: no declaration yet.
+  assert.equal(at(events.slice(0, 5), 0, { now: events[4]!.t + 5000, startedAt: events[0]!.t }).state, 'running');
 });
 
 test('sinceLastUser: hook feedback and task notifications are not a message from a person', () => {
   const events = log([
     [0, 'user', null, 'Do the work.'],
     [5, 'assistant', null, 'KHAROS-QUESTION {"question":"Which one?"}'],
+    [5, 'result', null, 'success is_error=false'],
     [6, 'user', null, 'Stop hook feedback: [command hook]: push first'],
     [7, 'user', null, '<task-notification> <task-id>b1</task-id> completed'],
     [8, 'user', null, 'SubagentStop hook feedback: [command hook]: more'],
+    [9, 'user', null, endProbe()],
   ]);
-  assert.equal(sinceLastUser(events).length, 4);
-  assert.equal(latestMarks(events).question, 'Which one?');
+  assert.equal(sinceLastUser(events).length, 6);
+  assert.equal(readWork(events).question, 'Which one?');
   const person = log([
     [0, 'assistant', null, 'KHAROS-QUESTION {"question":"Which one?"}'],
+    [1, 'result', null, 'success'],
     [5, 'user', null, 'The second one. Stop hook feedback: is a phrase too'],
   ]);
-  assert.equal(latestMarks(person).question, null);
-});
-
-test('classify: once the deadline notice was raised and closed, a session reopened past it is read as usual', () => {
-  const events = log([...START, [130, 'tool_use', 'Bash', '{}']]);
-  const s = session();
-  assert.deepEqual(transition(s, at(events, 181 * 60), BASE + 181 * 60_000, 60, false).map((e) => e.event), ['session.overdue']);
-  assert.equal(s.overdue_at, new Date(BASE + 181 * 60_000).toISOString());
-  // The overdue notice is still open: it stays while nothing else is to be said, so it is repeated every
-  // renotify_min, and a later notice (here the open turn gone silent) replaces it.
-  const busy = log([...START, [181 * 60 - 30, 'tool_use', 'Bash', '{}']]);
-  assert.equal(at(busy, 181 * 60, { overdueRaised: true, overdueOpen: true }).state, 'overdue');
-  assert.equal(at(events, 181 * 60, { overdueRaised: true, overdueOpen: true }).notice, 'silent_severe');
-  // It was raised, then closed (the session finished and a message woke it): the later checks apply.
-  assert.deepEqual(at(events, 181 * 60, { overdueRaised: true }), { state: 'silent', notice: 'silent_severe', reason: 'no new event for 179 min in an open turn' });
-  const closed = log([...START, [200, 'assistant', null, 'done'], [201, 'result', null, 'success is_error=false']]);
-  assert.equal(at(closed, 201 + 6 * 60 + 181 * 60, { overdueRaised: true }).notice, 'quiet_unmarked');
-  // A closed quiet turn past the deadline is not asked about, and is not running past the deadline either.
-  assert.equal(at(closed, 201 + 6 * 60 + 181 * 60).notice, 'quiet_unmarked');
-});
-
-test('classify: the deadline counts from the start it is given', () => {
-  const events = log([...START, [130, 'tool_use', 'Bash', '{}']]);
-  assert.equal(at(events, 181 * 60).state, 'overdue');
-  assert.notEqual(at(events, 181 * 60, { startedAt: BASE + 60 * 60_000 }).state, 'overdue');
+  assert.equal(readWork(person).question, null);
 });

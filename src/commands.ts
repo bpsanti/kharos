@@ -8,7 +8,7 @@ import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName
 import type { Forge } from './forge.ts';
 import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
-import { activeCount, deadlineAt, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, releaseClosing, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
+import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, waitsOnYou, type Session } from './registry.ts';
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
 import { lastPersonMessage, sinceLastUser, watchConfig } from './track.ts';
 import { addIntent } from './state.ts';
@@ -25,7 +25,6 @@ export function minutes(ms: number): string {
 
 function stateLabel(s: Session): string {
   if (s.step === 'closed') return 'closed';
-  if (s.closing_at) return `closing, ${s.state.replace(/_/g, ' ')}`;
   if (s.step === 'refused') return 'refused';
   if (s.step === 'queued') return 'queued';
   if (s.step === 'prepared' || s.step === 'routine_created' || s.step === 'firing') return `launch ${s.step}`;
@@ -100,15 +99,28 @@ export function followerLines(paths: Paths, now: number): string[] {
   return lines;
 }
 
+/**
+ * The sessions, the ones that stopped and wait on a person first: they hold no slot, so nothing else says
+ * they are there, and kharos only reminds of them. Then the rest, the slots in use, the queue and the followers.
+ */
 export function list(paths: Paths, opts: { all: boolean; now: number }): string {
   const reg = loadRegistry(paths);
   const rows = Object.values(reg.sessions)
     .filter((s) => opts.all || (s.step !== 'closed' && s.step !== 'refused'))
     .sort((a, b) => a.id.localeCompare(b.id));
-  const lines = rows.map((s) => sessionLine(s, opts.now));
+  const waiting = rows.filter(waitsOnYou);
+  const rest = rows.filter((s) => !waitsOnYou(s));
+  const lines: string[] = [];
+  if (waiting.length) {
+    lines.push(`waiting on you (${waiting.length}): stopped until you answer, send a message, or close them`);
+    lines.push(...waiting.map((s) => sessionLine(s, opts.now)));
+    if (rest.length) lines.push('others:');
+  }
+  lines.push(...rest.map((s) => sessionLine(s, opts.now)));
   if (lines.length === 0) lines.push(opts.all ? 'no sessions yet' : 'no open sessions (--all shows closed ones)');
-  const used = activeCount(reg, opts.now);
-  if (used) lines.push(`slots: ${used} of watch.max_open ${watchConfig(paths).max_open} in use: ${slotHolders(reg, opts.now)}`);
+  const used = activeCount(reg);
+  const max = watchConfig(paths).max_open;
+  if (used) lines.push(`slots: ${used} of watch.max_open ${max} in use${used > max ? ' (over the cap: messages ran stopped sessions again)' : ''}: ${slotHolders(reg)}`);
   lines.push(...queueLines(paths, opts.now));
   lines.push(...followerLines(paths, opts.now));
   const lost = loadUndelivered(paths);
@@ -121,7 +133,7 @@ export function list(paths: Paths, opts: { all: boolean; now: number }): string 
 export function show(paths: Paths, ref: string): string {
   const s = need(paths, ref);
   const lines = [
-    `${s.id} ${stateLabel(s)}  ${s.profile} (${repoSlug(s.repo)}@${s.revision})  ${s.model}  deadline ${s.deadline_min} min${s.no_push ? '  no push asked' : ''}`,
+    `${s.id} ${stateLabel(s)}  ${s.profile} (${repoSlug(s.repo)}@${s.revision})  ${s.model}${s.no_push ? '  no push asked' : ''}`,
     s.url ?? (s.trigger_id ? routineUrl(s.trigger_id) : 'no link yet'),
   ];
   if (s.error) lines.push(`error: ${s.error}`);
@@ -144,18 +156,18 @@ export function show(paths: Paths, ref: string): string {
   return lines.join('\n');
 }
 
-/** The question kharos sent a session whose turn closed without the end mark, while that turn is still closed. */
+/** The question kharos sent a session whose turn closed without a declaration, while that turn is still closed. */
 function endProbeLine(s: Session): string | null {
   const p = s.end_probe;
   if (!p || s.state !== 'turn_closed' || s.result.status) return null;
   const at = p.at.slice(11, 16);
-  if (p.error) return `kharos tried to ask it at ${at} UTC whether it finished, after its turn closed without the end mark, and the message did not go through: ${p.error}`;
-  return `kharos asked it at ${at} UTC whether it finished, after its turn closed without the end mark; it ends only with KHAROS-DONE`;
+  if (p.error) return `kharos tried to ask it at ${at} UTC whether it finished, after its turn closed without a declaration, and the message did not go through: ${p.error}`;
+  return `kharos asked it at ${at} UTC whether it finished, after its turn closed without a declaration; it ends only with KHAROS-DONE`;
 }
 
 /** Where the collection of the final report stands, while the session's end waits for it; null when kharos is not collecting. */
 function reportAskLine(s: Session): string | null {
-  if (!s.result.status || s.step !== 'open' || s.reopened || TERMINAL_STATES.has(s.state)) return null;
+  if (!s.result.status || s.step !== 'open' || s.sent || TERMINAL_STATES.has(s.state)) return null;
   const collects = 'it wrote its end mark, and kharos collects its final report one part per turn';
   const p = s.report_ask;
   const due = s.report_due;
@@ -192,7 +204,7 @@ export function resume(paths: Paths, ref: string): string {
       if (activeCount(reg) >= max) {
         if (s.queue && leftToPerson(s)) s.queue = { ...s.queue, tries: 0, blocked: null, next_try_at: null };
         const place = queuedLaunches(Object.values(reg.sessions)).findIndex((x) => x.id === id) + 1;
-        return `${id} is still queued (${place} in line): every watch.max_open slot is taken (${slotHolders(reg, Date.now())}). It fires by itself when one frees; /kharos:close ${id} cancels it.`;
+        return `${id} is still queued (${place} in line): every watch.max_open slot is taken (${slotHolders(reg)}). It fires by itself when one frees; /kharos:close ${id} cancels it.`;
       }
       s.step = 'prepared';
       delete s.queue;
@@ -283,8 +295,11 @@ export function parseSendOutput(stdout: string): SendResult {
   }
 }
 
-/** Sends a message into the session with the official binary; the answer appears on the next read. */
-export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv, at: number = Date.now()): string {
+/**
+ * Delivers a message into the session with the official binary, and changes nothing in the registry: what
+ * kharos itself sends (its question whether the session finished, its request for a part of the report).
+ */
+export function deliverMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv): Session {
   const s = need(paths, ref);
   if (!s.session_id) throw new CommandError(`${s.id} has no session yet (step ${s.step}).`);
   const body = text.trim();
@@ -300,29 +315,39 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
   if (r.error) throw new CommandError(`claude -p --cloud failed: ${r.error.message}`);
   const res = parseSendOutput(r.stdout || r.stderr || '');
   if (!res.ok) throw new CommandError(`not sent: ${res.error}`);
+  return s;
+}
+
+/** Sends a person's message into the session; the answer appears on the next read. */
+export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv, at: number = Date.now()): string {
+  const s = deliverMessage(paths, ref, text, env);
   const now = new Date(at).toISOString();
-  const ended = updateRegistry(paths, (reg) => {
+  const woke = updateRegistry(paths, (reg) => {
     const cur = reg.sessions[s.id];
-    if (!cur || cur.step === 'closed') return null;
+    // A turn blocked on a permission prompt cannot take the message: it stays the person's to answer.
+    if (!cur || cur.step !== 'open' || cur.state === 'waiting_permission') return null;
     const was = cur.state;
-    // A message wakes a session that had stopped; follow it again.
-    if (TERMINAL_STATES.has(was) || was === 'waiting_answer') {
-      cur.state = 'running';
-      cur.state_since = now;
-      cur.pending_state = null;
-      cur.last_notice = null;
-    }
-    if (!TERMINAL_STATES.has(was)) return null;
-    // The log shows the old end until the message reaches it: a read before that does not end the session again.
-    cur.reopened = { at: now, after: lastPersonMessage(readStoredEvents(logPath(paths, cur.id)))?.key ?? null };
-    cur.archived_at = null;
+    const held = activeCount(reg);
+    const holding = cur.holds_slot !== false && !TERMINAL_STATES.has(was);
+    // A message from a person is on its way: until the log shows it, what the log shows is from before it,
+    // so the session runs, holds a slot, and a stop or an end the log still shows does not count.
+    cur.sent = { at: now, after: lastPersonMessage(readStoredEvents(logPath(paths, cur.id)))?.key ?? null };
     cur.end_probe_due = null;
     cur.report_due = null;
-    cur.report_gap = null;
-    return { was, used: activeCount(reg, at) };
+    cur.holds_slot = true;
+    cur.state = 'running';
+    cur.state_since = now;
+    cur.pending_state = null;
+    if (TERMINAL_STATES.has(was)) {
+      cur.last_notice = null;
+      cur.archived_at = null;
+      cur.report_gap = null;
+    }
+    return holding ? null : { was, used: held + 1 };
   });
   const lines = [`sent to ${s.id}; its reply shows on the next read.`];
-  if (ended) lines.push(`It had ${ended.was.replace(/_/g, ' ')}, and runs again: it holds a watch.max_open slot until it ends again (${ended.used} of ${watchConfig(paths).max_open} in use).`);
+  const max = watchConfig(paths).max_open;
+  if (woke) lines.push(`It had ${TERMINAL_STATES.has(woke.was) ? woke.was.replace(/_/g, ' ') : `stopped (${woke.was.replace(/_/g, ' ')})`}, and runs again: it holds a watch.max_open slot while it runs (${woke.used} of ${max} in use${woke.used > max ? ', over the cap: the cap bounds sessions that run, and a message runs a stopped one whatever the count' : ''}).`);
   if (s.state === 'waiting_permission') lines.push(`It is waiting on a permission request, which a message does not answer: open ${s.url}`);
   return lines.join('\n');
 }
@@ -441,20 +466,13 @@ export function stopRequest(s: Pick<Session, 'no_push'>): string {
 export interface CloseOptions {
   /** Send the session a request to stop (`--ask-stop`) first; nothing changes if it cannot be sent. */
   askStop?: boolean;
-  /** Free the session's slot now (`--stopped`): the person saw it stopped, or wants the slot anyway. */
-  stopped?: boolean;
   env?: NodeJS.ProcessEnv;
 }
 
-function hhmm(ms: number): string {
-  return new Date(ms).toISOString().slice(11, 16);
-}
-
 /**
- * Takes a session out of the person's follow-up. One that still runs is closing first: kharos goes on
- * reading it, with no alerts, and frees its watch.max_open slot when it ends or its deadline passes,
- * whichever comes first, or at once with `stopped`. Freeing the slot never stops the session; only the
- * session page does, or the session itself when `askStop` asked it to.
+ * Takes a session out of the person's follow-up: the person's word that its work is over, which ends it at
+ * once and frees its watch.max_open slot. That never stops the cloud session; only the session page does,
+ * or the session itself when `askStop` asked it to.
  */
 export function close(paths: Paths, ref: string, now: number, forge: Forge | null = null, opts: CloseOptions = {}): string {
   const s = need(paths, ref);
@@ -462,25 +480,19 @@ export function close(paths: Paths, ref: string, now: number, forge: Forge | nul
   let asked = false;
   if (opts.askStop && running) {
     try {
-      sendMessage(paths, s.id, stopRequest(s), opts.env ?? process.env);
+      deliverMessage(paths, s.id, stopRequest(s), opts.env ?? process.env);
       asked = true;
     } catch (err) {
       if (!(err instanceof CommandError)) throw err;
       throw new CommandError(`${s.id} is unchanged: the request to stop could not be sent (${err.message}). Try again, or close it without --ask-stop and stop it at ${s.url}`);
     }
   }
-  const outcome = updateRegistry(paths, (reg) => {
+  updateRegistry(paths, (reg) => {
     const cur = reg.sessions[s.id];
-    if (!cur || cur.step === 'closed') return 'closed' as const;
+    if (!cur || cur.step === 'closed') return;
     cur.notice = null;
-    if (running && !opts.stopped) {
-      cur.closing_at ??= new Date(now).toISOString();
-      if (!releaseClosing(cur, now)) return 'closing' as const;
-      return 'closed' as const;
-    }
     cur.step = 'closed';
     cur.closed_at = new Date(now).toISOString();
-    return 'closed' as const;
   });
   if (s.step === 'queued') {
     const lines = [`${s.id} was queued, and is cancelled: no routine was created and nothing was spent.`];
@@ -492,16 +504,9 @@ export function close(paths: Paths, ref: string, now: number, forge: Forge | nul
   const stopHow = asked
     ? `It was asked to stop${s.no_push ? '' : ', after it commits and pushes what it has worth keeping'}, and to end its turn; check that it did at ${s.url}.`
     : `/kharos:close ${s.id} --ask-stop asks it to stop (it commits and pushes what it has first), and ${s.url} stops it.`;
-  if (outcome === 'closing') {
-    lines.push(
-      `${s.id} is closing: kharos goes on reading it, with no alerts, only to free its watch.max_open slot when it ends or when its deadline passes at ${hhmm(deadlineAt(s))} UTC, whichever comes first. kharos close ${s.id} --stopped frees the slot now.`,
-      `Freeing the slot never stops the session (the tool has no stop action). ${stopHow}`,
-    );
-  } else {
-    lines.push(`${s.id} is no longer followed${running ? ', and its watch.max_open slot is free' : ''}.`);
-    if (running) lines.push(`The cloud session itself was not stopped by this (the tool has no stop action). ${stopHow}`);
-    else if (opts.askStop) lines.push('There was nothing to ask to stop: no cloud session of it is running.');
-  }
+  lines.push(`${s.id} is no longer followed${running ? ', and its watch.max_open slot is free' : ''}.`);
+  if (running) lines.push(`The cloud session itself was not stopped by this (the tool has no stop action). ${stopHow}`);
+  else if (opts.askStop) lines.push('There was nothing to ask to stop: no cloud session of it is running.');
   if (s.trigger_id) lines.push(`Its disabled routine stays in your account: the tool cannot delete routines, so delete it on its page, ${routineUrl(s.trigger_id)}`);
   const side = closeSideBranch(paths, s, forge, now);
   if (side) lines.push(`${side[0]?.toUpperCase()}${side.slice(1)}.`);
@@ -540,7 +545,7 @@ export function writeProfile(paths: Paths, input: SetupInput): string {
   config.profiles[input.name] = profile;
   if (config.default_profile === null) config.default_profile = input.name;
   saveConfig(paths, config);
-  return `${prev ? 'updated' : 'wrote'} profile ${input.name}: ${repoSlug(profile.repo)}@${profile.revision}, ${profile.environment}, ${profile.model}, deadline ${profile.deadline_min} min${config.default_profile === input.name ? ' (default)' : ''}\nconfig: ${paths.config}`;
+  return `${prev ? 'updated' : 'wrote'} profile ${input.name}: ${repoSlug(profile.repo)}@${profile.revision}, ${profile.environment}, ${profile.model}${config.default_profile === input.name ? ' (default)' : ''}\nconfig: ${paths.config}`;
 }
 
 /**
