@@ -9,7 +9,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clean, SHEET_MAX } from '../body.ts';
-import { sessionPr, type KharosEvent } from '../events.ts';
+import type { NoticeKind } from '../classify.ts';
+import { isTerminalNotice, sessionPr, type KharosEvent } from '../events.ts';
 import { isObject } from '../fsutil.ts';
 import type { Session } from '../registry.ts';
 import { childEnv } from './env.ts';
@@ -137,15 +138,14 @@ export function remoteWorker(ev: KharosEvent): RemoteWorker | null {
   };
 }
 
-/** The snapshot /kharos:close writes: the person ended the session, which raises no event; a session that failed stays failed. */
+/** The snapshot /kharos:close writes: the person ended the session, which raises no event. */
 export function closedWorker(s: Session, now: number): RemoteWorker {
   const pr = sessionPr(s);
-  const ended = s.last_notice?.event;
   return {
     v: 1,
     id: s.id,
     title: clean(s.title, 120),
-    state: ended === 'session.failed' || ended === 'session.ended_unmarked' ? 'failed' : 'done',
+    state: 'done',
     url: s.url,
     account: s.account,
     pr: pr?.startsWith('https://') ? pr : null,
@@ -171,10 +171,9 @@ function lastSnapshot(content: string, id: string): Record<string, unknown> | nu
 /**
  * Appends a snapshot to <task>.remote.jsonl, beside the status file and under the same rules: the target
  * must pass checkTarget, and the file must be a regular file in <home>/state, never a link. A snapshot
- * older than the last one of its worker is dropped. A close writes over a worker still open, and for one
- * with no line only when a snapshot of it is still to be delivered, which the close then outdates.
+ * older than the last one of its worker is dropped, and a close writes only over a worker still open.
  */
-function appendWorker(t: FirstmateTarget, worker: RemoteWorker, close: { pending: boolean } | null): void {
+function appendWorker(t: FirstmateTarget, worker: RemoteWorker, close: boolean): void {
   const problem = checkTarget(t);
   if (problem) throw new Error(problem);
   const file = fs.realpathSync(t.status_file).replace(/\.status$/, '.remote.jsonl');
@@ -182,7 +181,7 @@ function appendWorker(t: FirstmateTarget, worker: RemoteWorker, close: { pending
   let fd: number;
   try {
     // O_NOFOLLOW refuses a link in the same call that creates or opens; O_NONBLOCK keeps a pipe from hanging it.
-    fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | (close && !close.pending ? 0 : fs.constants.O_CREAT) | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644);
+    fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | (close ? 0 : fs.constants.O_CREAT) | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ELOOP' || code === 'EISDIR') throw new Error(refused);
@@ -194,7 +193,7 @@ function appendWorker(t: FirstmateTarget, worker: RemoteWorker, close: { pending
     const content = fs.readFileSync(fd, 'utf8');
     const last = lastSnapshot(content, worker.id);
     if (typeof last?.updated_at === 'string' && last.updated_at > worker.updated_at) return;
-    if (close && (last ? last.state === 'done' || last.state === 'failed' : !close.pending)) return;
+    if (close && (!last || last.state === 'done' || last.state === 'failed')) return;
     // A line cut short by an earlier writer stays its own malformed line.
     const gap = content && !content.endsWith('\n') ? '\n' : '';
     fs.writeSync(fd, `${gap}${JSON.stringify(worker)}\n`);
@@ -203,15 +202,22 @@ function appendWorker(t: FirstmateTarget, worker: RemoteWorker, close: { pending
   }
 }
 
-/** Appends the snapshot of an event; the file is created when missing. */
-export function writeRemoteWorker(t: FirstmateTarget, ev: KharosEvent): void {
+/**
+ * Appends the snapshot of an event; the file is created when missing. A session closed at or after the
+ * event takes only its end from it: the close outdates a working or waiting snapshot delivered late.
+ */
+export function writeRemoteWorker(t: FirstmateTarget, ev: KharosEvent, closedAt: string | null): void {
   const worker = remoteWorker(ev);
-  if (worker) appendWorker(t, worker, null);
+  if (!worker) return;
+  const ended = worker.state === 'done' || worker.state === 'failed';
+  if (!ended && closedAt !== null && Date.parse(closedAt) >= Date.parse(ev.at)) return;
+  appendWorker(t, worker, false);
 }
 
-/** Ends a closed session's record where it is still open, or where `pending` says a snapshot of it is still to come. */
-export function closeRemoteWorker(t: FirstmateTarget, s: Session, now: number, pending: boolean): void {
-  appendWorker(t, closedWorker(s, now), { pending });
+/** Marks a closed session done where its record is still open; a session a terminal event ended keeps that end. */
+export function closeRemoteWorker(t: FirstmateTarget, s: Session, now: number): void {
+  if (s.last_notice && isTerminalNotice(s.last_notice.event.slice('session.'.length) as NoticeKind)) return;
+  appendWorker(t, closedWorker(s, now), true);
 }
 
 /** Appends the line and tells the fleet ledger, the way firstmate's own workers do; a ledger failure is ignored. */

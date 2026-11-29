@@ -103,12 +103,12 @@ The format is not specific to kharos: it describes any worker that runs somewher
 | finished, auto_closed | `done` |
 | failed, ended_unmarked | `failed` |
 | queued | no line |
-| `/kharos:close` | `failed` after failed or ended_unmarked, else `done` |
+| `/kharos:close` | `done` |
 
 - The adapter creates the file when it is missing, only for a status file it accepts, and refuses a `.remote.jsonl` that is a link or not a regular file.
 - The record and the status line are delivered and retried apart; a retry older than the last line of its session writes nothing.
-- `/kharos:close` raises no event, so it writes the last line itself, with the time of the close, through the same rules.
-  It writes for a session whose latest line is neither `done` nor `failed`, and for one with no line yet only when an event of it is still waiting for delivery, so that the event, older than the close, writes nothing when it comes.
-  It never writes for a session the file never had and never will.
+- `/kharos:close` raises no event, so it writes the `done` line itself, with the time of the close, through the same rules.
+  It writes only for a session whose latest line is neither `done` nor `failed`, and not for a session a finished, auto_closed, failed or ended_unmarked event already ended: that event writes its own end.
+  An event of a closed session delivered after the close, one that is not an end, writes nothing.
   Writes from delivery and from a close go one at a time.
-  When that write fails, the close still happens and its answer says why.
+  When that write fails, or the configured outputs cannot be read, the close still happens and its answer says why.

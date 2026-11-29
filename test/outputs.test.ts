@@ -279,13 +279,13 @@ test('firstmate: the remote worker file is created, appended to, and never takes
   const { home, status } = fmHome(sb, false);
   const t = { status_file: status, home, mode: 'shared' } as const;
   const file = path.join(home, 'state', 'task.remote.jsonl');
-  writeRemoteWorker(t, event({ event: 'session.queued', class: 'progress' }));
+  writeRemoteWorker(t, event({ event: 'session.queued', class: 'progress' }), null);
   assert.ok(!fs.existsSync(file));
-  writeRemoteWorker(t, event());
+  writeRemoteWorker(t, event(), null);
   fs.appendFileSync(file, '{"cut');
-  writeRemoteWorker(t, event({ event: 'session.finished', class: 'terminal', at: '2026-11-25T19:00:00Z' }));
-  writeRemoteWorker(t, event({ event: 'session.back', class: 'progress', at: '2026-11-25T18:50:00Z' }));
-  writeRemoteWorker(t, event({ session: 'k-0002', event: 'session.opened', class: 'progress' }));
+  writeRemoteWorker(t, event({ event: 'session.finished', class: 'terminal', at: '2026-11-25T19:00:00Z' }), null);
+  writeRemoteWorker(t, event({ event: 'session.back', class: 'progress', at: '2026-11-25T18:50:00Z' }), null);
+  writeRemoteWorker(t, event({ session: 'k-0002', event: 'session.opened', class: 'progress' }), null);
   const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
   assert.equal(lines[1], '{"cut');
   assert.deepEqual(lines.filter((_, i) => i !== 1).map((l) => JSON.parse(l)).map((w) => [w.id, w.state]), [['k-0001', 'waiting_on_you'], ['k-0001', 'done'], ['k-0002', 'working']]);
@@ -297,8 +297,8 @@ test('firstmate: the remote worker file follows the path rules of the status fil
   const { home, status } = fmHome(sb, false);
   const t = { status_file: status, home, mode: 'shared' } as const;
   fs.writeFileSync(path.join(home, 'other.status'), '');
-  assert.throws(() => writeRemoteWorker({ ...t, status_file: path.join(home, 'other.status') }, event()), /<home>\/state\/<task>\.status/);
-  assert.throws(() => writeRemoteWorker({ ...t, status_file: path.join(home, 'state', 'missing.status') }, event()), /never creates/);
+  assert.throws(() => writeRemoteWorker({ ...t, status_file: path.join(home, 'other.status') }, event(), null), /<home>\/state\/<task>\.status/);
+  assert.throws(() => writeRemoteWorker({ ...t, status_file: path.join(home, 'state', 'missing.status') }, event(), null), /never creates/);
   assert.deepEqual(fs.readdirSync(path.join(home, 'state')), ['task.status']);
   assert.ok(!fs.existsSync(path.join(home, 'other.remote.jsonl')));
   const file = path.join(home, 'state', 'task.remote.jsonl');
@@ -306,13 +306,13 @@ test('firstmate: the remote worker file follows the path rules of the status fil
   for (const exists of [false, true]) {
     if (exists) fs.writeFileSync(outside, '');
     fs.symlinkSync(outside, file);
-    assert.throws(() => writeRemoteWorker(t, event()), /not a link/);
+    assert.throws(() => writeRemoteWorker(t, event(), null), /not a link/);
     assert.equal(fs.existsSync(outside) ? fs.readFileSync(outside, 'utf8') : '', '');
     assert.equal(fs.existsSync(outside), exists);
     fs.unlinkSync(file);
   }
   fs.mkdirSync(file);
-  assert.throws(() => writeRemoteWorker(t, event()), /not a link/);
+  assert.throws(() => writeRemoteWorker(t, event(), null), /not a link/);
 });
 
 test('firstmate: a refused remote worker file does not repeat or hold back the status line', async () => {
@@ -357,13 +357,13 @@ test('firstmate: /kharos:close leaves a finished or failed record as it is', () 
   const sb = sandbox();
   const { home, status } = fmHome(sb, false);
   const t = { status_file: status, home, mode: 'shared' } as const;
-  writeRemoteWorker(t, event({ event: 'session.failed', class: 'terminal' }));
+  writeRemoteWorker(t, event({ event: 'session.failed', class: 'terminal' }), null);
   const s = { id: 'k-0001', title: 'fix the typo', url: null, account: 'work', result: { pr: null }, prs_opened: [], last_notice: null } as unknown as Parameters<typeof closeRemoteWorker>[1];
-  closeRemoteWorker(t, s, Date.parse('2026-11-26T00:00:00Z'), true);
+  closeRemoteWorker(t, s, Date.parse('2026-11-26T00:00:00Z'));
   assert.deepEqual(remoteLines(home).map((l) => l.state), ['failed']);
 });
 
-test('firstmate: /kharos:close outdates an event still waiting for delivery, and keeps a failure failed', async () => {
+test('firstmate: an event delivered after /kharos:close writes only an end', async () => {
   const sb = sandbox();
   const { home, status } = fmHome(sb, false);
   writeConfig(sb);
@@ -384,6 +384,18 @@ test('firstmate: /kharos:close outdates an event still waiting for delivery, and
   close(sb.paths, opened.id, T0 + 1000, null);
   close(sb.paths, failed.id, T0 + 1000, null);
   await deliver(ctx(sb));
-  const last = new Map(remoteLines(home).map((l) => [l.id, l.state]));
-  assert.deepEqual([last.get(opened.id), last.get(failed.id)], ['done', 'failed']);
+  assert.deepEqual(remoteLines(home).map((l) => [l.id, l.state]), [[failed.id, 'failed']]);
+});
+
+test('firstmate: /kharos:close says when the configured outputs cannot be read', async () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  writeConfig(sb, { outputs: [{ type: 'firstmate', status_file: status, home, mode: 'shared' }] });
+  const { close } = await import('../src/commands.ts');
+  const s = prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK });
+  enqueue(sb.paths, [event({ session: s.id, event: 'session.opened', class: 'progress', at: new Date(T0 + 500).toISOString() })]);
+  await deliver(ctx(sb));
+  fs.writeFileSync(sb.paths.config, '{');
+  assert.match(close(sb.paths, s.id, T0 + 1000, null), /record could not be marked done: the configured outputs could not be read/);
+  assert.deepEqual(remoteLines(home).map((l) => l.state), ['working']);
 });

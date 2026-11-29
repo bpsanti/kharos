@@ -6,7 +6,7 @@
 
 - Next to each status line, the firstmate output appends one line for the session to `<task>.remote.jsonl`, beside `<task>.status`: a full snapshot with its title, state (`working`, `waiting_on_you`, `done`, `failed`), session page, account and pull request ([docs/outputs.md](docs/outputs.md#remote-worker-records)).
   The file is created when missing, under the same path rules as the status file; a queued launch writes nothing.
-  `/kharos:close` ends the record of a session there (`done`, or `failed` when it failed), even when its last event is still waiting for delivery.
+  `/kharos:close` marks a session that has an open line there `done`, and an event delivered after the close writes only an end.
 - Events carry a new field, `account`: the kharos account of the session.
 
 ### A session ends only on a declaration

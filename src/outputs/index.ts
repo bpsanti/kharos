@@ -11,7 +11,7 @@ import { appendLine, expandHome, isObject, readState, withLock, writeJsonAtomic 
 import type { Paths } from '../paths.ts';
 import { loadRegistry, type Session } from '../registry.ts';
 import { childEnv } from './env.ts';
-import { closeRemoteWorker, LEDGER_TIMEOUT_MS, remoteWorker, writeRemoteWorker, writeStatus, type FirstmateTarget } from './firstmate.ts';
+import { closeRemoteWorker, LEDGER_TIMEOUT_MS, writeRemoteWorker, writeStatus, type FirstmateTarget } from './firstmate.ts';
 
 export const MAX_ATTEMPTS = 5;
 const DEFAULT_COMMAND_TIMEOUT_S = 10;
@@ -32,22 +32,18 @@ export function matches(filter: readonly string[] | undefined, ev: KharosEvent):
   return list.some((f) => f === '*' || f === ev.class || f === ev.event || f === short);
 }
 
-/** Every target of a session's events, before event filters. */
-function allTargets(configOutputs: readonly OutputConfig[], session: string, extra: readonly OutputConfig[]): Target[] {
+export function targetsFor(configOutputs: readonly OutputConfig[], ev: KharosEvent, extra: readonly OutputConfig[]): Target[] {
   const out: Target[] = [];
   const add = (key: string, o: OutputConfig) => {
+    if (!matches(o.events, ev)) return;
     // The record goes first, so it is there when the status line wakes its reader. A target of its own,
     // so that a failure of one write never repeats the other.
     if (o.type === 'firstmate') out.push({ key: `${key}:remote`, output: o, remote: true });
     out.push({ key, output: o });
   };
   configOutputs.forEach((o, i) => add(`config:${i}:${o.type}`, o));
-  extra.forEach((o, i) => add(`launch:${session}:${i}:${o.type}`, o));
+  extra.forEach((o, i) => add(`launch:${ev.session}:${i}:${o.type}`, o));
   return out;
-}
-
-export function targetsFor(configOutputs: readonly OutputConfig[], ev: KharosEvent, extra: readonly OutputConfig[]): Target[] {
-  return allTargets(configOutputs, ev.session, extra).filter((t) => matches(t.output.events, ev));
 }
 
 /** Remote worker writes, from delivery and from /kharos:close, go one at a time. */
@@ -160,20 +156,19 @@ function firstmateTarget(o: Extract<OutputConfig, { type: 'firstmate' }>, paths:
 
 /** /kharos:close raises no event, so it ends the session's record in each firstmate remote worker file itself; returns what failed. */
 export function closeRemoteWorkers(paths: Paths, s: Session, now: number): string[] {
+  const errors: string[] = [];
   let outputs: OutputConfig[] = [];
   try {
     outputs = loadConfig(paths).config.outputs;
   } catch (err) {
     if (!(err instanceof ConfigError)) throw err;
+    errors.push(`the configured outputs could not be read (${err.message})`);
   }
-  const errors: string[] = [];
   withLock(remoteLock(paths), () => {
-    const queued = readOutbox(paths).filter((i) => i.event.session === s.id && remoteWorker(i.event));
-    for (const t of allTargets(outputs, s.id, s.extra_outputs)) {
-      if (!t.remote || t.output.type !== 'firstmate') continue;
-      const pending = queued.some((i) => matches(t.output.events, i.event) && !i.done.includes(t.key));
+    for (const o of [...outputs, ...s.extra_outputs]) {
+      if (o.type !== 'firstmate') continue;
       try {
-        closeRemoteWorker(firstmateTarget(t.output, paths), s, now, pending);
+        closeRemoteWorker(firstmateTarget(o, paths), s, now);
       } catch (err) {
         errors.push(String((err as Error).message ?? err));
       }
@@ -197,7 +192,7 @@ export async function send({ output: o, remote }: Pick<Target, 'output' | 'remot
     case 'command':
       return command(o, ev, ctx);
     case 'firstmate':
-      if (remote) return withLock(remoteLock(ctx.paths), () => writeRemoteWorker(firstmateTarget(o, ctx.paths), ev));
+      if (remote) return withLock(remoteLock(ctx.paths), () => writeRemoteWorker(firstmateTarget(o, ctx.paths), ev, loadRegistry(ctx.paths).sessions[ev.session]?.closed_at ?? null));
       return writeStatus(firstmateTarget(o, ctx.paths), ev, ctx.now, ev.sheet ?? null, ctx.env, limit(ctx, LEDGER_TIMEOUT_MS).ms);
   }
 }
