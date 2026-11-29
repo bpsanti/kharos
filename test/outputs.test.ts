@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { COMMAND_FLAGS, launchOutputs, parseArgs, runHook } from '../src/cli.ts';
-import { enqueue, readOutbox, type KharosEvent } from '../src/events.ts';
+import { COMMAND_FLAGS, launchOutputs, main, parseArgs, runHook } from '../src/cli.ts';
+import { enqueue, readOutbox, type EventName, type KharosEvent } from '../src/events.ts';
+import { updateRegistry } from '../src/registry.ts';
 import { checkTarget, statusLine, writeStatus } from '../src/outputs/firstmate.ts';
 import { preToolUse } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
@@ -244,4 +245,69 @@ test('firstmate: the extra output of a launch receives that launch\'s events', a
   const r = await deliver(ctx(sb));
   assert.equal(r.sent, 1);
   assert.match(fs.readFileSync(status, 'utf8'), /^working \[at=\d+\]: kharos k-0001 cloud session opened/);
+});
+
+/** A launch that reports to a firstmate status file, with the notice state a read would have left. */
+function fmLaunch(sb: Sandbox, mode: 'shared' | 'dedicated' = 'shared'): { id: string; status: string; home: string } {
+  writeConfig(sb);
+  const { home, status } = fmHome(sb, false);
+  const id = prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK, extra_outputs: [{ type: 'firstmate', status_file: status, home, mode }] }).id;
+  return { id, status, home };
+}
+
+function setNotices(sb: Sandbox, id: string, notice: EventName | null, last: EventName | null): void {
+  updateRegistry(sb.paths, (reg) => {
+    const s = reg.sessions[id]!;
+    s.step = 'open';
+    s.notice = notice ? { event: notice, at: new Date(T0).toISOString() } : null;
+    s.last_notice = last ? { event: last, at: new Date(T0).toISOString() } : null;
+  });
+}
+
+const lines = (file: string): string[] => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+
+test('outputs: closing a session that left its firstmate key open resolves it', async () => {
+  for (const [notice, last] of [['session.waiting_permission', 'session.waiting_permission'], [null, 'session.failed'], [null, 'session.ended_unmarked'], [null, 'session.not_fired']] as const) {
+    const sb = sandbox();
+    const { id, status } = fmLaunch(sb);
+    setNotices(sb, id, notice, last);
+    fs.writeFileSync(status, `blocked [key=kharos-${id}] [at=1]: kharos ${id} needs a person\n`);
+    const r = await captured(() => main(['close', id], sb.env));
+    assert.equal(r.value, 0);
+    assert.equal(lines(status).length, 2, `${notice ?? last}`);
+    assert.match(lines(status)[1]!, new RegExp(`^resolved \\[key=kharos-${id}\\] \\[at=\\d+\\]: kharos ${id} closed by the person`));
+    // Closing it again says nothing more.
+    await captured(() => main(['close', id], sb.env));
+    assert.equal(lines(status).length, 2);
+  }
+});
+
+test('outputs: closing writes nothing to a status file with no open key', async () => {
+  for (const [mode, last, before] of [
+    ['shared', 'session.back', 'resolved [key=kharos-K] [at=1]: back'],
+    ['shared', 'session.finished', 'note [at=1]: finished'],
+    ['dedicated', 'session.failed', 'failed [at=1]: the session reported that it failed'],
+    ['shared', 'session.failed', 'blocked [key=kharos-K] [at=1]: failed\nresolved [at=2] [key=kharos-K]: answered'],
+  ] as const) {
+    const sb = sandbox();
+    const { id, status } = fmLaunch(sb, mode);
+    setNotices(sb, id, null, last);
+    const text = before.replaceAll('K]', `${id}]`) + '\n';
+    fs.writeFileSync(status, text);
+    await captured(() => main(['close', id], sb.env));
+    assert.equal(fs.readFileSync(status, 'utf8'), text, `${mode} ${last}`);
+    assert.equal(readOutbox(sb.paths).length, 0);
+  }
+});
+
+test('outputs: closing a dedicated session that finished without its sheet resolves the blocked key', async () => {
+  const sb = sandbox();
+  const { id, status, home } = fmLaunch(sb, 'dedicated');
+  setNotices(sb, id, null, 'session.finished');
+  writeStatus({ status_file: status, home, mode: 'dedicated' }, event({ session: id, event: 'session.finished', class: 'terminal', state: 'finished' }), T0, null, sb.env);
+  assert.match(lines(status)[0]!, new RegExp(`^blocked \\[key=kharos-${id}\\] .*finished without the session sheet`));
+  const r = await captured(() => main(['close', id], sb.env));
+  assert.equal(r.value, 0);
+  assert.equal(lines(status).length, 2);
+  assert.match(lines(status)[1]!, new RegExp(`^resolved \\[key=kharos-${id}\\] \\[at=\\d+\\]: kharos ${id} closed by the person`));
 });

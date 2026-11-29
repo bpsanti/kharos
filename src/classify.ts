@@ -430,7 +430,7 @@ export function classify(input: ClassifyInput): Verdict {
     const prompt = events[pending] as LogEvent;
     const ago = Math.round((now - prompt.t) / MIN);
     const permission = describePermission(events, pending, input.rules?.() ?? NO_RULES);
-    return { state: 'waiting_permission', notice: 'waiting_permission', reason: `permission request for ${permission.tool} (${categoryText(permission.category)}) with no answer for ${ago} min`, permission, slot: false };
+    return { state: 'waiting_permission', notice: 'waiting_permission', reason: `permission request for ${permission.tool} (${categoryText(permission.category)}) with no answer for ${ago < 1 ? 'less than 1' : ago} min`, permission, slot: false };
   }
   if (last.kind === 'tool_use' && last.tool === 'AskUserQuestion') {
     return { state: 'waiting_answer', notice: 'waiting_answer', reason: 'the session asked a question and waits for the answer', slot: false };
