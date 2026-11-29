@@ -10,6 +10,10 @@ export const QUESTION_MARK = 'KHAROS-QUESTION';
 /** The mark of a stop that is not the end: something the session started, or an event it follows, will wake it. */
 export const WAIT_MARK = 'KHAROS-WAIT';
 
+/** The whole line of each mark with its object, as the footer and the question whether it finished show it. */
+const DONE_LINE = `${DONE_MARK} {"status":"ok|failed","pr":"<url or null>","branch":"<name or null>","summary":"<up to 200 characters>"}`;
+const WAIT_LINE = `${WAIT_MARK} {"for":"<up to 100 characters>"}`;
+
 /** Local guard on the instruction size; the service limit is not published. */
 export const MAX_INSTRUCTION_CHARS = 50_000;
 
@@ -61,10 +65,18 @@ export const END_PROBE_MARK = 'kharos: your turn closed without the end mark.';
 
 /**
  * The one message kharos sends about a turn that closed without a declaration: only the session knows whether
- * it finished, so it is asked to say so, to say it waits for something that will wake it, or to go on.
+ * it finished, so it is asked to say so, to say it waits for something that will wake it, or to go on. The
+ * message shows both lines whole, since the session may not have them: its footer is from an earlier version,
+ * or its context lost it.
  */
 export function endProbe(): string {
-  return `${END_PROBE_MARK} If you have finished, send the ${DONE_MARK} line as your last message. If you stopped to wait for something that will wake you, send the ${WAIT_MARK} line as your last message. If not, go on with your work.`;
+  return [
+    `${END_PROBE_MARK} If you have finished, send this line as your last message, with any other field your instructions asked it to have:`,
+    DONE_LINE,
+    'If you stopped to wait for something that will wake you, send this line as your last message:',
+    WAIT_LINE,
+    'If not, go on with your work.',
+  ].join('\n');
 }
 
 /** The footer line a `--no-push` launch leaves out. */
@@ -77,11 +89,11 @@ export function footer(extraLines: readonly string[] = [], push = true): string 
     '---',
     'Protocol of the session monitor that follows this session (it reads your log):',
     `- When the work is truly finished and nothing runs in the background, send one last message that contains only this line, with no other text:`,
-    `${DONE_MARK} {"status":"ok|failed","pr":"<url or null>","branch":"<name or null>","summary":"<up to 200 characters>"}`,
+    DONE_LINE,
     `- If you need an answer to go on, send one last message that contains only this line, then stop and wait for the reply:`,
     `${QUESTION_MARK} {"question":"<up to 300 characters>"}`,
     `- If you stop while something you started or follow will wake you (a background command, a CI run you wait on), send one last message that contains only this line:`,
-    `${WAIT_MARK} {"for":"<up to 100 characters>"}`,
+    WAIT_LINE,
     ...reportLines(push),
     ...(push ? [PUSH_LINE] : []),
     ...extraLines,
@@ -240,8 +252,12 @@ export function readQuestionMark(text: string): string | null {
   return nullableString(m.question, 300);
 }
 
-/** The wait mark in a text: what the session waits for (possibly null), or undefined when there is no whole mark. */
+/**
+ * The wait mark in a text: what the session waits for (possibly null), or undefined when there is no whole mark.
+ * A text that is only the mark, with no object, is one too; the mark with no object among other words is not.
+ */
 export function readWaitMark(text: string): { for: string | null } | undefined {
+  if (text.trim() === WAIT_MARK) return { for: null };
   const m = parseMark(text, WAIT_MARK);
   if (!m) return undefined;
   return { for: nullableString(m.for, 100) };

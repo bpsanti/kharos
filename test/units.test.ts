@@ -73,8 +73,14 @@ test('body: the create body has the accepted shape and the protocol footer', () 
   assert.match(content, /KHAROS-QUESTION \{"question"/);
   assert.match(content, /\nKHAROS-WAIT \{"for":"<up to 100 characters>"\}\n/);
   assert.match(content, /every 30 minutes/);
-  // The question whether it finished names the three answers: the end mark, the wait mark, or more work.
-  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send the KHAROS-DONE line .* send the KHAROS-WAIT line .* go on with your work\.$/);
+  // The question whether it finished names the three answers: the end mark, the wait mark, or more work. It
+  // shows both lines whole, the same ones the footer shows, since the session may not have the footer's.
+  assert.ok(endProbe().startsWith('kharos: your turn closed without the end mark. '));
+  assert.ok(endProbe().endsWith('If not, go on with your work.'));
+  for (const mark of ['KHAROS-DONE', 'KHAROS-WAIT']) {
+    const shown = content.split('\n').find((l) => l.startsWith(`${mark} {`));
+    assert.ok(shown && endProbe().split('\n').includes(shown), mark);
+  }
 });
 
 test('body: a --no-push launch leaves out only the line that asks to push work in progress', () => {
@@ -120,6 +126,10 @@ test('marks: read the end mark and the question, and refuse a cut or placeholder
   assert.deepEqual(readWaitMark('Waiting. KHAROS-WAIT {"for":"CI on #7"}'), { for: 'CI on #7' });
   assert.deepEqual(readWaitMark('KHAROS-WAIT {}'), { for: null });
   assert.equal(readWaitMark('KHAROS-WAIT {"for":"C… [+40 chars]'), undefined);
+  // With no object, only a message that is the mark and nothing else counts: prose that names it does not.
+  assert.deepEqual(readWaitMark(' KHAROS-WAIT\n'), { for: null });
+  assert.equal(readWaitMark('I will not send KHAROS-WAIT'), undefined);
+  assert.equal(readWaitMark('KHAROS-WAIT is the line for a wait.'), undefined);
   assert.equal(clean('a\u0007b‮c\n d', 50), 'a b c d');
 });
 

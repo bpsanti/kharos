@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A bare `KHAROS-WAIT` is a wait
+
+- A message that is only `KHAROS-WAIT`, with no object, now makes the session `waiting_wake`; before, it read as no declaration, so the session lost its slot and raised `session.quiet_unmarked` while it still waited to be woken.
+- The question whether it finished now shows the whole `KHAROS-DONE {...}` and `KHAROS-WAIT {"for":"..."}` lines, for a session whose launch footer has no such line or whose context lost it.
+
 ### A session ends only on a declaration
 
 - A session now ends only when someone declares it: its own `KHAROS-DONE` at a turn end, `/kharos:close`, every pull request it opened merged or closed while it stopped with nothing declared, or the platform (archived, removed, or an environment that never started).

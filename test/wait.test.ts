@@ -641,7 +641,7 @@ test('wait: a turn that stops with no declaration is asked about once two reads 
   // about once a second read shows it, two reads at most 60 s apart.
   assert.deepEqual(sent, [endProbe()]);
   assert.ok(sentAt - LAST_RESULT > 0 && sentAt - LAST_RESULT <= 2 * 65_000, `asked ${(sentAt - LAST_RESULT) / 1000} s after the turn closed`);
-  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send the KHAROS-DONE line as your last message\. If you stopped to wait for something that will wake you, send the KHAROS-WAIT line as your last message\. If not, go on with your work\.$/);
+  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. [^\n]*:\nKHAROS-DONE \{[^\n]*\}\n[^\n]*:\nKHAROS-WAIT \{[^\n]*\}\nIf not, go on with your work\.$/);
   assert.equal(journal(sb).some((e) => e.event === 'session.end_asked' && Date.parse(e.at) < LAST_RESULT), false, 'the stop that declared its wait was not asked about');
   // Its answer is read soon after, and the end is the session's own; the part of its report that the log
   // shows before the mark is not asked for again.

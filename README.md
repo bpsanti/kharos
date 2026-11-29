@@ -215,7 +215,7 @@ See [docs/follow.md](docs/follow.md) for how it works and its limits.
 Each read is classified by code, not by the model: `provisioning`, `running`, `silent`, `looping`, `waiting_wake`, `turn_closed`, `waiting_answer`, `waiting_permission`, `usage_limit`, `invisible`, `finished`, `failed`, `ended_unmarked`.
 A session ends only on a declaration ([How a session ends](#how-a-session-ends)); no time ends it, and "could not read" is never taken for "finished".
 A session marks each turn end, as its launch footer asks: `KHAROS-DONE` when the work is over, `KHAROS-QUESTION` when it needs an answer, and `KHAROS-WAIT` when it stops while something it started or follows will wake it (a background command, a CI run it waits on); `waiting_wake` keeps its slot.
-When a turn stops with no mark, and two reads in a row show that same stop, the follower asks the session once whether it finished: one short message that asks for the `KHAROS-DONE` line, the `KHAROS-WAIT` line, or more work.
+When a turn stops with no mark, and two reads in a row show that same stop, the follower asks the session once whether it finished: one message that shows the whole `KHAROS-DONE` and `KHAROS-WAIT` lines and asks for one of them or more work ([states.md](docs/states.md#the-question-whether-it-finished)).
 Only the answer settles it: `KHAROS-DONE` ends the session, `KHAROS-WAIT` makes it wait, and work makes it `running` again.
 An answer with none of them, or none at all, leaves it `turn_closed` with `session.quiet_unmarked`: it waits on you, as a session with an open question or an open permission prompt does.
 
