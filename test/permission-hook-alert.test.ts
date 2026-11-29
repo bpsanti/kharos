@@ -28,12 +28,11 @@ function openOne(sb: Sandbox, { hook }: { hook: boolean }): string {
   postToolUse(sb.ctx(LAUNCH), h((pre?.hookSpecificOutput as any).updatedInput, response(200, { trigger: { id: TRIG } })));
   preToolUse(sb.ctx(LAUNCH), h({ action: 'run', trigger_id: TRIG }));
   postToolUse(sb.ctx(LAUNCH), h({ action: 'run', trigger_id: TRIG }, response(200, { session_id: SID })));
-  // The tests read hours after the launch: no deadline gets in the way.
-  updateRegistry(sb.paths, (reg) => {
-    const s = reg.sessions[id]!;
-    s.deadline_min = 24 * 60;
-    if (hook) s.permission_hook = { allow: ['psql -h 127.0.0.1 -p 5470 -U dev -d postgres -Atc *'], mirror: [] };
-  });
+  if (hook) {
+    updateRegistry(sb.paths, (reg) => {
+      reg.sessions[id]!.permission_hook = { allow: ['psql -h 127.0.0.1 -p 5470 -U dev -d postgres -Atc *'], mirror: [] };
+    });
+  }
   return id;
 }
 
@@ -89,10 +88,12 @@ test('hook alert: a prompt still open on the next read alerts once, and comes ba
   read(sb, '03:27:00', pageAt(FIRST_OPEN));
   read(sb, '03:28:00', pageAt(FIRST_OPEN));
   assert.deepEqual(events(sb), ['session.waiting_permission']);
-  // Reported again after renotify_min (60 min by default), on the first read past it.
+  // It waits on a person: reminded after remind_min (120 min by default), not renotify_min, on the first read past it.
   read(sb, '04:27:00', pageAt(FIRST_OPEN));
+  assert.deepEqual(events(sb), ['session.waiting_permission']);
+  read(sb, '05:27:00', pageAt(FIRST_OPEN));
   assert.deepEqual(events(sb), ['session.waiting_permission', 'session.waiting_permission']);
-  read(sb, '04:28:00', `${pageAt(FIRST_OPEN)}\n[2026-11-26T04:27:59.000000Z] assistant: The call went through.`);
+  read(sb, '05:28:00', `${pageAt(FIRST_OPEN)}\n[2026-11-26T05:27:59.000000Z] assistant: The call went through.`);
   assert.deepEqual(events(sb), ['session.waiting_permission', 'session.waiting_permission', 'session.back']);
 });
 

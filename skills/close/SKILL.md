@@ -1,7 +1,7 @@
 ---
-description: Stop following a cloud session in kharos (one that still runs keeps its slot until it ends, its deadline passes, or --stopped), after asking it to stop with --ask-stop, and show where to delete its routine; a queued launch is cancelled.
+description: End a cloud session for kharos at once (it is no longer followed and frees its slot), after asking it to stop with --ask-stop, and show where to delete its routine; a queued launch is cancelled.
 disable-model-invocation: true
-argument-hint: '<id> [--ask-stop] [--stopped]'
+argument-hint: '<id> [--ask-stop]'
 allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" close:*)
 ---
 

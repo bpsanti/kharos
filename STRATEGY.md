@@ -27,12 +27,14 @@ Commands that spend usage or change state are typed by the person, never started
 ### Code decides, and doubt is never an end
 
 A session's state comes from rules in code, tested on recorded logs, not from a model's reading of the log.
-A closed turn is not an end; a session ends in one of four ways, and in no other:
-- its own `KHAROS-DONE` mark;
-- its answer with `KHAROS-DONE` to the one question kharos asks when a turn closes quiet without the mark, with nothing left that could wake it;
-- its deadline, after a turn closed without the mark and the question brought none;
-- the pull requests it opened, once every one of them is merged or closed and the session sits idle: its turn closed, no call open, nothing left in the background that could wake it.
-There is no cap on inactivity: a session that works, or one that opened no pull request, holds its slot until one of these ends comes.
+A closed turn is not an end, and neither is any length of time: a session ends only on a declaration, from one of four parties, and in no other way:
+- the session: its own `KHAROS-DONE` mark at a turn end, also as its answer to the one question kharos asks about a turn that stopped with nothing declared;
+- the person: `/kharos:close`;
+- GitHub: every pull request the session opened is merged or closed, and it stopped with nothing declared;
+- the platform: the session was archived or removed, or its environment failed before it started.
+The turn, the work and the slot are kept apart: the turn is a fact of the log, the work is a declaration, and the slot is a policy that never decides a state.
+A session holds a `watch.max_open` slot only while it can run without a new act of the person: its turn is open, it declared `KHAROS-WAIT`, or a message to it is on its way.
+One that stopped and waits on the person holds none, and kharos reminds the person of it until they act, without changing its state; time raises notices and never ends a session.
 An end kharos reaches by itself stops following the session and frees its slot; it never stops the cloud session.
 "Could not read" is never "finished": unreadable state fails closed and names the file to fix.
 A warning that a single read could fake waits for a second read that agrees.
@@ -56,7 +58,7 @@ kharos logs each of the hook's decisions in the sessions it launched and follows
 Accepted direction, not built yet: its rules may grow from the person's own clicks on the session page: kharos proposes that exact command as a diff and adds it only after the person approves it.
 Rules stay with the repository they were approved for; kharos never offers one repository's rule to another.
 It changes a repository only with the person's explicit yes: the side branch of a launch under the unblock all they confirmed, or the initial commit an empty repository needs; it never changes a branch the person works on.
-Accepted direction, not built yet: when a session is silent, looping, or past its deadline, kharos may send it one fixed nudge per notice (push the work, then end with a mark), says so in the event, and a profile can turn it off.
+Accepted direction, not built yet: when a session is silent or looping, kharos may send it one fixed nudge per notice (push the work, then end with a mark), says so in the event, and a profile can turn it off.
 In that same direction, and only when a profile opts in (off by default), the nudge may tell a session waiting on its own question to pick the safest option and record which one and why in its end mark; kharos still supplies no answer.
 
 ### One core, any output

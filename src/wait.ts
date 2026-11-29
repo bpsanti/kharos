@@ -11,7 +11,7 @@ import { clean, endProbe, reportAsk } from './body.ts';
 import { CommandError, sendMessage } from './commands.ts';
 import { expectFollower, liveFollowers, releaseLease, takeLease } from './lease.ts';
 import type { Paths } from './paths.ts';
-import { findSession, isFollowed, loadRegistry, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
+import { findSession, isFollowed, loadRegistry, TERMINAL_STATES, updateRegistry, WAITS_ON_YOU, type Session } from './registry.ts';
 import { loadLogin, saveLogin } from './state.ts';
 import { settle, watchConfig } from './track.ts';
 import { categoryText, type PermissionCategory } from './permission-request.ts';
@@ -70,6 +70,8 @@ export function stopKey(s: Session): string {
   if (s.step === 'queued' || s.step === 'prepared' || s.step === 'routine_created') return `launch:${s.step}`;
   if (!s.notice) return 'ok';
   if (s.notice.event === 'session.waiting_answer' && s.state !== 'waiting_answer') return 'ok';
+  // A message the person sent answers a notice that waited on them, before the next read closes it.
+  if (s.sent && WAITS_ON_YOU.has(s.notice.event)) return 'ok';
   if (s.notice.event === 'session.unfollowed') return 'ok';
   return `${s.notice.event}|${s.notice.at}`;
 }
@@ -153,7 +155,7 @@ function earlier(s: Session, o: Omit<WaitOutcome, 'report'>): string[] {
 }
 
 /** The ends where kharos closed the session itself, whose report gives the reason. */
-const CLOSED_BY_KHAROS: ReadonlySet<string> = new Set(['session.deadline_closed', 'session.auto_closed']);
+const CLOSED_BY_KHAROS: ReadonlySet<string> = new Set(['session.auto_closed']);
 
 function buildReport(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, follower: Follower): string {
   const lines = buildMain(s, o, root, follower);
@@ -170,8 +172,7 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
   if (!o.changed) return `${s.id}: no change in ${o.waited_s} s (key ${o.key}).`;
   const by = s.last_notice?.event;
   if (o.key === 'end:closed' && by && CLOSED_BY_KHAROS.has(by)) {
-    const fallback = by === 'session.deadline_closed' ? 'closed at its deadline' : 'closed after the pull requests it opened ended';
-    return `${s.id} was ${clean(s.unacked?.findLast((a) => a.event === by)?.reason ?? fallback, 400)}\nkharos no longer follows it. Session: ${o.url ?? 'no link'}`;
+    return `${s.id} was ${clean(s.unacked?.findLast((a) => a.event === by)?.reason ?? 'closed after the pull requests it opened ended', 400)}\nkharos no longer follows it. Session: ${o.url ?? 'no link'}`;
   }
   if (o.key === 'end:closed') return `${s.id} is closed: kharos no longer follows it.`;
   if (o.key === 'end:refused') return `${s.id} was refused (${s.error ?? 'no detail'}); nothing runs.`;
@@ -208,6 +209,13 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
     ].join('\n');
   }
   if (!o.notice) return [`${s.id} is ${words(s.state)} now: ${o.url ?? 'no link'}`, ...again].join('\n');
+  if (WAITS_ON_YOU.has(o.notice)) {
+    const reason = s.unacked?.findLast((a) => a.event === o.notice)?.reason;
+    return [
+      `${s.id} stopped and waits on you (${words(o.notice)}${reason ? `: ${clean(reason, 300)}` : ''}). It holds no watch.max_open slot meanwhile; /kharos:send ${s.id} "<message>" runs it again, /kharos:close ${s.id} ends it. Session: ${o.url ?? 'no link'}`,
+      ...again,
+    ].join('\n');
+  }
   return [`${s.id} is ${words(s.state)} (${words(o.notice)}): ${o.url ?? 'no link'}`, ...again].join('\n');
 }
 
@@ -325,7 +333,7 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
           }
           interval = after.last_event_at !== lastEvent ? opts.minIntervalMs : Math.min(Math.max(interval * 2, opts.minIntervalMs), opts.maxIntervalMs);
         }
-        // An idle session whose pull requests ended is closed rather than asked whether it finished.
+        // A stopped session whose pull requests ended is closed rather than asked whether it finished.
         if (landed && closeIfPrEnded(paths, id, now(), watchConfig(paths), opts.pullRequest ?? pullRequestReader(realGh(opts.env, PR_READ_TIMEOUT_MS)))) {
           // Its slot is free for a queued launch.
           try {
@@ -355,16 +363,16 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
 }
 
 /**
- * Asks a session whose turn closed without the end mark whether it finished, once per closed turn: the
+ * Asks a session whose turn closed without a declaration whether it finished, once per closed turn: the
  * question is recorded before it is sent, so no process sends it twice, and a failed send is kept with its
- * reason. The session ends only when it answers with KHAROS-DONE. Never for a session the person closed.
+ * reason. Only its answer ends the session: KHAROS-DONE ends it, KHAROS-WAIT says it waits, and work goes on.
  */
 function askIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boolean {
   const iso = new Date(now).toISOString();
   const due = updateRegistry(paths, (reg) => {
     const s = reg.sessions[id];
     const key = s?.end_probe_due;
-    if (!s || !key || s.closing_at || s.archived_at || s.step !== 'open' || s.end_probe?.for === key) return null;
+    if (!s || !key || s.archived_at || s.step !== 'open' || s.end_probe?.for === key) return null;
     s.end_probe = { for: key, at: iso };
     s.end_probe_due = null;
     return key;
@@ -382,8 +390,8 @@ function askIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boo
     if (!s) return;
     if (error && s.end_probe?.for === due) s.end_probe.error = error;
     const reason = error
-      ? `its turn closed without the end mark, and kharos could not ask it whether it finished (${error})`
-      : 'its turn closed without the end mark, with nothing left that could wake it: kharos asked it whether it finished';
+      ? `its turn closed without a declaration, and kharos could not ask it whether it finished (${error})`
+      : 'its turn closed without a declaration, on two reads: kharos asked it whether it finished';
     enqueue(paths, [buildEvent(s, 'session.end_asked', s.state, reason, now)]);
   });
   return true;
@@ -392,14 +400,14 @@ function askIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boo
 /**
  * Asks a session that wrote its end mark for the part of its final report a read found missing, one part
  * per closed turn: the request is recorded before it is sent, so no process sends it twice, and a failed
- * send is kept with its reason, for the next read to try again. Never for a session the person closed.
+ * send is kept with its reason, for the next read to try again.
  */
 function askPartIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boolean {
   const iso = new Date(now).toISOString();
   const due = updateRegistry(paths, (reg) => {
     const s = reg.sessions[id];
     const part = s?.report_due;
-    if (!s || !part || s.closing_at || s.archived_at || s.step !== 'open') return null;
+    if (!s || !part || s.archived_at || s.step !== 'open') return null;
     const before = s.report_ask?.for === part.for ? s.report_ask : null;
     if (before && !before.error) return null;
     s.report_ask = { for: part.for, part: part.part, at: iso, tries: (before?.tries ?? 0) + 1 };

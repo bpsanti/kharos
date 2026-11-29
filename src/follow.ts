@@ -52,7 +52,8 @@ async function reportStopped(paths: Paths, opts: FollowLoopOptions): Promise<voi
   const now = Date.now();
   const ev = updateRegistry(paths, (reg) => {
     const s = findSession(reg, opts.id);
-    if (!s || s.closing_at) return null;
+    // A closed session ended for the person already: nobody needs to hear that its reads failed.
+    if (!s || s.step === 'closed') return null;
     const ev = buildEvent(s, 'session.unfollowed', s.state, `its follower stopped because reads kept failing; kharos follow ${s.id} --detach starts it again`, now);
     s.notice = { event: ev.event, at: ev.at };
     s.last_notice = { event: ev.event, at: ev.at };

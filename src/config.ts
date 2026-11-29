@@ -16,7 +16,6 @@ export interface Profile {
   allowed_tools: string[];
   /** false sends clear_mcp_connections, so the server does not attach every connector of the account. */
   connectors: boolean;
-  deadline_min: number;
   /** The environment's name, as the account lists it; /kharos:setup keeps it so people never see the id alone. */
   environment_name?: string;
   /** What the person chose for this profile's permission prompts in /kharos:setup, asked once. */
@@ -67,15 +66,18 @@ export interface WatchConfig {
   provision_min: number;
   silence_min: number;
   silence_severe_min: number;
-  quiet_end_min: number;
-  /**
-   * A turn that closed with no end mark, with no background task left that could wake it, is asked about
-   * (whether the session finished) after this many minutes of quiet, and warned about as long again later
-   * when no end mark came.
-   */
-  unmarked_end_min: number;
   loop_failures: number;
   renotify_min: number;
+  /**
+   * A notice that waits on a person (an open question, an open permission prompt, a turn that stopped with
+   * no declaration) is repeated this often while it lasts. It never changes the state.
+   */
+  remind_min: number;
+  /**
+   * The most sessions that run at once: a session holds a slot while its turn is open, while it declared that
+   * something will wake it, or while a message to it is on its way. One stopped and waiting on a person holds
+   * none, so answering several of them at once can run more than this.
+   */
   max_open: number;
 }
 
@@ -132,12 +134,42 @@ export const DEFAULT_WATCH: WatchConfig = {
   provision_min: 15,
   silence_min: 15,
   silence_severe_min: 45,
-  quiet_end_min: 40,
-  unmarked_end_min: 5,
   loop_failures: 4,
   renotify_min: 60,
+  remind_min: 120,
   max_open: 10,
 };
+
+/**
+ * Keys that earlier versions read and that no rule reads any more: a session ends only on a declaration,
+ * never at a time. A configuration that still sets one loads, the doctor says it is ignored, and the next
+ * write drops it.
+ */
+export const RETIRED_WATCH_KEYS: ReadonlySet<string> = new Set(['interval_min', 'quiet_end_min', 'unmarked_end_min']);
+export const RETIRED_PROFILE_KEYS: ReadonlySet<string> = new Set(['deadline_min']);
+
+/** The retired keys the configuration file still sets, as `watch.<key>` and `profiles.<name>.<key>`; empty when it cannot be read. */
+export function retiredKeys(paths: Paths): string[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(paths.config, 'utf8'));
+  } catch {
+    return [];
+  }
+  if (typeof raw !== 'object' || raw === null) return [];
+  const o = raw as { watch?: unknown; profiles?: unknown };
+  const out: string[] = [];
+  if (typeof o.watch === 'object' && o.watch !== null) {
+    for (const k of Object.keys(o.watch)) if (RETIRED_WATCH_KEYS.has(k)) out.push(`watch.${k}`);
+  }
+  if (typeof o.profiles === 'object' && o.profiles !== null) {
+    for (const [name, p] of Object.entries(o.profiles)) {
+      if (typeof p !== 'object' || p === null) continue;
+      for (const k of Object.keys(p)) if (RETIRED_PROFILE_KEYS.has(k)) out.push(`profiles.${name}.${k}`);
+    }
+  }
+  return out;
+}
 
 /**
  * What a person weighs when choosing watch.max_open: kharos's own cap, since the service publishes none
@@ -162,7 +194,6 @@ export const DEFAULT_PROFILE_FIELDS = {
   model: 'claude-sonnet-5-5',
   allowed_tools: ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob'],
   connectors: false,
-  deadline_min: 180,
 } as const;
 
 export function defaultConfig(): Config {
@@ -226,11 +257,11 @@ function strList(v: unknown, where: string): string[] {
   return v as string[];
 }
 
-const KNOWN_PROFILE_KEYS = new Set(['repo', 'revision', 'environment', 'model', 'allowed_tools', 'connectors', 'deadline_min', 'environment_name', 'permissions', 'account']);
+const KNOWN_PROFILE_KEYS = new Set(['repo', 'revision', 'environment', 'model', 'allowed_tools', 'connectors', 'environment_name', 'permissions', 'account']);
 
 export function parseProfile(v: unknown, where: string): Profile {
   const o = obj(v, where);
-  for (const k of Object.keys(o)) if (!KNOWN_PROFILE_KEYS.has(k)) throw new ConfigError(`${where}.${k} is not a known field`);
+  for (const k of Object.keys(o)) if (!KNOWN_PROFILE_KEYS.has(k) && !RETIRED_PROFILE_KEYS.has(k)) throw new ConfigError(`${where}.${k} is not a known field`);
   const repo = normalizeRepo(str(o.repo, `${where}.repo`));
   if (!REPO_RE.test(repo)) throw new ConfigError(`${where}.repo must be a GitHub repository (https://github.com/owner/name)`);
   const environment = str(o.environment, `${where}.environment`);
@@ -245,7 +276,6 @@ export function parseProfile(v: unknown, where: string): Profile {
     model: o.model === undefined ? DEFAULT_PROFILE_FIELDS.model : str(o.model, `${where}.model`),
     allowed_tools: o.allowed_tools === undefined ? [...DEFAULT_PROFILE_FIELDS.allowed_tools] : strList(o.allowed_tools, `${where}.allowed_tools`),
     connectors: o.connectors === undefined ? DEFAULT_PROFILE_FIELDS.connectors : (o.connectors as boolean),
-    deadline_min: o.deadline_min === undefined ? DEFAULT_PROFILE_FIELDS.deadline_min : posInt(o.deadline_min, `${where}.deadline_min`),
   };
   if (o.environment_name !== undefined) profile.environment_name = str(o.environment_name, `${where}.environment_name`);
   if (permissions !== undefined) profile.permissions = permissions;
@@ -299,8 +329,7 @@ export function parseConfig(v: unknown): Config {
   const w = obj(o.watch ?? {}, 'config.watch');
   const watch: WatchConfig = { ...DEFAULT_WATCH };
   for (const k of Object.keys(w)) {
-    // The cadence of the watcher, which is gone: a configuration that still sets it loads, and the next write drops it.
-    if (k === 'interval_min') continue;
+    if (RETIRED_WATCH_KEYS.has(k)) continue;
     if (!(k in DEFAULT_WATCH)) throw new ConfigError(`watch.${k} is not a known field`);
     if (k === 'model') watch.model = str(w.model, 'watch.model');
     else (watch as unknown as Record<string, number>)[k] = posInt(w[k], `watch.${k}`);

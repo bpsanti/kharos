@@ -26,7 +26,7 @@ export interface LogEvent {
 
 export interface LogPage {
   events: LogEvent[];
-  /** The page says older events exist: it does not reach the start of the session. */
+  /** The page says older events exist, or that older ones did not fit: it does not reach the start of the session. */
   partial: boolean;
 }
 
@@ -46,7 +46,9 @@ export function parseLog(summary: string): LogPage {
   const events: LogEvent[] = [];
   let partial = false;
   for (const line of summary.split('\n')) {
-    if (/^\(older events exist/.test(line)) {
+    // Two notices say the page does not reach the start of the session: older events exist, or the newest
+    // ones filled the page and the older ones did not fit.
+    if (/^\(older events exist/.test(line) || /^\(showing the newest \d+ transcript event/.test(line)) {
       partial = true;
       continue;
     }
@@ -97,26 +99,59 @@ export function sortEvents(events: LogEvent[]): LogEvent[] {
 export interface MergeResult {
   all: LogEvent[];
   added: LogEvent[];
-  /** The page is partial, its oldest event is new, and older events are stored: events are missing between them. */
+  /** The page is partial, its oldest event is new, and events before it are stored: events are missing between them. */
   gap: boolean;
+  /** The key of the page's oldest event: an older page read by cursor goes right before it. */
+  oldest: string | null;
 }
 
-/** Adds a page to the stored events of a session, appending only the new ones to its file. */
-export function mergePage(file: string, page: LogPage): MergeResult {
+/**
+ * Adds a page to the stored events of a session, appending only the new ones to its file. Events are stored
+ * in log order, by time and, within one timestamp, by `seq`. A page shows its events in log order, so each
+ * new one goes right after the event before it on the page, or, before the first event the page shares with
+ * the stored ones, right before the event after it. A page that shares none goes after the stored events, or,
+ * when it is an older page read by cursor, right before the event it precedes (`before`, the oldest event of
+ * the page read before it). So the stored order is the log's, whatever order the pages came in, even where
+ * events share a timestamp across a page's edge.
+ */
+export function mergePage(file: string, page: LogPage, opts: { before?: string | null } = {}): MergeResult {
   const stored = readStoredEvents(file);
   const known = new Set(stored.map((e) => e.key));
-  const oldestPage = sortEvents([...page.events])[0];
-  const gap = page.partial && oldestPage !== undefined && !known.has(oldestPage.key) && stored.some((e) => e.t < oldestPage.t);
-  const base = stored.length ? Math.max(...stored.map((e) => e.seq)) + 1 : 0;
+  // The page's events, one per key, in its order; the stored ones are where they are.
+  const seen = new Set<string>();
+  const events = page.events.filter((e) => !seen.has(e.key) && (seen.add(e.key), true));
+  const list: (LogEvent & { fresh?: true })[] = [...stored];
+  const at = (key: string) => list.findIndex((e) => e.key === key);
+  const first = events.findIndex((e) => known.has(e.key));
+  if (first < 0) {
+    const where = opts.before ? at(opts.before) : -1;
+    list.splice(where < 0 ? list.length : where, 0, ...events.map((e) => ({ ...e, fresh: true as const })));
+  } else {
+    for (let i = first + 1; i < events.length; i++) {
+      const e = events[i] as LogEvent;
+      if (!known.has(e.key)) list.splice(at((events[i - 1] as LogEvent).key) + 1, 0, { ...e, fresh: true });
+    }
+    for (let i = first - 1; i >= 0; i--) list.splice(at((events[i + 1] as LogEvent).key), 0, { ...(events[i] as LogEvent), fresh: true });
+  }
+  // A partial page whose oldest event is new, with stored events before it: the ones between are missing.
+  const oldest = events[0];
+  const gap = page.partial && oldest !== undefined && !known.has(oldest.key) && at(oldest.key) > 0;
+  // Each new event gets a seq between the ones of its neighbours of the same timestamp, so sorting by time and
+  // seq keeps this order; with none, after every seq used so far.
+  let next = stored.length ? Math.max(...stored.map((e) => e.seq)) + 1 : 0;
   const added: LogEvent[] = [];
-  for (const e of page.events) {
-    if (known.has(e.key)) continue;
-    known.add(e.key);
-    const ev = { ...e, seq: base + e.seq };
+  list.forEach((e, i) => {
+    if (!e.fresh) return;
+    const before = list.slice(0, i).findLast((x) => x.t === e.t);
+    const after = list.slice(i + 1).find((x) => x.t === e.t && !x.fresh);
+    const seq = before && after ? (before.seq + after.seq) / 2 : before ? Math.max(before.seq + 1, next) : after ? after.seq - 1 : next;
+    next = Math.max(next, seq + 1);
+    const { fresh: _fresh, ...ev } = { ...e, seq };
+    list[i] = ev;
     added.push(ev);
     appendLine(file, JSON.stringify(ev));
-  }
-  return { all: sortEvents([...stored, ...added]), added, gap };
+  });
+  return { all: sortEvents([...stored, ...added]), added, gap, oldest: oldest?.key ?? null };
 }
 
 /**

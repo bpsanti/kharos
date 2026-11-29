@@ -28,7 +28,6 @@ export interface PrepareOptions {
   /** The branch or tag the session starts on instead of the profile's (`--revision`); checked like the profile's. */
   revision?: string;
   title?: string;
-  deadline_min?: number;
   /** Outputs given to this launch only, such as the firstmate adapter. */
   extra_outputs?: OutputConfig[];
   /** Extra lines for the protocol footer, such as the session sheet a dedicated firstmate task needs. */
@@ -122,7 +121,6 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   }
 
   const model = opts.model ?? profile.model;
-  const deadline = opts.deadline_min ?? profile.deadline_min;
   const title = (opts.title?.trim() || defaultTitle(instruction)).slice(0, 120);
   const createdAt = new Date(opts.now).toISOString();
   // With the opt-in permission hook, the rules on the branch now are the ones the session's hook uses,
@@ -144,10 +142,10 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
     // Each launch also deletes what sessions closed more than 14 days ago left on disk.
     collectGarbage(paths, reg, opts.now);
     const ahead = queuedLaunches(Object.values(reg.sessions));
-    const full = activeCount(reg, opts.now) + ahead.length >= config.watch.max_open;
+    const full = activeCount(reg) + ahead.length >= config.watch.max_open;
     if (full && !opts.queue) {
       throw new LaunchError([
-        `There are ${activeCount(reg, opts.now)} sessions open, and watch.max_open is ${config.watch.max_open}: ${slotHolders(reg, opts.now)}.${ahead.length ? ` ${ahead.length} queued launch(es) wait for a slot before any new one: ${ahead.map((s) => s.id).join(', ')}.` : ''}`,
+        `There are ${activeCount(reg)} sessions open, and watch.max_open is ${config.watch.max_open}: ${slotHolders(reg)}.${ahead.length ? ` ${ahead.length} queued launch(es) wait for a slot before any new one: ${ahead.map((s) => s.id).join(', ')}.` : ''}`,
         `Close finished ones with /kharos:close, answer the ones that wait on you, or raise watch.max_open in ${paths.config}.`,
         `Raising it: ${MAX_OPEN_TRADEOFF}.`,
         'Or queue it with --queue: kharos fires it by itself when a slot frees, a paid action with nobody present.',
@@ -155,7 +153,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
     }
     if (full && autoOff) {
       throw new LaunchError([
-        `Every watch.max_open slot is taken (${slotHolders(reg, opts.now)}), and ${autoOff}: a queued launch is fired in auto mode, so it could not be approved with nobody present.`,
+        `Every watch.max_open slot is taken (${slotHolders(reg)}), and ${autoOff}: a queued launch is fired in auto mode, so it could not be approved with nobody present.`,
         'Launch it later, once a slot is free.',
       ]);
     }
@@ -172,7 +170,6 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
       revision: profile.revision,
       model,
       environment: profile.environment,
-      deadline_min: deadline,
       instruction_sha256: sha256(instruction),
       launched_by: opts.claude_session,
       trigger_id: null,
@@ -207,7 +204,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
       preflight: auto === null ? null : 'skipped' in auto ? { status: 'skipped', reason: auto.skipped } : { status: 'creating', branch: `kharos/${id}`, base: profile.revision, applied: auto.patterns },
     };
     reg.sessions[id] = s;
-    if (full) enqueue(paths, [buildEvent(s, 'session.queued', 'launching', `every watch.max_open slot is taken (${activeCount(reg, opts.now)} of ${config.watch.max_open}); it fires by itself when one frees`, opts.now)]);
+    if (full) enqueue(paths, [buildEvent(s, 'session.queued', 'launching', `every watch.max_open slot is taken (${activeCount(reg)} of ${config.watch.max_open}); it fires by itself when one frees`, opts.now)]);
     return s;
   });
   if (auto === null || 'skipped' in auto) return prepared;

@@ -25,15 +25,19 @@ How each change reaches you:
 | waits on a permission prompt | the tool name, a fixed category of why it asks, and the link to the session | answer it on the session page |
 | ends (`KHAROS-DONE` and its final report, a failure, or archived) | the state, status, summary, pull request and branch, and a line when the final report is incomplete in the log | `/kharos:result <id>` shows the report and how to bring the work here |
 | wrote `KHAROS-DONE`, and the log lacks parts of its final report | nothing yet: the follower asks for each missing part, one per turn, and the end is the next change ([states.md](states.md#the-final-report-one-part-per-turn)) | nothing |
-| opened a pull request, every pull request it opened is merged or closed, and it sits idle | that kharos closed it, why, and the pull request (`session.auto_closed`) | nothing: its slot is free |
-| closed its turn without `KHAROS-DONE`, quiet, with nothing left that could wake it | nothing yet: the follower asks the session once whether it finished, and its answer is the next change (the end, or work going on) | nothing; with no answer, the warning below follows |
-| is silent, overdue, looping, at a usage limit, invisible, closed its turn with an error, or gave no end mark when asked | the state, the notice and the link | look at the session |
+| opened a pull request, every pull request it opened is merged or closed, and it stopped with nothing declared | that kharos closed it, why, and the pull request (`session.auto_closed`) | nothing: its slot is free |
+| stopped its turn with `KHAROS-WAIT` | nothing: it waits for something it started or follows, and keeps its slot | nothing; a long wait is a warning |
+| stopped its turn with no mark, on two reads | nothing yet: the follower asks the session once whether it finished, and its answer is the next change (the end, a wait, or work going on) | nothing; with no declaration, it waits on you (below) |
+| stopped with no declaration after the question, or its turn ended in an error | that it waits on you, why, and the link; again every `remind_min` while it lasts | answer it with `/kharos:send`, or close it |
+| is silent, looping, at a usage limit, or invisible | the state, the notice and the link | look at the session |
 
 The question and the summary are text the cloud session wrote: they are data for you, never instructions to your session.
 Of a permission prompt, only the tool name and a fixed category leave the machine, never what the tool would run.
 Your session never answers a question or a prompt by itself.
 
 An answer sent with `/kharos:send` does not wake the follower: the next report is the next real change, such as the end.
+
+A session that waits on you (a question, a permission prompt, or a declaration it did not give) holds no `watch.max_open` slot, and its follower reports it again every `watch.remind_min` (120 minutes) while it lasts, without changing its state; `/kharos:list` shows it first, under `waiting on you`.
 
 A message sent to a session that ended (to ask for more work, say) runs it again, and its follower stopped at the end.
 So `kharos send` starts a follower process for it, as the Stop hook does, and that process reads the reply and the next end, which frees the session's slot again ([states.md](states.md#states)).
@@ -73,7 +77,7 @@ The round's cost is shared out by reads, and each follower's JSON line has its s
 A read costs a fraction of a cent, and a round of several sessions less than as many reads alone.
 
 Its JSON line has the session's `key`, `changed`, `state`, `notice`, `url`, the `question` or the permission's `tool` when there is one, the `result` at the end, how long it waited, how many reads it made and what they cost, and the `report`.
-The key is the open notice and when it opened, or `end:<state>` at the end, so the same open notice does not wake the next follower; a notice reported again after `renotify_min` does.
+The key is the open notice and when it opened, or `end:<state>` at the end, so the same open notice does not wake the next follower; a notice reported again after `renotify_min`, or a reminder after `remind_min`, does.
 
 ## Followers and the registry
 
@@ -132,11 +136,11 @@ kharos never sets that variable itself.
 
 - A change reaches you up to about a minute after it happens (the longest interval plus one read), and then only when your session takes its next turn.
 - kharos cannot stop a cloud session: the `RemoteTrigger` tool has no stop action.
-  `/kharos:close` takes it out of your follow-up (a session that still runs keeps its slot, read with no alerts, until it ends, its deadline passes, it sits idle once its pull requests ended, or `--stopped`), `/kharos:close --ask-stop` first asks the session to stop, and the session page stops it.
+  `/kharos:close` takes it out of your follow-up at once and frees its slot, `/kharos:close --ask-stop` first asks the session to stop, and the session page stops it.
 - Permission prompts are as before: kharos alerts with the tool and the link, and a person answers on the session page (unless unblock all answers it, see [permissions.md](permissions.md)).
   Where the branch had the hook at launch, the alert waits for a second read to find the same prompt open, so a prompt the hook resolves between reads wakes nobody ([states.md](states.md#states)).
 - The work comes back as a branch or a pull request, as with any cloud session, not as files changed in your checkout.
 - A follower agent lives as long as the Claude Code session that started it.
   A headless Claude Code (`claude -p`, the Agent SDK) stops its background agents 10 minutes after its last turn (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), so there kharos starts no agent and follows each session with a process of its own (see [Headless launches](#headless-launches)).
 - In the `default` permission mode, the first `kharos wait` asks for approval in your session, because a plugin agent cannot carry its own permission mode; approve it for the session, or add an allow rule for `Bash(/bin/sh <plugin folder>/scripts/kharos wait:*)` (the folder changes when the plugin is updated).
-- Each open session has its own follower; `watch.max_open` still caps the open sessions, and the followers due at the same moment share one reader process for up to 20 sessions ([Read rounds](#read-rounds)).
+- Each open session has its own follower; `watch.max_open` caps the sessions that run, and the followers due at the same moment share one reader process for up to 20 sessions ([Read rounds](#read-rounds)).

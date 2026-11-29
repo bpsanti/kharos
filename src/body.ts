@@ -7,6 +7,8 @@ import type { Profile } from './config.ts';
 
 export const DONE_MARK = 'KHAROS-DONE';
 export const QUESTION_MARK = 'KHAROS-QUESTION';
+/** The mark of a stop that is not the end: something the session started, or an event it follows, will wake it. */
+export const WAIT_MARK = 'KHAROS-WAIT';
 
 /** Local guard on the instruction size; the service limit is not published. */
 export const MAX_INSTRUCTION_CHARS = 50_000;
@@ -57,9 +59,12 @@ export function reportAsk(part: number, total: number | null): string {
 /** How the message starts that asks a session whose turn closed without the end mark whether it finished; the log shows it so. */
 export const END_PROBE_MARK = 'kharos: your turn closed without the end mark.';
 
-/** The one message kharos sends a session whose turn closed without the end mark, quiet, with nothing left to wake it. */
+/**
+ * The one message kharos sends about a turn that closed without a declaration: only the session knows whether
+ * it finished, so it is asked to say so, to say it waits for something that will wake it, or to go on.
+ */
 export function endProbe(): string {
-  return `${END_PROBE_MARK} If you have finished, send the ${DONE_MARK} line as your last message. If not, go on with your work.`;
+  return `${END_PROBE_MARK} If you have finished, send the ${DONE_MARK} line as your last message. If you stopped to wait for something that will wake you, send the ${WAIT_MARK} line as your last message. If not, go on with your work.`;
 }
 
 /** The footer line a `--no-push` launch leaves out. */
@@ -75,6 +80,8 @@ export function footer(extraLines: readonly string[] = [], push = true): string 
     `${DONE_MARK} {"status":"ok|failed","pr":"<url or null>","branch":"<name or null>","summary":"<up to 200 characters>"}`,
     `- If you need an answer to go on, send one last message that contains only this line, then stop and wait for the reply:`,
     `${QUESTION_MARK} {"question":"<up to 300 characters>"}`,
+    `- If you stop while something you started or follow will wake you (a background command, a CI run you wait on), send one last message that contains only this line:`,
+    `${WAIT_MARK} {"for":"<up to 100 characters>"}`,
     ...reportLines(push),
     ...(push ? [PUSH_LINE] : []),
     ...extraLines,
@@ -231,4 +238,11 @@ export function readQuestionMark(text: string): string | null {
   const m = parseMark(text, QUESTION_MARK);
   if (!m) return null;
   return nullableString(m.question, 300);
+}
+
+/** The wait mark in a text: what the session waits for (possibly null), or undefined when there is no whole mark. */
+export function readWaitMark(text: string): { for: string | null } | undefined {
+  const m = parseMark(text, WAIT_MARK);
+  if (!m) return undefined;
+  return { for: nullableString(m.for, 100) };
 }

@@ -14,7 +14,7 @@ import { preflight } from '../src/permissions.ts';
 import { recentRepoRules, recordRepoRules, REPO_RULES_TTL_MS } from '../src/repo.ts';
 import { statusLine } from '../src/outputs/firstmate.ts';
 import { deliver } from '../src/outputs/index.ts';
-import { loadRegistry, updateRegistry } from '../src/registry.ts';
+import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
 
 const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
@@ -58,7 +58,7 @@ function permissionEvents(sb: Sandbox): KharosEvent[] {
 test('permission: the classifier names the tool of a real prompt', () => {
   const page = parseLog(fixture('log-permission-prompt.txt'));
   const now = page.events[page.events.length - 1]!.t + 4 * MIN;
-  const v = classify({ events: page.events, seenStart: true, startedAt: page.events[0]!.t, deadlineMin: 30, now, watch: DEFAULT_WATCH });
+  const v = classify({ events: page.events, seenStart: true, startedAt: page.events[0]!.t, now, watch: DEFAULT_WATCH });
   assert.equal(v.state, 'waiting_permission');
   assert.equal(v.reason, 'permission request for Bash (a reason kharos cannot tell) with no answer for 5 min');
   assert.equal(v.permission?.category, 'unknown');
@@ -110,16 +110,24 @@ test('permission: one alert per prompt with the session link, a new alert for a 
   assert.doesNotMatch(fs.readFileSync(path.join(sb.paths.state, 'out.jsonl'), 'utf8'), /s3cr3t|ghp_|psql|git push|db\.example/);
 });
 
-test('permission: a prompt still open after renotify_min is reported again', () => {
+test('permission: a prompt still open after remind_min is reported again, and nothing else changes', () => {
   const sb = sandbox();
-  openOne(sb, Date.parse('2026-11-25T21:00:00Z'));
+  const id = openOne(sb, Date.parse('2026-11-25T21:00:00Z'));
   const file = 'log-permission-two-prompts.txt';
   const page = pageUntil(file, '2026-11-25T21:10:00Z');
   read(sb, Date.parse('2026-11-25T21:04:00Z'), page);
-  read(sb, Date.parse('2026-11-25T22:03:00Z'), page);
-  assert.equal(permissionEvents(sb).length, 1);
+  // A prompt waits on a person: past renotify_min, it is not repeated yet.
   read(sb, Date.parse('2026-11-25T22:05:00Z'), page);
+  assert.equal(permissionEvents(sb).length, 1);
+  read(sb, Date.parse('2026-11-25T23:03:00Z'), page);
+  assert.equal(permissionEvents(sb).length, 1);
+  const before = loadRegistry(sb.paths).sessions[id]!;
+  read(sb, Date.parse('2026-11-25T23:05:00Z'), page);
   assert.equal(permissionEvents(sb).length, 2);
+  // The reminder changes no state, and the session holds no slot while it waits.
+  const after = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual([after.state, after.state_since, after.step, after.holds_slot], [before.state, before.state_since, 'open', false]);
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
 });
 
 test('permission: an open prompt recorded before the permission field existed is not reported again before renotify_min', () => {

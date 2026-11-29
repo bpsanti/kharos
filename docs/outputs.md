@@ -59,13 +59,14 @@ The adapter writes one line per event to one status file, given at launch and ne
 | queued | `note` | `note` |
 | pr_opened | `note`, with the pull request | same |
 | waiting_answer | `needs-decision [key=...]` | same |
-| waiting_permission, silent, looping, overdue, usage_limit, invisible, quiet_unmarked, provisioning_slow, unfollowed, not_fired | `blocked [key=...]` | same |
+| waiting_permission, silent, looping, usage_limit, invisible, quiet_unmarked, turn_error, provisioning_slow, unfollowed, not_fired | `blocked [key=...]` | same |
 | end_asked | `note`: kharos asked the session whether it finished | same |
 | back | `resolved [key=...]` | same |
 | finished | `resolved [key=...]` if a notice was open, otherwise `note`, with the pull request | `done` with the summary, the pull request and the session sheet |
-| failed, ended_unmarked, deadline_closed | `blocked [key=...]` | `failed` |
+| failed, ended_unmarked | `blocked [key=...]` | `failed` |
 | auto_closed | `resolved [key=...]` if a notice was open, otherwise `note`, with the pull request | `blocked [key=...]` when every pull request was merged (no end mark, so no session sheet), otherwise `failed` |
 
+- A session that waits on you (`waiting_answer`, `waiting_permission`, `quiet_unmarked`, `turn_error`) gets its line again every `watch.remind_min` while it lasts, with the same key, so a decision a waiting session needs is asked again rather than lost; the other notices repeat every `watch.renotify_min`.
 - `shared` is for a task that has a local worker owning its status file: the adapter never writes `done` or `failed`, because a cloud session ending is not the task ending.
 - `dedicated` is for a status file that exists only for the cloud session.
   Every `done` there needs the session sheet (`FIM faltou=... ;; refiz=... ;; esperei=...`), so a dedicated launch asks the session for it in the `sheet` field of `KHAROS-DONE`; without it, or with a sheet longer than 600 characters, the adapter writes `blocked [key=...]: ... finished without the session sheet`.

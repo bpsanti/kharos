@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { parseAuthStatus } from '../src/account.ts';
-import { buildCreateBody, clean, footer, parkedRunAt, PUSH_LINE, readDoneMark, readQuestionMark, reportLines } from '../src/body.ts';
-import { ConfigError, normalizeRepo, parseConfig } from '../src/config.ts';
+import { buildCreateBody, clean, endProbe, footer, parkedRunAt, PUSH_LINE, readDoneMark, readQuestionMark, readWaitMark, reportLines } from '../src/body.ts';
+import path from 'node:path';
+import { ConfigError, normalizeRepo, parseConfig, RETIRED_PROFILE_KEYS, RETIRED_WATCH_KEYS, retiredKeys } from '../src/config.ts';
 import { COMMAND_FLAGS, main, parseArgs } from '../src/cli.ts';
 import { versionAtLeast } from '../src/doctor.ts';
 import { parseLog } from '../src/logparse.ts';
@@ -17,8 +18,19 @@ test('config: a minimal profile gets the documented defaults', () => {
   assert.equal(p.repo, 'https://github.com/example/demo');
   assert.equal(p.revision, 'main');
   assert.equal(p.connectors, false);
-  assert.equal(p.deadline_min, 180);
   assert.equal(c.outputs.length, 2);
+  assert.equal(c.watch.remind_min, 120);
+});
+
+test('config: the keys of the deadline and of the timed ends load and are ignored, and the doctor names them', () => {
+  const c = parseConfig({ version: 1, profiles: { demo: { repo: 'example/demo', environment: 'env_01X', deadline_min: 90 } }, watch: { unmarked_end_min: 5, quiet_end_min: 40, interval_min: 2 } });
+  assert.equal('deadline_min' in c.profiles.demo!, false);
+  assert.equal('unmarked_end_min' in c.watch, false);
+  assert.equal('quiet_end_min' in c.watch, false);
+  const sb = sandbox();
+  fs.mkdirSync(path.dirname(sb.paths.config), { recursive: true });
+  fs.writeFileSync(sb.paths.config, JSON.stringify({ version: 1, profiles: { demo: { repo: 'example/demo', environment: 'env_01X', deadline_min: 90 } }, watch: { unmarked_end_min: 5 } }));
+  assert.deepEqual(retiredKeys(sb.paths), ['watch.unmarked_end_min', 'profiles.demo.deadline_min']);
 });
 
 test('config: refuses unknown fields, bad ids and secrets in the file', () => {
@@ -59,7 +71,10 @@ test('body: the create body has the accepted shape and the protocol footer', () 
   assert.ok(content.startsWith('Fix the typo in README.md.\n'));
   assert.match(content, /KHAROS-DONE \{"status":"ok\|failed"/);
   assert.match(content, /KHAROS-QUESTION \{"question"/);
+  assert.match(content, /\nKHAROS-WAIT \{"for":"<up to 100 characters>"\}\n/);
   assert.match(content, /every 30 minutes/);
+  // The question whether it finished names the three answers: the end mark, the wait mark, or more work.
+  assert.match(endProbe(), /^kharos: your turn closed without the end mark\. If you have finished, send the KHAROS-DONE line .* send the KHAROS-WAIT line .* go on with your work\.$/);
 });
 
 test('body: a --no-push launch leaves out only the line that asks to push work in progress', () => {
@@ -102,7 +117,20 @@ test('marks: read the end mark and the question, and refuse a cut or placeholder
   assert.equal(doneWith(sheet(548)), sheet(548));
   assert.equal(doneWith(sheet(598)), null);
   assert.equal(readQuestionMark('KHAROS-QUESTION {"question":"Which title?"}'), 'Which title?');
+  assert.deepEqual(readWaitMark('Waiting. KHAROS-WAIT {"for":"CI on #7"}'), { for: 'CI on #7' });
+  assert.deepEqual(readWaitMark('KHAROS-WAIT {}'), { for: null });
+  assert.equal(readWaitMark('KHAROS-WAIT {"for":"C… [+40 chars]'), undefined);
   assert.equal(clean('a\u0007b‮c\n d', 50), 'a b c d');
+});
+
+test('log: a page whose older events did not fit is partial, as one that says older events exist', () => {
+  const head = '[2026-11-25T18:57:37.053755Z] user: go\n[2026-11-25T18:57:40.105084Z] init: model=x';
+  assert.equal(parseLog(head).partial, false);
+  assert.equal(parseLog(`(older events exist: pass next_cursor as cursor)\n${head}`).partial, true);
+  assert.equal(parseLog(`(showing the newest 2 transcript event(s) on this page; the 41 older one(s) did not fit in this result: pass next_cursor as cursor to read them)\n${head}`).partial, true);
+  // The platform's line for a published pull request is an event of its own kind.
+  const pr = parseLog('[2026-11-25T19:00:00.000000Z] code change published: https://github.com/example/demo/pull/12').events[0];
+  assert.deepEqual([pr?.kind, pr?.text], ['code change published', 'https://github.com/example/demo/pull/12']);
 });
 
 test('log: the condensed log parses into events, with the cut marked', () => {
@@ -180,7 +208,7 @@ test('account: only a hash of organization and login is kept', () => {
 test('cli: arguments and versions', () => {
   assert.deepEqual(parseArgs(['--queue', '--profile', 'demo', '--title=a b'], COMMAND_FLAGS.prepare!, 'prepare'), { positional: [], flags: { queue: true, profile: 'demo', title: 'a b' } });
   // A boolean flag takes no value; `--` ends the flags.
-  assert.deepEqual(parseArgs(['k-0001', '--ask-stop', '--', '--stopped'], COMMAND_FLAGS.close!, 'close'), { positional: ['k-0001', '--stopped'], flags: { 'ask-stop': true } });
+  assert.deepEqual(parseArgs(['k-0001', '--ask-stop', '--', '--all'], COMMAND_FLAGS.close!, 'close'), { positional: ['k-0001', '--all'], flags: { 'ask-stop': true } });
   assert.throws(() => parseArgs(['--all=yes'], COMMAND_FLAGS.list!, 'list'), /--all takes no value/);
   assert.equal(versionAtLeast('2.1.332 (Claude Code)', [2, 1, 323]), true);
   assert.equal(versionAtLeast('2.1.300', [2, 1, 323]), false);
@@ -195,7 +223,9 @@ test('cli: a flag the command does not read is refused, and a removed one says w
     [['setup', '--repo', 'example/demo', '--default', '--permissions', 'unblock-all'], /--default was removed/],
     [['doctor', '--json', '--verbose'], /--json was removed/],
     [['setup', '--repo', 'example/demo', '--model', 'opus'], /--model was removed from setup: .*\/kharos:run.*configuration file/],
-    [['setup', '--repo', 'example/demo', '--deadline', '90'], /--deadline was removed from setup/],
+    [['setup', '--repo', 'example/demo', '--deadline', '90'], /--deadline was removed: kharos never ends a session at a time/],
+    [['prepare', '--deadline', '90'], /--deadline was removed: kharos never ends a session at a time any more\. A session ends with its own KHAROS-DONE, with \/kharos:close/],
+    [['close', 'k-0001', '--stopped'], /--stopped was removed: \/kharos:close ends the session and frees its watch\.max_open slot at once/],
     [['setup', '--repo', 'example/demo', '--account-mode', 'auto'], /--account-mode was removed/],
     [['list', '--refresh'], /--refresh was removed: the followers keep the registry fresh/],
     [['log', 'k-0001', '--cached'], /--cached was removed: a shell read without --session/],
@@ -211,8 +241,8 @@ test('cli: a flag the command does not read is refused, and a removed one says w
     assert.match(r.stderr, message, argv.join(' '));
   }
   assert.equal(fs.existsSync(sb.paths.config), false, 'no refused setup wrote a profile');
-  // prepare still takes --model and --deadline for one launch.
-  const launch = await run(['prepare', '--model', 'opus', '--deadline', '90']);
+  // prepare still takes --model for one launch.
+  const launch = await run(['prepare', '--model', 'opus']);
   assert.doesNotMatch(launch.stdout + launch.stderr, /does not take|was removed/);
 });
 
@@ -220,7 +250,12 @@ test('schema: the JSON Schema names the same fields the validator accepts', asyn
   const fs = await import('node:fs');
   const { DEFAULT_WATCH, DEFAULT_PROFILE_FIELDS } = await import('../src/config.ts');
   const schema = JSON.parse(fs.readFileSync(new URL('../schema/config.schema.json', import.meta.url), 'utf8'));
-  assert.deepEqual(Object.keys(schema.$defs.watch.properties).sort(), Object.keys(DEFAULT_WATCH).sort());
-  assert.deepEqual(Object.keys(schema.$defs.profile.properties).sort(), ['repo', 'environment', 'environment_name', 'permissions', 'account', ...Object.keys(DEFAULT_PROFILE_FIELDS)].sort());
+  // A retired key stays in the schema, marked deprecated, so an editor says it is ignored rather than unknown.
+  const current = (props: Record<string, { deprecated?: boolean }>) => Object.keys(props).filter((k) => props[k]?.deprecated !== true).sort();
+  const deprecated = (props: Record<string, { deprecated?: boolean }>) => Object.keys(props).filter((k) => props[k]?.deprecated === true).sort();
+  assert.deepEqual(current(schema.$defs.watch.properties), Object.keys(DEFAULT_WATCH).sort());
+  assert.deepEqual(deprecated(schema.$defs.watch.properties), [...RETIRED_WATCH_KEYS].filter((k) => k !== 'interval_min').sort());
+  assert.deepEqual(current(schema.$defs.profile.properties), ['repo', 'environment', 'environment_name', 'permissions', 'account', ...Object.keys(DEFAULT_PROFILE_FIELDS)].sort());
+  assert.deepEqual(deprecated(schema.$defs.profile.properties), [...RETIRED_PROFILE_KEYS].sort());
   for (const [k, v] of Object.entries(DEFAULT_WATCH)) assert.equal(schema.$defs.watch.properties[k].default, v, `watch.${k}`);
 });
