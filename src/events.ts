@@ -24,6 +24,8 @@ export interface KharosEvent {
   class: EventClass;
   session: string;
   title: string;
+  /** The kharos account that launched the session; absent in events queued before it existed. */
+  account?: string;
   state: string;
   previous_state: string;
   since: string;
@@ -70,6 +72,7 @@ export function buildEvent(s: Session, name: EventName, previousState: string, r
     class: classOf(name),
     session: s.id,
     title: clean(s.title, 120),
+    account: s.account,
     state: s.state,
     previous_state: previousState,
     since: s.state_since,

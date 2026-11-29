@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { COMMAND_FLAGS, launchOutputs, parseArgs, runHook } from '../src/cli.ts';
 import { enqueue, readOutbox, type KharosEvent } from '../src/events.ts';
-import { checkTarget, statusLine, writeStatus } from '../src/outputs/firstmate.ts';
+import { checkTarget, remoteWorker, statusLine, writeRemoteWorker, writeStatus } from '../src/outputs/firstmate.ts';
 import { preToolUse } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
 import { deliver, loadUndelivered, matches, MAX_ATTEMPTS, type SendCtx } from '../src/outputs/index.ts';
@@ -242,6 +242,86 @@ test('firstmate: the extra output of a launch receives that launch\'s events', a
   const s = prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK, extra_outputs: extra.outputs });
   enqueue(sb.paths, [event({ session: s.id, event: 'session.opened', class: 'progress' }), event({ session: 'k-0099', id: 'other' })]);
   const r = await deliver(ctx(sb));
-  assert.equal(r.sent, 1);
+  assert.equal(r.sent, 2);
   assert.match(fs.readFileSync(status, 'utf8'), /^working \[at=\d+\]: kharos k-0001 cloud session opened/);
+  assert.deepEqual(remoteLines(home).map((l) => [l.id, l.state]), [['k-0001', 'working']]);
+});
+
+function remoteLines(home: string): Record<string, unknown>[] {
+  return fs.readFileSync(path.join(home, 'state', 'task.remote.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+}
+
+test('firstmate: every event but a queued launch maps to a remote worker state', () => {
+  const states: [KharosEvent['event'], KharosEvent['class'], string | null][] = [
+    ['session.opened', 'progress', 'working'],
+    ['session.back', 'progress', 'working'],
+    ['session.end_asked', 'progress', 'working'],
+    ['session.pr_opened', 'progress', 'working'],
+    ['session.queued', 'progress', null],
+    ...(['waiting_answer', 'waiting_permission', 'silent', 'looping', 'usage_limit', 'invisible', 'quiet_unmarked', 'turn_error', 'provisioning_slow', 'unfollowed', 'not_fired'] as const)
+      .map((k): [KharosEvent['event'], KharosEvent['class'], string] => [`session.${k}`, 'needs_you', 'waiting_on_you']),
+    ['session.finished', 'terminal', 'done'],
+    ['session.auto_closed', 'terminal', 'done'],
+    ['session.failed', 'terminal', 'failed'],
+    ['session.ended_unmarked', 'terminal', 'failed'],
+  ];
+  for (const [name, cls, want] of states) assert.equal(remoteWorker(event({ event: name, class: cls }))?.state ?? null, want, name);
+  const pr = 'https://github.com/example/demo/pull/7';
+  assert.deepEqual(remoteWorker(event({ account: 'work', pr })), {
+    v: 1, id: 'k-0001', title: 'fix the typo', state: 'waiting_on_you', url: 'https://claude.ai/code/session_01X', account: 'work', pr, updated_at: '2026-11-25T18:44:10Z', source: 'kharos',
+  });
+  const bare = remoteWorker(event({ url: null, pr: '#7' }));
+  assert.deepEqual([bare?.url, bare?.account, bare?.pr], [null, null, null]);
+});
+
+test('firstmate: the remote worker file is created, appended to, and never takes an older snapshot over a newer one', () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  const t = { status_file: status, home, mode: 'shared' } as const;
+  const file = path.join(home, 'state', 'task.remote.jsonl');
+  writeRemoteWorker(t, event({ event: 'session.queued', class: 'progress' }));
+  assert.ok(!fs.existsSync(file));
+  writeRemoteWorker(t, event());
+  fs.appendFileSync(file, '{"cut');
+  writeRemoteWorker(t, event({ event: 'session.finished', class: 'terminal', at: '2026-11-25T19:00:00Z' }));
+  writeRemoteWorker(t, event({ event: 'session.back', class: 'progress', at: '2026-11-25T18:50:00Z' }));
+  writeRemoteWorker(t, event({ session: 'k-0002', event: 'session.opened', class: 'progress' }));
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  assert.equal(lines[1], '{"cut');
+  assert.deepEqual(lines.filter((_, i) => i !== 1).map((l) => JSON.parse(l)).map((w) => [w.id, w.state]), [['k-0001', 'waiting_on_you'], ['k-0001', 'done'], ['k-0002', 'working']]);
+  assert.equal(fs.readFileSync(status, 'utf8'), '');
+});
+
+test('firstmate: the remote worker file follows the path rules of the status file', () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  const t = { status_file: status, home, mode: 'shared' } as const;
+  fs.writeFileSync(path.join(home, 'other.status'), '');
+  assert.throws(() => writeRemoteWorker({ ...t, status_file: path.join(home, 'other.status') }, event()), /<home>\/state\/<task>\.status/);
+  assert.throws(() => writeRemoteWorker({ ...t, status_file: path.join(home, 'state', 'missing.status') }, event()), /never creates/);
+  assert.deepEqual(fs.readdirSync(path.join(home, 'state')), ['task.status']);
+  assert.ok(!fs.existsSync(path.join(home, 'other.remote.jsonl')));
+  const file = path.join(home, 'state', 'task.remote.jsonl');
+  const outside = path.join(sb.dir, 'outside.jsonl');
+  for (const exists of [false, true]) {
+    if (exists) fs.writeFileSync(outside, '');
+    fs.symlinkSync(outside, file);
+    assert.throws(() => writeRemoteWorker(t, event()), /not a link/);
+    assert.equal(fs.existsSync(outside) ? fs.readFileSync(outside, 'utf8') : '', '');
+    assert.equal(fs.existsSync(outside), exists);
+    fs.unlinkSync(file);
+  }
+  fs.mkdirSync(file);
+  assert.throws(() => writeRemoteWorker(t, event()), /not a link/);
+});
+
+test('firstmate: a refused remote worker file does not repeat or hold back the status line', async () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  writeConfig(sb, { outputs: [{ type: 'firstmate', status_file: status, home, mode: 'shared' }] });
+  fs.mkdirSync(path.join(home, 'state', 'task.remote.jsonl'));
+  enqueue(sb.paths, [event()]);
+  for (let i = 0; i < MAX_ATTEMPTS; i++) await deliver(ctx(sb));
+  assert.equal(fs.readFileSync(status, 'utf8').trim().split('\n').length, 1);
+  assert.deepEqual(loadUndelivered(sb.paths).map((f) => f.target), ['config:0:firstmate:remote']);
 });

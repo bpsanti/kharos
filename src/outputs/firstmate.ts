@@ -1,14 +1,16 @@
 // The firstmate adapter. The core knows nothing of firstmate: this output turns an event into one line
 // appended to one status file, given at launch and never guessed, in the format firstmate reads:
 //   {verb} [key=kharos-<session>] [at=<epoch>]: text
-// It writes nowhere else in the firstmate home, never creates the file, and in `shared` mode (the
-// default) never writes done or failed: a cloud session ending is not the task ending.
+// It never creates that file, and in `shared` mode (the default) never writes done or failed: a cloud
+// session ending is not the task ending. Next to it, it appends the session's remote worker record to
+// <task>.remote.jsonl, which it creates when missing. It writes nowhere else in the firstmate home.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clean, SHEET_MAX } from '../body.ts';
 import type { KharosEvent } from '../events.ts';
+import { isObject } from '../fsutil.ts';
 import { childEnv } from './env.ts';
 
 export type FirstmateMode = 'shared' | 'dedicated';
@@ -85,6 +87,98 @@ export function statusLine(ev: KharosEvent, mode: FirstmateMode, now: number, sh
       return `blocked ${key} ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}${where}`;
     default:
       return `blocked ${key} ${at}: ${text(`kharos ${ev.session} ${kind.replace(/_/g, ' ')}: ${ev.reason}`)}${where}`;
+  }
+}
+
+export type RemoteState = 'working' | 'waiting_on_you' | 'done' | 'failed';
+
+/** One line of <task>.remote.jsonl: a full snapshot of one remote worker; the latest line of an id wins. */
+export interface RemoteWorker {
+  v: 1;
+  id: string;
+  title: string;
+  state: RemoteState;
+  url: string | null;
+  account: string | null;
+  pr: string | null;
+  updated_at: string;
+  source: 'kharos';
+}
+
+function remoteState(ev: KharosEvent): RemoteState | null {
+  switch (ev.event) {
+    case 'session.queued':
+      return null;
+    case 'session.finished':
+    case 'session.auto_closed':
+      return 'done';
+    case 'session.failed':
+    case 'session.ended_unmarked':
+      return 'failed';
+    default:
+      return ev.class === 'needs_you' ? 'waiting_on_you' : 'working';
+  }
+}
+
+export function remoteWorker(ev: KharosEvent): RemoteWorker | null {
+  const state = remoteState(ev);
+  if (!state) return null;
+  return {
+    v: 1,
+    id: ev.session,
+    title: ev.title,
+    state,
+    url: ev.url,
+    account: ev.account ?? null,
+    pr: ev.pr?.startsWith('https://') ? ev.pr : null,
+    updated_at: ev.at,
+    source: 'kharos',
+  };
+}
+
+/** Whether the file already has a later snapshot of this worker: a retried delivery must not overwrite it. */
+function isStale(content: string, worker: RemoteWorker): boolean {
+  for (const line of content.split('\n').reverse()) {
+    let seen: unknown;
+    try {
+      seen = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (isObject(seen) && seen.id === worker.id) return typeof seen.updated_at === 'string' && seen.updated_at > worker.updated_at;
+  }
+  return false;
+}
+
+/**
+ * Appends the session's snapshot to <task>.remote.jsonl, beside the status file and under the same rules:
+ * the target must pass checkTarget, and the file must be a regular file in <home>/state, never a link.
+ */
+export function writeRemoteWorker(t: FirstmateTarget, ev: KharosEvent): void {
+  const problem = checkTarget(t);
+  if (problem) throw new Error(problem);
+  const worker = remoteWorker(ev);
+  if (!worker) return;
+  const file = fs.realpathSync(t.status_file).replace(/\.status$/, '.remote.jsonl');
+  const refused = `the firstmate remote worker file must be a regular file, not a link (${file})`;
+  let fd: number;
+  try {
+    // O_NOFOLLOW refuses a link in the same call that creates or opens; O_NONBLOCK keeps a pipe from hanging it.
+    fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'EISDIR') throw new Error(refused);
+    throw err;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(refused);
+    const content = fs.readFileSync(fd, 'utf8');
+    if (isStale(content, worker)) return;
+    // A line cut short by an earlier writer stays its own malformed line.
+    const gap = content && !content.endsWith('\n') ? '\n' : '';
+    fs.writeSync(fd, `${gap}${JSON.stringify(worker)}\n`);
+  } finally {
+    fs.closeSync(fd);
   }
 }
 

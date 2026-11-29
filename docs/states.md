@@ -224,7 +224,7 @@ An event is a one-line JSON object, `kharos.event.v1`:
 
 ```json
 {"schema":"kharos.event.v1","id":"k-0007:waiting_permission:1795632264","event":"session.waiting_permission",
- "class":"needs_you","session":"k-0007","title":"fix the panel limit","state":"waiting_permission",
+ "class":"needs_you","session":"k-0007","title":"fix the panel limit","account":"work","state":"waiting_permission",
  "previous_state":"running","since":"2026-11-25T18:40:00Z","at":"2026-11-25T18:44:10Z",
  "url":"https://claude.ai/code/session_...","repo":"owner/repo","pr":null,"branch":null,
  "reason":"permission request for Bash (an ask rule of the organization) with no answer for 4 min","open_notice":null,
@@ -245,6 +245,7 @@ An event is a one-line JSON object, `kharos.event.v1`:
   The pull request URLs in the reason of `session.auto_closed` are the ones `session.pr_opened` carried, which only match `https://github.com/<owner>/<repo>/pull/<n>`.
 - Only `session.waiting_permission` carries `permission`: the name of the tool the prompt is for, and a fixed `category` of why it asks ([permissions.md](permissions.md#why-a-prompt-asks)).
   The tool's input (the command, the file, the URL, the query) is never copied into an event; the person reads it on the session's page.
+- `account` is the name of the kharos account that launched the session.
 - `url` is the direct link to the session, `https://claude.ai/code/session_<id>`.
 - An event is emitted when a notice opens, again while it lasts, and `session.back` once when the session returns to normal.
   A notice that waits on you (`waiting_answer`, `waiting_permission`, `quiet_unmarked`, `turn_error`) comes again every `remind_min` (120 minutes); the others every `renotify_min` (60 minutes).

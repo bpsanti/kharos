@@ -41,7 +41,7 @@ That option reaches hooks only, so a Slack message goes out from the hook that s
 ## The firstmate adapter
 
 The core does not know firstmate.
-The adapter writes one line per event to one status file, given at launch and never guessed:
+The adapter writes one line per event to one status file, given at launch and never guessed, and the session's [remote worker record](#remote-worker-records) beside it:
 
 ```
 /kharos:run "<instruction>" --output firstmate --status-file <home>/state/<task>.status --firstmate-home <home>
@@ -50,7 +50,7 @@ The adapter writes one line per event to one status file, given at launch and ne
 - The line is `{verb} [key=kharos-<session>] [at=<epoch>]: text`, appended.
 - After writing, when `<home>/config/fleet-ledger` exists, it runs `<home>/bin/fm-fleet-ledger.sh appended <home>/config <status_file>`, and ignores a failure.
 - It never creates the file: when the file does not exist, or is not `<home>/state/*.status`, the launch is refused.
-- It writes nothing else in the home: no backlog, no inbox, no other file.
+- It writes nothing else in the home but the remote worker file below: no backlog, no inbox, no other file.
 - A pull request is always written as its full `https://` URL.
 
 | Event | `mode: shared` (default) | `mode: dedicated` |
@@ -70,3 +70,40 @@ The adapter writes one line per event to one status file, given at launch and ne
 - `shared` is for a task that has a local worker owning its status file: the adapter never writes `done` or `failed`, because a cloud session ending is not the task ending.
 - `dedicated` is for a status file that exists only for the cloud session.
   Every `done` there needs the session sheet (`FIM faltou=... ;; refiz=... ;; esperei=...`), so a dedicated launch asks the session for it in the `sheet` field of `KHAROS-DONE`; without it, or with a sheet longer than 600 characters, the adapter writes `blocked [key=...]: ... finished without the session sheet`.
+
+### Remote worker records
+
+At every event it handles, the adapter also appends one line to `<home>/state/<task>.remote.jsonl`, the sibling of `<task>.status`.
+The format is not specific to kharos: it describes any worker that runs somewhere else for a task.
+
+```json
+{"v":1,"id":"k-0007","title":"fix the panel limit","state":"waiting_on_you","url":"https://claude.ai/code/session_...","account":"work","pr":null,"updated_at":"2026-11-25T18:44:10.000Z","source":"kharos"}
+```
+
+- The file holds one JSON object per line and is append-only.
+- Each line is a full snapshot of one remote worker at one moment; the latest line of an `id` wins.
+- A reader ignores unknown fields, shows an unknown `state` as written instead of guessing, and skips a malformed line.
+
+| Field | Value | What kharos writes |
+|---|---|---|
+| `v` | `1` | `1` |
+| `id` | string, unique within the task | the session id (`k-NNNN`) |
+| `title` | string | the launch title |
+| `state` | `working`, `waiting_on_you`, `done` or `failed` | by event, below |
+| `url` | string or `null`: the page where a person sees the worker | the session page |
+| `account` | string or `null` | the kharos account name |
+| `pr` | full `https://` URL or `null` | the pull request, once known |
+| `updated_at` | UTC time, ISO 8601 | the time of the event |
+| `source` | free text naming the writer, informational only | `kharos` |
+
+| Event | `state` |
+|---|---|
+| opened, back, end_asked, pr_opened | `working` |
+| waiting_answer, waiting_permission and every other `needs_you` event | `waiting_on_you` |
+| finished, auto_closed | `done` |
+| failed, ended_unmarked | `failed` |
+| queued | no line |
+
+- The adapter creates the file when it is missing, only for a status file it accepts, and refuses a `.remote.jsonl` that is a link or not a regular file.
+- The record and the status line are delivered and retried apart; a retry older than the last line of its session writes nothing.
+- A line is written only for an event, so `/kharos:close`, which raises none, leaves the last line as it was.

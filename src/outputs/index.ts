@@ -11,7 +11,7 @@ import { appendLine, expandHome, isObject, readState, withLock, writeJsonAtomic 
 import type { Paths } from '../paths.ts';
 import { loadRegistry } from '../registry.ts';
 import { childEnv } from './env.ts';
-import { LEDGER_TIMEOUT_MS, writeStatus } from './firstmate.ts';
+import { LEDGER_TIMEOUT_MS, writeRemoteWorker, writeStatus, type FirstmateTarget } from './firstmate.ts';
 
 export const MAX_ATTEMPTS = 5;
 const DEFAULT_COMMAND_TIMEOUT_S = 10;
@@ -22,6 +22,8 @@ const DELIVERY_LOCK_STALE_MS = 120_000;
 export interface Target {
   key: string;
   output: OutputConfig;
+  /** The remote worker record of a firstmate output: delivered and retried apart from its status line. */
+  remote?: true;
 }
 
 export function matches(filter: readonly string[] | undefined, ev: KharosEvent): boolean {
@@ -32,12 +34,15 @@ export function matches(filter: readonly string[] | undefined, ev: KharosEvent):
 
 export function targetsFor(configOutputs: readonly OutputConfig[], ev: KharosEvent, extra: readonly OutputConfig[]): Target[] {
   const out: Target[] = [];
-  configOutputs.forEach((o, i) => {
-    if (matches(o.events, ev)) out.push({ key: `config:${i}:${o.type}`, output: o });
-  });
-  extra.forEach((o, i) => {
-    if (matches(o.events, ev)) out.push({ key: `launch:${ev.session}:${i}:${o.type}`, output: o });
-  });
+  const add = (key: string, o: OutputConfig) => {
+    if (!matches(o.events, ev)) return;
+    // The record goes first, so it is there when the status line wakes its reader. A target of its own,
+    // so that a failure of one write never repeats the other.
+    if (o.type === 'firstmate') out.push({ key: `${key}:remote`, output: o, remote: true });
+    out.push({ key, output: o });
+  };
+  configOutputs.forEach((o, i) => add(`config:${i}:${o.type}`, o));
+  extra.forEach((o, i) => add(`launch:${ev.session}:${i}:${o.type}`, o));
   return out;
 }
 
@@ -140,7 +145,11 @@ function command(o: Extract<OutputConfig, { type: 'command' }>, ev: KharosEvent,
   });
 }
 
-export async function send(o: OutputConfig, ev: KharosEvent, ctx: SendCtx): Promise<void> {
+function firstmateTarget(o: Extract<OutputConfig, { type: 'firstmate' }>, ctx: SendCtx): FirstmateTarget {
+  return { status_file: expandHome(o.status_file, ctx.paths.home), home: expandHome(o.home, ctx.paths.home), mode: o.mode };
+}
+
+export async function send({ output: o, remote }: Pick<Target, 'output' | 'remote'>, ev: KharosEvent, ctx: SendCtx): Promise<void> {
   switch (o.type) {
     case 'notification':
       return notify(ev, ctx);
@@ -155,7 +164,8 @@ export async function send(o: OutputConfig, ev: KharosEvent, ctx: SendCtx): Prom
     case 'command':
       return command(o, ev, ctx);
     case 'firstmate':
-      return writeStatus({ status_file: expandHome(o.status_file, ctx.paths.home), home: expandHome(o.home, ctx.paths.home), mode: o.mode }, ev, ctx.now, ev.sheet ?? null, ctx.env, limit(ctx, LEDGER_TIMEOUT_MS).ms);
+      if (remote) return writeRemoteWorker(firstmateTarget(o, ctx), ev);
+      return writeStatus(firstmateTarget(o, ctx), ev, ctx.now, ev.sheet ?? null, ctx.env, limit(ctx, LEDGER_TIMEOUT_MS).ms);
   }
 }
 
@@ -251,7 +261,7 @@ export async function deliver(ctx: SendCtx): Promise<DeliveryReport> {
         if (item.done.includes(t.key)) continue;
         if (ctx.deadline !== undefined && Date.now() >= ctx.deadline) break;
         try {
-          await send(t.output, item.event, ctx);
+          await send(t, item.event, ctx);
           item.done.push(t.key);
           report.sent++;
           changed = true;
