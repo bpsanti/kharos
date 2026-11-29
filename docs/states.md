@@ -125,7 +125,7 @@ A queued launch waits until the count is under the cap again.
 
 ### A message on its way
 
-A message the person sends (`/kharos:send`) to a session that is not closed:
+A message the person sends (`/kharos:send`) to a session that is not closed, and does not wait on a permission prompt (below):
 
 - runs the session: its state is `running`, and it holds a `watch.max_open` slot, even when that puts the count over the cap;
 - starts a follower process when no follower reads the session, as after an end, when the last one stopped; the reply then reaches the log and the outputs, and the next end raises its event and frees the slot;
