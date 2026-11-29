@@ -1,6 +1,7 @@
 // Which tool a pending permission prompt is for, and why it asks. The log line is
-// `permission prompt <Tool>: {<input>}`; the log does not say why the prompt came, so kharos tells it on
-// this machine, from the input and the ask rules it knows, and keeps only a fixed category. An event
+// `permission prompt <Tool>: {<input>}`, with no word on why the prompt came, so kharos tells it on this
+// machine, from the input and the ask rules it knows; a prompt about a path outside the working directories
+// is a sentence that says so. kharos keeps only a fixed category. An event
 // carries the tool name and that category, never the input (the command, the file, the URL, the query).
 
 import { bashRuleMatches } from '../cloud/kharos-permission.mjs';
@@ -11,15 +12,17 @@ import { simpleCommands } from './preflight.ts';
 /**
  * Why a prompt waits for a person, as a fixed category. Cloud sessions start in auto mode, where a prompt
  * comes from an ask rule (the organization's managed ones or the repository's), from a check of Claude
- * Code itself that no rule allows, or after the auto mode classifier blocked several calls.
+ * Code itself (a call no rule allows, or a path outside the working directories), or after the auto mode
+ * classifier blocked several calls.
  */
-export const PERMISSION_CATEGORIES = ['org_ask_rule', 'repo_ask_rule', 'claude_code_check', 'classifier_block', 'unknown'] as const;
+export const PERMISSION_CATEGORIES = ['org_ask_rule', 'repo_ask_rule', 'claude_code_check', 'outside_directories', 'classifier_block', 'unknown'] as const;
 export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number];
 
 export const CATEGORY_TEXT: Record<PermissionCategory, string> = {
   org_ask_rule: 'an ask rule of the organization',
   repo_ask_rule: 'an ask rule of the repository',
   claude_code_check: 'a check of Claude Code itself that no rule can allow',
+  outside_directories: 'a check of Claude Code itself on a path outside the allowed working directories',
   classifier_block: 'the auto mode classifier, after it blocked calls in a row',
   unknown: 'a reason kharos cannot tell',
 };
@@ -127,15 +130,20 @@ function claudeCodeCheck(tool: string, input: Record<string, unknown> | null): b
   return false;
 }
 
+// The sentence Claude Code writes in place of the call, for a path that leaves the working directories.
+const OUTSIDE_DIRECTORIES_RE = /\boutside the allowed working directories\b/;
+
 /**
- * Why the prompt at `index` asks. Ask rules resolve first, the organization's above the repository's;
+ * Why the prompt at `index` asks. A line that is a sentence of Claude Code about the working directories,
+ * not a call, says it itself. Otherwise ask rules resolve first, the organization's above the repository's;
  * then the classifier's fallback, seen in the blocked calls before the prompt; then Claude Code's own
- * checks, seen in the call. A cut line, or a call none of these explain, is unknown.
+ * checks, seen in the call. A cut call, or one none of these explain, is unknown.
  */
 export function categorize(events: readonly LogEvent[], index: number, rules: AskRules): PermissionCategory {
   const e = events[index] as LogEvent;
   const tool = e.tool ?? 'unknown tool';
   const input = promptInput(tool, e.text);
+  if (!e.text.startsWith('{') && OUTSIDE_DIRECTORIES_RE.test(e.text)) return 'outside_directories';
   if (rules.org?.some((r) => askRuleCovers(r, tool, input))) return 'org_ask_rule';
   if (rules.repo?.some((r) => askRuleCovers(r, tool, input))) return 'repo_ask_rule';
   if (afterClassifierBlocks(events, index)) return 'classifier_block';

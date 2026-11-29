@@ -15,7 +15,7 @@ export const MARK_SCHEMA = 'kharos.mark.v1';
 
 export type EventClass = 'progress' | 'needs_you' | 'terminal';
 
-export type EventName = `session.${NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked'}`;
+export type EventName = `session.${NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked' | 'closed'}`;
 
 export interface KharosEvent {
   schema: typeof EVENT_SCHEMA;
@@ -50,14 +50,23 @@ export interface KharosEvent {
 const TERMINAL: ReadonlySet<NoticeKind> = new Set(['finished', 'failed', 'ended_unmarked', 'auto_closed']);
 
 export function classOf(name: EventName): EventClass {
-  const kind = name.slice('session.'.length) as NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked';
-  if (kind === 'opened' || kind === 'back' || kind === 'queued' || kind === 'pr_opened' || kind === 'end_asked') return 'progress';
+  const kind = name.slice('session.'.length) as NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked' | 'closed';
+  if (kind === 'opened' || kind === 'back' || kind === 'queued' || kind === 'pr_opened' || kind === 'end_asked' || kind === 'closed') return 'progress';
   if (kind === 'unfollowed' || kind === 'not_fired') return 'needs_you';
   return TERMINAL.has(kind) ? 'terminal' : 'needs_you';
 }
 
 export function isTerminalNotice(n: NoticeKind | null): boolean {
   return n !== null && TERMINAL.has(n);
+}
+
+/** Reports that ask for a person and that no later `session.back` took back once the session stopped being read. */
+const LEFT_OPEN: ReadonlySet<EventName> = new Set(['session.failed', 'session.ended_unmarked', 'session.not_fired']);
+
+/** The notice a person may still see as open: the open one, or a last report that nothing answers by itself. */
+export function unresolvedNotice(s: Pick<Session, 'notice' | 'last_notice'>): EventName | null {
+  const last = s.last_notice?.event as EventName | undefined;
+  return (s.notice?.event as EventName | undefined) ?? (last && LEFT_OPEN.has(last) ? last : null);
 }
 
 export function buildEvent(s: Session, name: EventName, previousState: string, reason: string, now: number): KharosEvent {

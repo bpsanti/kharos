@@ -249,3 +249,17 @@ test('permission: an old reading of the repository rules is not used, and none i
   assert.deepEqual(recentRepoRules(sb.paths, 'https://github.com/example/demo', 'main', T0 + 1000), ['Bash(git push:*)']);
   assert.equal(recentRepoRules(sb.paths, 'https://github.com/example/demo', 'other', T0 + 1000), null);
 });
+
+test('permission: a path outside the working directories, said in a sentence, is a reason kharos can tell', () => {
+  // The log line of this prompt carries a sentence, not the call.
+  const sentence = '/home/user/demo/progress/runs/out.txt resolves through a symlink to /root/.cache/demo/out.txt, which is outside the allowed working directories';
+  const events = [ev('tool_use', 'Write', '{"file_path":"/home/user/demo/progress/runs/out.txt","content":"x"}', 0), ev('permission prompt', 'Write', sentence, 1)];
+  assert.equal(categorize(events, 1, NO_RULES), 'outside_directories');
+  const v = classify({ events: [{ ...ev('init', 'x', 'model=claude-haiku-5-5', -1), tool: null }, ...events], seenStart: true, startedAt: T0, now: T0 + 20_000, watch: DEFAULT_WATCH });
+  assert.equal(v.reason, 'permission request for Write (a check of Claude Code itself on a path outside the allowed working directories) with no answer for less than 1 min');
+  // The words inside a call's input are not Claude Code's sentence.
+  const quoted = [ev('permission prompt', 'Bash', '{"command":"echo outside the allowed working directories"}', 0)];
+  assert.equal(categorize(quoted, 0, NO_RULES), 'unknown');
+  const cut = [ev('permission prompt', 'Bash', '{"command":"echo outside the allowed working directories… [+200 chars]', 0)];
+  assert.equal(categorize(cut, 0, NO_RULES), 'unknown');
+});

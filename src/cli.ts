@@ -272,6 +272,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         return 0;
       case 'close':
         out(cmd.close(paths, need(args, 0, 'session id'), now, ghForge(realGh(env)), { askStop: args.flags['ask-stop'] === true, env }));
+        // No follower reads a closed session, so what the close queued goes out from here.
+        await deliver({ paths, env, now, platform: process.platform, inHook: false });
         // A slot may be free now for a queued launch.
         kickQueue(paths, now, env);
         return 0;

@@ -62,6 +62,8 @@ export function statusLine(ev: KharosEvent, mode: FirstmateMode, now: number, sh
       return `note ${at}: ${text(`kharos ${ev.session} queued for a free slot (${ev.title}): ${ev.reason}`)}`;
     case 'back':
       return `resolved ${key} ${at}: ${text(`kharos ${ev.session} is back to ${ev.state.replace(/_/g, ' ')}`)}`;
+    case 'closed':
+      return `resolved ${key} ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}`;
     case 'waiting_answer':
       return `needs-decision ${key} ${at}: ${text(`kharos ${ev.session} asks: ${ev.question ?? ev.reason}`)}${where}`;
     case 'finished': {
@@ -88,12 +90,25 @@ export function statusLine(ev: KharosEvent, mode: FirstmateMode, now: number, sh
   }
 }
 
+/** Whether the status file's last line with this key leaves it open: an ask that no `resolved` line took back. */
+function keyOpen(file: string, key: string): boolean {
+  const last = fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    // Only the head of a line, before its text, says which key it is about.
+    .map((l) => /^[a-z-]+(?: \[[^\]]*\])*/.exec(l)?.[0] ?? '')
+    .findLast((head) => head.includes(`[key=${key}]`));
+  return last !== undefined && !last.startsWith('resolved ');
+}
+
 /** Appends the line and tells the fleet ledger, the way firstmate's own workers do; a ledger failure is ignored. */
 export function writeStatus(t: FirstmateTarget, ev: KharosEvent, now: number, sheet: string | null, env: NodeJS.ProcessEnv, ledgerTimeoutMs = LEDGER_TIMEOUT_MS): void {
   const problem = checkTarget(t);
   if (problem) throw new Error(problem);
   const line = statusLine(ev, t.mode, now, sheet);
   if (!line) return;
+  // A close resolves only what is still open: a dedicated task's `failed` opened no key, and firstmate may have answered it.
+  if (ev.event === 'session.closed' && !keyOpen(t.status_file, `kharos-${ev.session}`)) return;
   fs.appendFileSync(t.status_file, line + '\n');
   const ledger = path.join(t.home, 'config', 'fleet-ledger');
   if (fs.existsSync(ledger)) {

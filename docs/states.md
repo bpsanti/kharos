@@ -22,7 +22,7 @@ Four parties can declare it:
 | Who | How | State or step | Event |
 |---|---|---|---|
 | the session | its own `KHAROS-DONE` mark at a turn end (`ok` or `failed`) | `finished` or `failed` | `session.finished`, `session.failed` |
-| the person | `/kharos:close` | step `closed` | none |
+| the person | `/kharos:close` | step `closed` | `session.closed` when it left a notice open ([below](#closed-by-the-person)), otherwise none |
 | GitHub | every pull request the session opened is merged or closed, and it stopped with nothing declared ([below](#closed-once-its-pull-requests-ended)) | step `closed` | `session.auto_closed` |
 | the platform | the session was archived, or removed, or its environment failed before the first `init` | `ended_unmarked`, or `failed` | `session.ended_unmarked`, `session.failed` |
 
@@ -181,7 +181,9 @@ The session is never stopped: kharos only stops following it, and the cloud sess
 
 ### Closed by the person
 
-`/kharos:close` is the person's word that the work is over: the session is closed at once, frees its slot, raises no event, and is not read or asked anything again.
+`/kharos:close` is the person's word that the work is over: the session is closed at once, frees its slot, and is not read or asked anything again.
+It raises an event only when it leaves behind a report that asks for the person: a notice still open, or a last report of `session.failed`, `session.ended_unmarked` or `session.not_fired`, which no `session.back` would ever take back.
+Then it queues one `session.closed`, whose `open_notice` names that report, and delivers it at once; cancelling a queued launch does the same.
 It never stops the cloud session; `--ask-stop` first sends the session a message that asks it to stop, and the session page stops it.
 
 ## Why these numbers
@@ -231,12 +233,13 @@ An event is a one-line JSON object, `kharos.event.v1`:
  "permission":{"tool":"Bash","category":"org_ask_rule"}}
 ```
 
-- `class` is `progress` (`session.opened`, `session.back`, `session.queued`, `session.pr_opened`), `needs_you` (every warning), or `terminal` (`session.finished`, `session.failed`, `session.ended_unmarked`, `session.auto_closed`); `session.end_asked` (`progress`) says kharos asked a session whose turn closed without a declaration whether it finished.
+- `class` is `progress` (`session.opened`, `session.back`, `session.queued`, `session.pr_opened`, `session.closed`), `needs_you` (every warning), or `terminal` (`session.finished`, `session.failed`, `session.ended_unmarked`, `session.auto_closed`); `session.end_asked` (`progress`) says kharos asked a session whose turn closed without a declaration whether it finished.
 - `session.quiet_unmarked` (`needs_you`) says a session stopped with nothing declared and waits on you: kharos asked it whether it finished and no declaration came, or the question could not be sent.
   `session.turn_error` (`needs_you`) says its last turn ended in an error.
 - `session.queued` (`progress`) says a launch made with `--queue` waits for a slot; `session.not_fired` (`needs_you`) says kharos did not fire a queued launch by itself (another account is logged in, a refusal, or fires that did not go through) and the person decides; it also comes at the first fire that does not go through, with when it is tried again, and a `session.back` follows when a later try goes through.
 - `session.pr_opened` (`progress`) says the session opened a pull request, with its URL in `pr`, as soon as a read shows it: the platform's `code change published` line, the result of the call that created it (`gh pr create`, or a GitHub tool that creates one), or the pull request its `KHAROS-DONE` names; once per pull request.
 - `session.auto_closed` (`terminal`) says kharos closed a session that stopped with nothing declared once every pull request it opened was merged or closed ([above](#closed-once-its-pull-requests-ended)); `pr` is the last one it opened, `pr_state` is `merged` when all of them were merged and `closed` otherwise, and `reason` names each pull request with how it ended.
+- `session.closed` (`progress`) says the person closed a session, or cancelled a queued launch, that had left a notice open ([above](#closed-by-the-person)); `open_notice` names it.
 - `session.ended_unmarked` (`terminal`) says the platform archived or removed the session with no end mark; its `reason` says which.
 - `session.unfollowed` (`needs_you`) comes from a follower process that stops because reads keep failing: nobody reads the session until a follower starts again.
 - `reason` is a fixed text written by the classifier; it never copies the log, except the name of the tool a permission prompt is for, with the fixed text of its category.
