@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { COMMAND_FLAGS, launchOutputs, parseArgs, runHook } from '../src/cli.ts';
 import { enqueue, readOutbox, type KharosEvent } from '../src/events.ts';
-import { checkTarget, remoteWorker, statusLine, writeRemoteWorker, writeStatus } from '../src/outputs/firstmate.ts';
+import { checkTarget, closeRemoteWorker, remoteWorker, statusLine, writeRemoteWorker, writeStatus } from '../src/outputs/firstmate.ts';
 import { preToolUse } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
 import { deliver, loadUndelivered, matches, MAX_ATTEMPTS, type SendCtx } from '../src/outputs/index.ts';
@@ -324,4 +324,41 @@ test('firstmate: a refused remote worker file does not repeat or hold back the s
   for (let i = 0; i < MAX_ATTEMPTS; i++) await deliver(ctx(sb));
   assert.equal(fs.readFileSync(status, 'utf8').trim().split('\n').length, 1);
   assert.deepEqual(loadUndelivered(sb.paths).map((f) => f.target), ['config:0:firstmate:remote']);
+});
+
+test('firstmate: /kharos:close marks a session done in the remote worker file only after it wrote a line there', async () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  writeConfig(sb);
+  const { close } = await import('../src/commands.ts');
+  const extra = launchOutputs(parseArgs(['--output', 'firstmate', '--status-file', status, '--firstmate-home', home], COMMAND_FLAGS.prepare!, 'prepare'));
+  const launch = () => prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK, extra_outputs: extra.outputs });
+  const waiting = launch();
+  const silent = launch();
+  const file = path.join(home, 'state', 'task.remote.jsonl');
+  close(sb.paths, silent.id, T0 + 1000, null);
+  assert.ok(!fs.existsSync(file));
+  enqueue(sb.paths, [event({ session: waiting.id, event: 'session.waiting_answer', class: 'needs_you', at: new Date(T0 + 500).toISOString() })]);
+  await deliver(ctx(sb));
+  const statusBefore = fs.readFileSync(status, 'utf8');
+  close(sb.paths, waiting.id, T0 + 2000, null);
+  close(sb.paths, waiting.id, T0 + 3000, null);
+  assert.deepEqual(remoteLines(home).map((l) => [l.id, l.state, l.updated_at]), [
+    [waiting.id, 'waiting_on_you', new Date(T0 + 500).toISOString()],
+    [waiting.id, 'done', new Date(T0 + 2000).toISOString()],
+  ]);
+  assert.equal(fs.readFileSync(status, 'utf8'), statusBefore);
+  enqueue(sb.paths, [event({ session: waiting.id, event: 'session.back', class: 'progress', id: 'late', at: new Date(T0 + 1500).toISOString() })]);
+  await deliver(ctx(sb));
+  assert.equal(remoteLines(home).at(-1)?.state, 'done');
+});
+
+test('firstmate: /kharos:close leaves a finished or failed record as it is', () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  const t = { status_file: status, home, mode: 'shared' } as const;
+  writeRemoteWorker(t, event({ event: 'session.failed', class: 'terminal' }));
+  const s = { id: 'k-0001', title: 'fix the typo', url: null, account: 'work', result: { pr: null }, prs_opened: [] } as unknown as Parameters<typeof closeRemoteWorker>[1];
+  closeRemoteWorker(t, s, Date.parse('2026-11-26T00:00:00Z'));
+  assert.deepEqual(remoteLines(home).map((l) => l.state), ['failed']);
 });

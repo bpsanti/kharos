@@ -3,14 +3,15 @@
 //   {verb} [key=kharos-<session>] [at=<epoch>]: text
 // It never creates that file, and in `shared` mode (the default) never writes done or failed: a cloud
 // session ending is not the task ending. Next to it, it appends the session's remote worker record to
-// <task>.remote.jsonl, which it creates when missing. It writes nowhere else in the firstmate home.
+// <task>.remote.jsonl, which it creates when missing, and /kharos:close marks that record done. It writes nowhere else in the firstmate home.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clean, SHEET_MAX } from '../body.ts';
-import type { KharosEvent } from '../events.ts';
+import { sessionPr, type KharosEvent } from '../events.ts';
 import { isObject } from '../fsutil.ts';
+import type { Session } from '../registry.ts';
 import { childEnv } from './env.ts';
 
 export type FirstmateMode = 'shared' | 'dedicated';
@@ -136,8 +137,24 @@ export function remoteWorker(ev: KharosEvent): RemoteWorker | null {
   };
 }
 
-/** Whether the file already has a later snapshot of this worker: a retried delivery must not overwrite it. */
-function isStale(content: string, worker: RemoteWorker): boolean {
+/** The snapshot /kharos:close writes: the person ended the session, which raises no event. */
+export function closedWorker(s: Session, now: number): RemoteWorker {
+  const pr = sessionPr(s);
+  return {
+    v: 1,
+    id: s.id,
+    title: clean(s.title, 120),
+    state: 'done',
+    url: s.url,
+    account: s.account,
+    pr: pr?.startsWith('https://') ? pr : null,
+    updated_at: new Date(now).toISOString(),
+    source: 'kharos',
+  };
+}
+
+/** The latest snapshot of this worker in the file, if any. */
+function lastSnapshot(content: string, id: string): Record<string, unknown> | null {
   for (const line of content.split('\n').reverse()) {
     let seen: unknown;
     try {
@@ -145,41 +162,54 @@ function isStale(content: string, worker: RemoteWorker): boolean {
     } catch {
       continue;
     }
-    if (isObject(seen) && seen.id === worker.id) return typeof seen.updated_at === 'string' && seen.updated_at > worker.updated_at;
+    if (isObject(seen) && seen.id === id) return seen;
   }
-  return false;
+  return null;
 }
 
 /**
- * Appends the session's snapshot to <task>.remote.jsonl, beside the status file and under the same rules:
- * the target must pass checkTarget, and the file must be a regular file in <home>/state, never a link.
+ * Appends a snapshot to <task>.remote.jsonl, beside the status file and under the same rules: the target
+ * must pass checkTarget, and the file must be a regular file in <home>/state, never a link. A snapshot
+ * older than the last one of its worker is dropped; `onlyOpen` writes only over a worker still open.
  */
-export function writeRemoteWorker(t: FirstmateTarget, ev: KharosEvent): void {
+function appendWorker(t: FirstmateTarget, worker: RemoteWorker, onlyOpen: boolean): void {
   const problem = checkTarget(t);
   if (problem) throw new Error(problem);
-  const worker = remoteWorker(ev);
-  if (!worker) return;
   const file = fs.realpathSync(t.status_file).replace(/\.status$/, '.remote.jsonl');
   const refused = `the firstmate remote worker file must be a regular file, not a link (${file})`;
   let fd: number;
   try {
     // O_NOFOLLOW refuses a link in the same call that creates or opens; O_NONBLOCK keeps a pipe from hanging it.
-    fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644);
+    fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_APPEND | (onlyOpen ? 0 : fs.constants.O_CREAT) | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ELOOP' || code === 'EISDIR') throw new Error(refused);
+    if (code === 'ENOENT' && onlyOpen) return;
     throw err;
   }
   try {
     if (!fs.fstatSync(fd).isFile()) throw new Error(refused);
     const content = fs.readFileSync(fd, 'utf8');
-    if (isStale(content, worker)) return;
+    const last = lastSnapshot(content, worker.id);
+    if (typeof last?.updated_at === 'string' && last.updated_at > worker.updated_at) return;
+    if (onlyOpen && (!last || last.state === 'done' || last.state === 'failed')) return;
     // A line cut short by an earlier writer stays its own malformed line.
     const gap = content && !content.endsWith('\n') ? '\n' : '';
     fs.writeSync(fd, `${gap}${JSON.stringify(worker)}\n`);
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** Appends the snapshot of an event; the file is created when missing. */
+export function writeRemoteWorker(t: FirstmateTarget, ev: KharosEvent): void {
+  const worker = remoteWorker(ev);
+  if (worker) appendWorker(t, worker, false);
+}
+
+/** Marks a closed session done, only where it already has a line that is not done or failed. */
+export function closeRemoteWorker(t: FirstmateTarget, s: Session, now: number): void {
+  appendWorker(t, closedWorker(s, now), true);
 }
 
 /** Appends the line and tells the fleet ledger, the way firstmate's own workers do; a ledger failure is ignored. */

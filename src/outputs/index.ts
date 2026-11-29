@@ -9,9 +9,9 @@ import { ConfigError, loadConfig, type OutputConfig } from '../config.ts';
 import { appendMark, readOutbox, type KharosEvent, type OutboxItem } from '../events.ts';
 import { appendLine, expandHome, isObject, readState, withLock, writeJsonAtomic } from '../fsutil.ts';
 import type { Paths } from '../paths.ts';
-import { loadRegistry } from '../registry.ts';
+import { loadRegistry, type Session } from '../registry.ts';
 import { childEnv } from './env.ts';
-import { LEDGER_TIMEOUT_MS, writeRemoteWorker, writeStatus, type FirstmateTarget } from './firstmate.ts';
+import { closeRemoteWorker, LEDGER_TIMEOUT_MS, writeRemoteWorker, writeStatus, type FirstmateTarget } from './firstmate.ts';
 
 export const MAX_ATTEMPTS = 5;
 const DEFAULT_COMMAND_TIMEOUT_S = 10;
@@ -145,8 +145,28 @@ function command(o: Extract<OutputConfig, { type: 'command' }>, ev: KharosEvent,
   });
 }
 
-function firstmateTarget(o: Extract<OutputConfig, { type: 'firstmate' }>, ctx: SendCtx): FirstmateTarget {
-  return { status_file: expandHome(o.status_file, ctx.paths.home), home: expandHome(o.home, ctx.paths.home), mode: o.mode };
+function firstmateTarget(o: Extract<OutputConfig, { type: 'firstmate' }>, paths: Paths): FirstmateTarget {
+  return { status_file: expandHome(o.status_file, paths.home), home: expandHome(o.home, paths.home), mode: o.mode };
+}
+
+/** /kharos:close raises no event, so it marks the session done in each firstmate remote worker file itself; returns what failed. */
+export function closeRemoteWorkers(paths: Paths, s: Session, now: number): string[] {
+  let outputs: OutputConfig[] = [];
+  try {
+    outputs = loadConfig(paths).config.outputs;
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+  }
+  const errors: string[] = [];
+  for (const o of [...outputs, ...s.extra_outputs]) {
+    if (o.type !== 'firstmate') continue;
+    try {
+      closeRemoteWorker(firstmateTarget(o, paths), s, now);
+    } catch (err) {
+      errors.push(String((err as Error).message ?? err));
+    }
+  }
+  return errors;
 }
 
 export async function send({ output: o, remote }: Pick<Target, 'output' | 'remote'>, ev: KharosEvent, ctx: SendCtx): Promise<void> {
@@ -164,8 +184,8 @@ export async function send({ output: o, remote }: Pick<Target, 'output' | 'remot
     case 'command':
       return command(o, ev, ctx);
     case 'firstmate':
-      if (remote) return writeRemoteWorker(firstmateTarget(o, ctx), ev);
-      return writeStatus(firstmateTarget(o, ctx), ev, ctx.now, ev.sheet ?? null, ctx.env, limit(ctx, LEDGER_TIMEOUT_MS).ms);
+      if (remote) return writeRemoteWorker(firstmateTarget(o, ctx.paths), ev);
+      return writeStatus(firstmateTarget(o, ctx.paths), ev, ctx.now, ev.sheet ?? null, ctx.env, limit(ctx, LEDGER_TIMEOUT_MS).ms);
   }
 }
 

@@ -62,6 +62,11 @@ export function isTerminalNotice(n: NoticeKind | null): boolean {
   return n !== null && TERMINAL.has(n);
 }
 
+/** The pull request an event names: the one the session reported, else the last it opened. */
+export function sessionPr(s: Session): string | null {
+  return s.result.pr ?? s.prs_opened?.at(-1) ?? null;
+}
+
 export function buildEvent(s: Session, name: EventName, previousState: string, reason: string, now: number): KharosEvent {
   const kind = name.slice('session.'.length);
   const at = new Date(now).toISOString();
@@ -79,7 +84,7 @@ export function buildEvent(s: Session, name: EventName, previousState: string, r
     at,
     url: s.url,
     repo: repoSlug(s.repo),
-    pr: s.result.pr ?? s.prs_opened?.at(-1) ?? null,
+    pr: sessionPr(s),
     branch: s.result.branch,
     reason,
     open_notice: s.notice?.event ?? null,
