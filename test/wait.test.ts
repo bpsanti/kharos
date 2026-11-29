@@ -655,6 +655,25 @@ test('wait: a turn that stops with no declaration is asked about once two reads 
   assert.equal(activeCount(loadRegistry(sb.paths)), 0);
 });
 
+test('wait: the question kharos sends through the claude binary is not a person\'s message, and the session ends when it answers with KHAROS-DONE', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  // No send seam: the question goes through the fake claude binary, and the session answers it once kharos recorded it.
+  const answered = () => {
+    const asked = loadRegistry(sb.paths).sessions[id]!.end_probe;
+    if (!asked) return UNMARKED;
+    const sec = Math.round((Date.parse(asked.at) - T0) / 1000);
+    return [UNMARKED, line(sec + 2, `user: ${endProbe()}`), line(sec + 4, 'init: model=claude-opus-5-5 cwd=/home/user/demo'), line(sec + 8, 'assistant: KHAROS-PART 1/1 The build passes and the typo is fixed in README.md.'), line(sec + 11, 'assistant: KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}'), line(sec + 12, 'result: success is_error=false turns=2 duration=8s — KHAROS-DONE {"status":"ok","pr":null,"branch":null,"summary":"typo fixed"}')].join('\n');
+  };
+  const o = await clocked(sb, T0 + 30_000, reader(sb, answered), { maxMs: 12 * MIN }).run();
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.ok(s.end_probe && !s.end_probe.error, 'kharos asked it');
+  assert.equal(s.sent ?? null, null, 'its own question is no message from a person on its way');
+  assert.equal(o.key, 'end:finished');
+  assert.equal(s.state, 'finished');
+  assert.equal(activeCount(loadRegistry(sb.paths)), 0);
+});
+
 test('wait: a session seen archived in the round its quiet turn becomes due for the question is not asked, and ends unmarked at its next log read', async () => {
   const sb = sandbox();
   const id = openOne(sb);

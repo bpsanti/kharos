@@ -295,8 +295,11 @@ export function parseSendOutput(stdout: string): SendResult {
   }
 }
 
-/** Sends a message into the session with the official binary; the answer appears on the next read. */
-export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv, at: number = Date.now()): string {
+/**
+ * Delivers a message into the session with the official binary, and changes nothing in the registry: what
+ * kharos itself sends (its question whether the session finished, its request for a part of the report).
+ */
+export function deliverMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv): Session {
   const s = need(paths, ref);
   if (!s.session_id) throw new CommandError(`${s.id} has no session yet (step ${s.step}).`);
   const body = text.trim();
@@ -312,10 +315,17 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
   if (r.error) throw new CommandError(`claude -p --cloud failed: ${r.error.message}`);
   const res = parseSendOutput(r.stdout || r.stderr || '');
   if (!res.ok) throw new CommandError(`not sent: ${res.error}`);
+  return s;
+}
+
+/** Sends a person's message into the session; the answer appears on the next read. */
+export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS.ProcessEnv, at: number = Date.now()): string {
+  const s = deliverMessage(paths, ref, text, env);
   const now = new Date(at).toISOString();
   const woke = updateRegistry(paths, (reg) => {
     const cur = reg.sessions[s.id];
-    if (!cur || cur.step !== 'open') return null;
+    // A turn blocked on a permission prompt cannot take the message: it stays the person's to answer.
+    if (!cur || cur.step !== 'open' || cur.state === 'waiting_permission') return null;
     const was = cur.state;
     const held = activeCount(reg);
     const holding = cur.holds_slot !== false && !TERMINAL_STATES.has(was);
@@ -325,11 +335,9 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
     cur.end_probe_due = null;
     cur.report_due = null;
     cur.holds_slot = true;
-    if (was !== 'waiting_permission') {
-      cur.state = 'running';
-      cur.state_since = now;
-      cur.pending_state = null;
-    }
+    cur.state = 'running';
+    cur.state_since = now;
+    cur.pending_state = null;
     if (TERMINAL_STATES.has(was)) {
       cur.last_notice = null;
       cur.archived_at = null;
@@ -472,7 +480,7 @@ export function close(paths: Paths, ref: string, now: number, forge: Forge | nul
   let asked = false;
   if (opts.askStop && running) {
     try {
-      sendMessage(paths, s.id, stopRequest(s), opts.env ?? process.env);
+      deliverMessage(paths, s.id, stopRequest(s), opts.env ?? process.env);
       asked = true;
     } catch (err) {
       if (!(err instanceof CommandError)) throw err;

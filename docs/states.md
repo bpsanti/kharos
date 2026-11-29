@@ -132,7 +132,7 @@ A message the person sends (`/kharos:send`) to a session that is not closed:
 - is not in the log at once: until a read shows a message from a person newer than the ones stored at the send, the stop or end the log still shows, and an archive that `list_runs` still reports, are from before the message, so the session stays `running`, with no question whether it finished;
 - that never shows is never replaced by the old end after a while: the session stays `running`, and `silent` says that nothing came.
 
-A message does not answer a permission prompt: the session stays `waiting_permission`, and the prompt is answered on the session's page.
+A message does not answer a permission prompt: the session stays `waiting_permission`, waits on the person without a slot, and the prompt is answered on the session's page.
 
 ### The final report, one part per turn
 

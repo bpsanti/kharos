@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { readAuthStatus } from './account.ts';
 import { clean, endProbe, reportAsk } from './body.ts';
-import { CommandError, sendMessage } from './commands.ts';
+import { CommandError, deliverMessage } from './commands.ts';
 import { expectFollower, liveFollowers, releaseLease, takeLease } from './lease.ts';
 import type { Paths } from './paths.ts';
 import { findSession, isFollowed, loadRegistry, TERMINAL_STATES, updateRegistry, WAITS_ON_YOU, type Session } from './registry.ts';
@@ -380,7 +380,7 @@ function askIfDue(paths: Paths, id: string, now: number, opts: WaitOptions): boo
   if (!due) return false;
   let error: string | null = null;
   try {
-    (opts.send ?? sendMessage)(paths, id, endProbe(), opts.env);
+    (opts.send ?? deliverMessage)(paths, id, endProbe(), opts.env);
   } catch (err) {
     if (!(err instanceof CommandError)) throw err;
     error = err.message;
@@ -416,7 +416,7 @@ function askPartIfDue(paths: Paths, id: string, now: number, opts: WaitOptions):
   });
   if (!due) return false;
   try {
-    (opts.send ?? sendMessage)(paths, id, reportAsk(due.part, due.total), opts.env);
+    (opts.send ?? deliverMessage)(paths, id, reportAsk(due.part, due.total), opts.env);
   } catch (err) {
     if (!(err instanceof CommandError)) throw err;
     const error = err.message;

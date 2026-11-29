@@ -236,3 +236,20 @@ test('send: an open session that a follower reads, or a closed one, gets no seco
   assert.equal(calls.length, 0);
   assert.equal(loadRegistry(other.paths).sessions[closed]!.step, 'closed');
 });
+
+test('send: a message to a session waiting on a permission prompt leaves it waiting on the person, without a slot', () => {
+  const sb = sandbox();
+  const id = launched(sb);
+  const log = fixture('log-permission-prompt.txt').split('\n').filter((l) => !l.includes('20:22:04')).join('\n');
+  read(sb, at('2026-11-25T20:21:00Z'), log);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.state, 'waiting_permission');
+  const out = sendMessage(sb.paths, id, 'Skip step 2.', sb.env, at('2026-11-25T20:22:00Z'));
+  assert.match(out, /waiting on a permission request, which a message does not answer/);
+  // The message queues behind the prompt in the log; the prompt is still the person's to answer.
+  for (const [now, page] of [[at('2026-11-25T20:22:30Z'), log], [at('2026-11-25T20:23:00Z'), fixture('log-permission-prompt.txt')]] as const) {
+    read(sb, now, page);
+    const s = loadRegistry(sb.paths).sessions[id]!;
+    assert.deepEqual([s.state, s.notice?.event, s.sent ?? null], ['waiting_permission', 'session.waiting_permission', null]);
+    assert.equal(activeCount(loadRegistry(sb.paths)), 0);
+  }
+});
