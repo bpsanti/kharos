@@ -87,7 +87,7 @@ Set `"update": { "notify": false }` in the configuration to turn the line off.
 | `/kharos:run "<instruction>" [--profile p] [--revision branch] [--model m] [--title t] [--file path] [--no-push] [--queue]` | Launches one cloud session, records it, and starts its follower in the background; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the footer line that asks the session to push work in progress; `--queue` queues a launch that finds every slot taken |
 | `/kharos:list [--all]` | Lists followed sessions from the local registry, the ones waiting on you first, with their followers and the slots in use |
 | `/kharos:log <id> [lines]` | Shows the last lines of a session's log |
-| `/kharos:send <id> "<text>"` | Sends a message into the session; the reply shows on the next read. A session that stopped or ended runs again (one that waits on a permission prompt does not: answer it on its page): it holds a slot while it runs, and a follower process reads it when none does |
+| `/kharos:send <id> "<text>"` | Sends a message into the session; the reply shows on the next read. A session that stopped or ended runs again (one that waits on a permission prompt does not: answer it on its page): it holds a slot while it runs, without a check of `watch.max_open` (answering several at once can pass the cap, by design), and a follower process reads it when none does |
 | `/kharos:result <id>` | Shows the end mark, pull request and branch, the final report kharos collected, put together from its numbered parts (or the last message), and how to bring the work here |
 | `/kharos:close <id> [--ask-stop]` | Ends a session for kharos at once: it is no longer followed and frees its slot; shows where to delete its routine; `--ask-stop` first sends the session a request to stop; cancels a queued launch |
 | `/kharos:permissions [on\|off\|state]` | Unblock all: frees every permission prompt kharos can free for this account, in one step, after one confirmation; `off` takes back what it turned on; `state` shows where it stands. It never changes a repository's own files |
@@ -221,7 +221,9 @@ An answer with none of them, or none at all, leaves it `turn_closed` with `sessi
 
 A session that waits on you holds no `watch.max_open` slot, so nothing else brings it to mind: its notice comes again every `watch.remind_min` (120 minutes) while it lasts, without changing its state, and `/kharos:list` shows it first, under `waiting on you`, with its link.
 `watch.max_open` therefore bounds the sessions that run: one holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way.
-When you answer several stopped sessions at once, each runs again whatever the count, so more than `watch.max_open` can run for a while; `/kharos:list` says so, and a queued launch waits until the count is under the cap.
+`/kharos:send` does not check `watch.max_open`: when you answer several stopped sessions at once, each runs again whatever the count, so more than `watch.max_open` can run for a while.
+This is by design, not a bug: the slot follows the turn, so a stopped session that waits on you holds none until you answer it.
+`/kharos:list` says so, and a queued launch waits until the count is under the cap again.
 A session waiting at a permission prompt raises a notice that names the tool and a fixed category of why it asks (an ask rule of the organization, an ask rule of the repository, a check of Claude Code itself that no rule can allow, the auto mode classifier after blocked calls, or a reason kharos cannot tell), with the link to the session, where a person answers it.
 Only the tool name and a fixed category leave the machine: what the tool would run never does.
 `kharos health` exits with 1 when an open session has no live follower, for launchd, cron or any other check.

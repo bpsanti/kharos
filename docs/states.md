@@ -120,14 +120,16 @@ A session holds a slot only while it can run without a new act of a person:
 - a launch that is being created or fired.
 
 An ended or closed session holds none, nor a queued launch, nor a session that stopped and waits on a person.
-When a person answers several stopped sessions at once, each runs again and holds a slot, whatever the count, since it runs in the cloud whatever kharos counts: the total can then pass `watch.max_open`, and `/kharos:list` says so.
+`/kharos:send` does not check `watch.max_open`: a message runs the session again whatever the count, since it runs in the cloud whatever kharos counts.
+So when a person answers several stopped sessions at once, each runs again and holds a slot, and the total can pass `watch.max_open`; this is by design, not a bug, since the slot follows the turn and a session that waits on a person holds none.
+`/kharos:list` says so.
 A queued launch waits until the count is under the cap again.
 
 ### A message on its way
 
 A message the person sends (`/kharos:send`) to a session that is not closed, and does not wait on a permission prompt (below):
 
-- runs the session: its state is `running`, and it holds a `watch.max_open` slot, even when that puts the count over the cap;
+- runs the session without checking `watch.max_open`: its state is `running`, and it holds a slot, even when that puts the count over the cap (by design, [above](#the-slot));
 - starts a follower process when no follower reads the session, as after an end, when the last one stopped; the reply then reaches the log and the outputs, and the next end raises its event and frees the slot;
 - is not in the log at once: until a read shows a message from a person newer than the ones stored at the send, the stop or end the log still shows, and an archive that `list_runs` still reports, are from before the message, so the session stays `running`, with no question whether it finished;
 - that never shows is never replaced by the old end after a while: the session stays `running`, and `silent` says that nothing came.
