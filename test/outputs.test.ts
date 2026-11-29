@@ -358,7 +358,32 @@ test('firstmate: /kharos:close leaves a finished or failed record as it is', () 
   const { home, status } = fmHome(sb, false);
   const t = { status_file: status, home, mode: 'shared' } as const;
   writeRemoteWorker(t, event({ event: 'session.failed', class: 'terminal' }));
-  const s = { id: 'k-0001', title: 'fix the typo', url: null, account: 'work', result: { pr: null }, prs_opened: [] } as unknown as Parameters<typeof closeRemoteWorker>[1];
-  closeRemoteWorker(t, s, Date.parse('2026-11-26T00:00:00Z'));
+  const s = { id: 'k-0001', title: 'fix the typo', url: null, account: 'work', result: { pr: null }, prs_opened: [], last_notice: null } as unknown as Parameters<typeof closeRemoteWorker>[1];
+  closeRemoteWorker(t, s, Date.parse('2026-11-26T00:00:00Z'), true);
   assert.deepEqual(remoteLines(home).map((l) => l.state), ['failed']);
+});
+
+test('firstmate: /kharos:close outdates an event still waiting for delivery, and keeps a failure failed', async () => {
+  const sb = sandbox();
+  const { home, status } = fmHome(sb, false);
+  writeConfig(sb);
+  const { close } = await import('../src/commands.ts');
+  const { updateRegistry } = await import('../src/registry.ts');
+  const extra = launchOutputs(parseArgs(['--output', 'firstmate', '--status-file', status, '--firstmate-home', home], COMMAND_FLAGS.prepare!, 'prepare'));
+  const launch = () => prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK, extra_outputs: extra.outputs });
+  const opened = launch();
+  const failed = launch();
+  const at = new Date(T0 + 500).toISOString();
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions[failed.id]!.last_notice = { event: 'session.failed', at };
+  });
+  enqueue(sb.paths, [
+    event({ session: opened.id, event: 'session.opened', class: 'progress', id: 'a', at }),
+    event({ session: failed.id, event: 'session.failed', class: 'terminal', id: 'b', at }),
+  ]);
+  close(sb.paths, opened.id, T0 + 1000, null);
+  close(sb.paths, failed.id, T0 + 1000, null);
+  await deliver(ctx(sb));
+  const last = new Map(remoteLines(home).map((l) => [l.id, l.state]));
+  assert.deepEqual([last.get(opened.id), last.get(failed.id)], ['done', 'failed']);
 });
