@@ -396,7 +396,7 @@ test('firstmate: /kharos:close says when the configured outputs cannot be read',
   enqueue(sb.paths, [event({ session: s.id, event: 'session.opened', class: 'progress', at: new Date(T0 + 500).toISOString() })]);
   await deliver(ctx(sb));
   fs.writeFileSync(sb.paths.config, '{');
-  assert.match(close(sb.paths, s.id, T0 + 1000, null), /record could not be marked done: the configured outputs could not be read/);
+  assert.match(close(sb.paths, s.id, T0 + 1000, null), /record could not be ended: the configured outputs could not be read/);
   assert.deepEqual(remoteLines(home).map((l) => l.state), ['working']);
 });
 

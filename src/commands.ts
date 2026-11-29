@@ -507,7 +507,7 @@ export function close(paths: Paths, ref: string, now: number, forge: Forge | nul
   lines.push(`${s.id} is no longer followed${running ? ', and its watch.max_open slot is free' : ''}.`);
   if (running) lines.push(`The cloud session itself was not stopped by this (the tool has no stop action). ${stopHow}`);
   else if (opts.askStop) lines.push('There was nothing to ask to stop: no cloud session of it is running.');
-  for (const err of closeRemoteWorkers(paths, s, now)) lines.push(`Its firstmate remote worker record could not be marked done: ${err}.`);
+  for (const err of closeRemoteWorkers(paths, s, now)) lines.push(`Its firstmate remote worker record could not be ended: ${err}.`);
   if (s.trigger_id) lines.push(`Its disabled routine stays in your account: the tool cannot delete routines, so delete it on its page, ${routineUrl(s.trigger_id)}`);
   const side = closeSideBranch(paths, s, forge, now);
   if (side) lines.push(`${side[0]?.toUpperCase()}${side.slice(1)}.`);
