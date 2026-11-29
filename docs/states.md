@@ -49,7 +49,7 @@ The work is read from the log in order:
 | a message from a person (the prompt, or `/kharos:send`) | reopens it: nothing is declared any more, and an earlier end no longer stands |
 | a turn end with `KHAROS-DONE` | ends it (`ok` or `failed`) |
 | a turn end with `KHAROS-QUESTION` | asks, unless it ended |
-| a turn end with `KHAROS-WAIT` | waits, unless a question stands or it ended |
+| a turn end with `KHAROS-WAIT`, with its object, or alone as a whole message | waits, unless a question stands or it ended |
 | a turn end with no mark | nothing, except that a wait was about one stop only, so it is over |
 | a message from kharos (the question whether it finished, a request for a part of the final report), a task notification, a hook's feedback | nothing |
 
@@ -93,7 +93,16 @@ Most turn ends declare nothing: on recorded logs, most turn ends had no mark, an
 Only the session knows whether it finished, so kharos asks it, once per turn end:
 
 - when the same turn end (the key of its `result`) is the last one on two reads of the newest page in a row, since a Stop hook can hold a turn open right after its `result`; this counts reads, not time;
-- as one message, sent by the follower that holds the session's lease, as with `/kharos:send`: `kharos: your turn closed without the end mark. If you have finished, send the KHAROS-DONE line as your last message. If you stopped to wait for something that will wake you, send the KHAROS-WAIT line as your last message. If not, go on with your work.`;
+- as one message, sent by the follower that holds the session's lease, as with `/kharos:send`, which shows both lines whole, since the session may not have its footer's:
+
+  ```text
+  kharos: your turn closed without the end mark. If you have finished, send this line as your last message, with any other field your instructions asked it to have:
+  KHAROS-DONE {"status":"ok|failed","pr":"<url or null>","branch":"<name or null>","summary":"<up to 200 characters>"}
+  If you stopped to wait for something that will wake you, send this line as your last message:
+  KHAROS-WAIT {"for":"<up to 100 characters>"}
+  If not, go on with your work.
+  ```
+
 - recorded before it is sent, with the turn end it is about, so it goes once; a send that fails is kept with its reason, and `session.end_asked` (`progress`) says it was sent or why not;
 - about a turn the question itself started only when the session worked in it;
 - never to an archived session, nor to one that turn ended in an error.

@@ -99,6 +99,9 @@ test('classify: a turn that stops with no declaration is asked about once, after
   // It answers with the wait mark: it waits, and holds its slot.
   const waits = log([...rows, probe, [572, 'init', null, 'model=x'], [582, 'assistant', null, 'KHAROS-WAIT {"for":"CI"}'], [583, 'result', null, 'success is_error=false']]);
   assert.deepEqual(at(waits, 600, { asked: sent }), { state: 'waiting_wake', notice: null, reason: 'the session stopped with KHAROS-WAIT: something it started or follows will wake it', slot: true });
+  // So does the bare mark as its whole message: a session whose footer never showed the line answers so.
+  const bare = log([...rows, probe, [572, 'init', null, 'model=x'], [582, 'assistant', null, 'KHAROS-WAIT'], [583, 'result', null, 'success is_error=false turns=1 duration=1s — KHAROS-WAIT']]);
+  assert.deepEqual(at(bare, 600, { asked: sent }), at(waits, 600, { asked: sent }));
   // It answers with words only: the turn stays closed, with the notice, and it is not asked again.
   const words = log([...rows, probe, [572, 'init', null, 'model=x'], [580, 'assistant', null, 'I have not finished yet.'], [581, 'result', null, 'success is_error=false']]);
   assert.deepEqual(at(words, 590, { asked: sent, stopReads: { key: words.at(-1)!.key, reads: 5 } }), {
