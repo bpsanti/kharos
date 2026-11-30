@@ -13,7 +13,7 @@
 `kharos` is a plugin for Claude Code.
 It launches cloud sessions of Claude Code (claude.ai/code) from any Claude Code session, follows their progress, sends them messages mid-run, and tells you when one needs you, is stuck, or is done.
 You drive a cloud session much like a local background subagent: launch it, keep working, and its follower reports back when the session asks something, waits on a permission prompt, or ends.
-Use it when a session or a script has to hand work to the cloud and hear back: Claude Code starts a cloud session only from an interactive terminal, and has no supported way to read a cloud session's state or replies from a terminal or a script ([anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450)).
+Use it when a session or a script has to hand work to the cloud and hear back: Claude Code starts a cloud session with `claude --cloud "<task>"` in an interactive terminal or through a routine's HTTP trigger, but has no supported way to read a cloud session's state or replies from a terminal or a script ([anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450)).
 
 It uses only official surfaces: the `RemoteTrigger` tool built into Claude Code, the unmodified `claude` binary, and your own `git` and `gh`.
 It never reads, stores, or relays a token or credential of your Claude or GitHub account; it asks `claude auth status` which account is logged in, and stores only a hash of it.
@@ -34,7 +34,7 @@ Status: early development.
 
 | To | Claude Code alone | With kharos |
 |---|---|---|
-| Launch a cloud session from a session or a script | `claude --cloud "<task>"`, in an interactive terminal only: with `-p` it is refused | `/kharos:run "<instruction>"` in any Claude Code session, interactive or headless ([docs/scripts.md](docs/scripts.md#launch)) |
+| Launch a cloud session from a session or a script | `claude --cloud "<task>"`, in an interactive terminal only (with `-p` it is refused); or an HTTP POST to the fire endpoint of a routine that has an API trigger, one routine and one token per saved prompt, which returns the session link but no way to read the session | `/kharos:run "<instruction>"` in any Claude Code session, interactive or headless ([docs/scripts.md](docs/scripts.md#launch)) |
 | See the sessions you launched | The list on claude.ai/code; a local session cannot list them | `/kharos:list`, the ones waiting on you first |
 | Read what a session did | The session page; no supported way from a terminal or a script | `/kharos:log <id>` for the last lines, `/kharos:result <id>` for the final report, the branch and the pull request |
 | Be told when a session needs you or ends | Nothing in a terminal or a script, which cannot read the session | The follower's report in your Claude Code session, and the outputs you configure ([docs/outputs.md](docs/outputs.md)) |
@@ -42,7 +42,7 @@ Status: early development.
 | Know that a session waits on a permission prompt | The prompt on the session page | The follower reports it with the tool name; you answer it on the session page |
 | Send a message mid-run | `claude -p "<message>" --cloud <session-id>` | `/kharos:send <id> "<message>"` |
 
-The middle column is Claude Code 2.1.332 (`claude --help`) and what [anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450) reports, an open request for a headless start, read and stop of cloud sessions.
+The middle column is Claude Code 2.1.332 (`claude --help`), the [routines docs](https://code.claude.com/docs/en/routines), and what [anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450) reports, an open request for a headless start, read and stop of cloud sessions.
 A desktop notification, a file and a command go out from a follower process even with no Claude Code open; a Slack message with the default webhook option goes out only from inside a Claude Code session ([docs/outputs.md](docs/outputs.md#slack)).
 
 ## When to use something else
