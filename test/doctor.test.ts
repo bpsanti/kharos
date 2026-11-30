@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { CLOUD_PLAN_NAMES, CLOUD_PLANS } from '../src/account.ts';
 import { actionNames } from '../src/actions.ts';
 import { main, runHook } from '../src/cli.ts';
-import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
+import { accountChecks, formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { recordAccess } from '../src/repo.ts';
 import { saveEnvironments } from '../src/state.ts';
 import { captured, HEADS_EMPTY, HEADS_OK, sandbox, T0, writeConfig } from './helpers.ts';
@@ -38,6 +39,21 @@ test('doctor: a ready profile passes, with the Claude side still to be seen', ()
   assert.match(text, /demo: environment: env_01TESTENVIRONMENT \(used by 2/);
   assert.match(text, /Ready to launch; Claude's GitHub access is not confirmed yet for demo/);
   assert.doesNotMatch(formatChecks(checks), /^info/m, 'information lines show only with --verbose');
+});
+
+test('doctor: every plan that runs cloud sessions passes, and the warning and the README name the same plans', () => {
+  const planCheck = (subscriptionType: string) =>
+    accountChecks({ env: {} }, deps({ auth: () => ({ loggedIn: true, authMethod: 'claude.ai', subscriptionType, account: 'sha256:x' }) })).find((c) => c.name === 'plan');
+  for (const plan of CLOUD_PLANS) {
+    assert.equal(planCheck(plan)?.level, 'ok', plan);
+    assert.match(CLOUD_PLAN_NAMES, new RegExp(`\\b${plan}\\b`, 'i'), `the plan names include ${plan}`);
+  }
+  assert.equal(CLOUD_PLAN_NAMES.split(/, | or /).length, CLOUD_PLANS.length, 'the plan names list no other plan');
+  const free = planCheck('free');
+  assert.equal(free?.level, 'warn');
+  assert.equal(free?.detail, `subscription "free"; cloud sessions need ${CLOUD_PLAN_NAMES}`);
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  assert.ok(readme.includes(`on a ${CLOUD_PLAN_NAMES} plan`), 'the README requirements name the same plans');
 });
 
 test('doctor: the keys of the deadline and of the timed ends are named as ignored, and the configuration still loads', () => {

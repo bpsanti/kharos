@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import type { HookRules } from '../cloud/kharos-permission.mjs';
-import { readAuthStatus } from './account.ts';
+import { CLOUD_PLAN_NAMES, readAuthStatus } from './account.ts';
 import { autoModeRefusal } from './account-mode.ts';
 import { buildCreateBody, clean, gitBranch, MAX_INSTRUCTION_CHARS, sha256, sideBranchLines } from './body.ts';
 import { ConfigError, loadConfig, MAX_OPEN_TRADEOFF, otherAccount, pickProfile, repoSlug, type Config, type OutputConfig, type Profile } from './config.ts';
@@ -92,7 +92,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
     throw new LaunchError(['ANTHROPIC_API_KEY is set: it takes precedence over the claude.ai login, and cloud sessions need the login. Unset it and start Claude Code again.']);
   }
   if (!auth || !auth.loggedIn || auth.authMethod !== 'claude.ai' || !auth.account) {
-    throw new LaunchError(['Claude Code is not logged in with a claude.ai account (Pro, Max, Team or Enterprise). Run `claude auth login`, then /kharos:doctor.']);
+    throw new LaunchError([`Claude Code is not logged in with a claude.ai account (${CLOUD_PLAN_NAMES}). Run \`claude auth login\`, then /kharos:doctor.`]);
   }
   if (otherAccount(profile, auth.account)) {
     throw new LaunchError([

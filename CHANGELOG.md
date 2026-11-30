@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Messages that match what the code does
+
+- The plan warning of `/kharos:doctor` and the login refusal of a launch now name Ultra with Pro, Max, Team and Enterprise, the plans kharos already accepted.
+- The permission question of `/kharos:setup` no longer says that each launch asks for your approval when the account starts its sessions in auto mode; it says what the end of setup says, that launches need no approval prompt.
+
 ## 0.4.0
 
 A session now ends only when someone declares it, never at a time, so the deadline options are gone.

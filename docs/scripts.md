@@ -39,7 +39,7 @@ Choose how the script learns of a change:
 |---|---|
 | waits for the end | `kharos follow <id>`: one JSON line per change, until the session ends. It exits with 0 when the session ends or is closed, and 1 when reads kept failing |
 | waits for the next change | `kharos wait <id>`: one JSON line, after up to 9 minutes; pass its `key` back with `--since` |
-| goes on and is told | an output: a JSON-lines file, Slack, a desktop notification, or any command ([outputs.md](outputs.md)) |
+| goes on and is told | an output: a JSON-lines file, a desktop notification, or any command; Slack too, which with the default webhook option goes out only from a Claude Code session ([outputs.md](outputs.md#slack)) |
 | checks from cron or launchd | `kharos health`: exits with 1 when an open session has no live follower |
 
 `kharos follow <id> --detach` starts the loop as a process of its own.

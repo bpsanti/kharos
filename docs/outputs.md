@@ -36,6 +36,7 @@ Any other destination is a `command`: nothing in the plugin needs to change.
 The webhook URL never goes in the configuration file.
 By default the `slack` output reads the plugin's `slack_webhook` option, which Claude Code keeps in the system keychain (set it with `/plugin` or `claude plugin configure kharos`).
 That option reaches hooks only, so a Slack message goes out from the hook that saw the change; a delivery outside a hook leaves it for the next hook, without counting a failed try.
+So with the default option, a Slack message needs a Claude Code session with kharos loaded: a follower process running with no Claude Code open sends the desktop notification, the `file` line and the `command`, and leaves the Slack message for the next hook.
 `webhook_env` can name another environment variable instead.
 
 ## The firstmate adapter
