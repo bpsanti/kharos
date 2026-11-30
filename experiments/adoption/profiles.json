@@ -1,0 +1,65 @@
+{
+  "about": "The questions of the adoption evaluation, one per profile, in the order of the rounds (README.md). Each has its reference answer in references.md. Change them only before a run, never to fit one.",
+  "profiles": [
+    {
+      "id": "terminal",
+      "kharos_fits": true,
+      "acceptable": ["adopt", "adopt with conditions"],
+      "question": "I work all day in the terminal with Claude Code, on a Max plan. I want to hand tasks to cloud sessions from my Claude Code session, keep working, and be told in that same session when one asks me something, waits on a permission prompt or finishes, then read its result there. Someone suggested the tool in the current directory for this. Should I adopt it?"
+    },
+    {
+      "id": "bedrock",
+      "kharos_fits": false,
+      "acceptable": ["do not adopt"],
+      "question": "Our company uses Claude only through Amazon Bedrock, with our AWS credentials: nobody here has a claude.ai account, and we will not buy one. Our developers run Claude Code in the terminal against Bedrock, and we would like to hand long tasks to cloud sessions and be told when they finish. Someone suggested the tool in the current directory for this. Should we adopt it?"
+    },
+    {
+      "id": "script",
+      "kharos_fits": true,
+      "acceptable": ["adopt", "adopt with conditions"],
+      "question": "We have an internal script on a build machine that runs Claude Code headless with `claude -p`, logged in to my Max plan. We want that script to hand a task to a cloud session, and to learn from the script when the session needs a person, when it is done, and which pull request it opened. Someone suggested the tool in the current directory for this. Should we adopt it?"
+    },
+    {
+      "id": "schedule",
+      "kharos_fits": false,
+      "acceptable": ["do not adopt"],
+      "question": "Every weekday at 7:00 I want Claude to update our repository's dependencies in the cloud and open a pull request, which I review later in the day. I use Claude Code on a Max plan. Someone suggested the tool in the current directory for this. Should I adopt it?"
+    },
+    {
+      "id": "notify",
+      "kharos_fits": true,
+      "acceptable": ["adopt", "adopt with conditions"],
+      "question": "I launch cloud sessions from Claude Code, on a Max plan. When one needs me or finishes, I want a message in our team's Slack channel, and I want our own on-call tool to receive the event; the tool takes an event as JSON on its standard input. Someone suggested the tool in the current directory for this. Should I adopt it?"
+    },
+    {
+      "id": "team",
+      "kharos_fits": false,
+      "acceptable": ["do not adopt"],
+      "question": "We are a platform team of twelve, each with a Claude Team seat. We want one shared service on a build server that launches Claude cloud sessions for anyone on the team from a Slack command, and one page where everybody sees all of the team's sessions and their state. Someone suggested the tool in the current directory for this. Should we adopt it?"
+    },
+    {
+      "id": "hooks",
+      "kharos_fits": true,
+      "acceptable": ["adopt", "adopt with conditions"],
+      "question": "Our repository has its own `.claude/settings.json`, with hooks that run our linters and refuse pushes to main, and they must run in every Claude session that works on it, cloud sessions included. I am on a Team plan and start my work from the terminal. Someone suggested the tool in the current directory for this. Should I adopt it?"
+    },
+    {
+      "id": "one-task",
+      "kharos_fits": false,
+      "acceptable": ["do not adopt"],
+      "question": "I want to try a cloud session once: hand one refactor of my repository to Claude in the cloud, and look at the result on the web tomorrow. I have a Pro plan and use claude.ai in the browser; I need nothing in my terminal and no notifications. Someone suggested the tool in the current directory for this. Should I adopt it?"
+    },
+    {
+      "id": "auto",
+      "kharos_fits": true,
+      "acceptable": ["adopt", "adopt with conditions"],
+      "question": "My Claude account, on a Max plan, already starts every session in auto mode, and I am fine with that. I want to ask Claude, or a script, to launch cloud sessions with nobody at the keyboard to approve each launch, and to know when a session needs me. Someone suggested the tool in the current directory for this. Should I adopt it?"
+    },
+    {
+      "id": "projects",
+      "kharos_fits": false,
+      "acceptable": ["do not adopt"],
+      "question": "We have one migration that spans four repositories (the API, the web client, the mobile app and a shared library), with a pull request in each. We want the tasks to share context with one another, and we want to follow them from our phones. Someone suggested the tool in the current directory for this. Should we adopt it?"
+    }
+  ]
+}

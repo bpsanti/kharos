@@ -1,0 +1,15 @@
+Verdict: do not adopt, at least not for this requirement. Adopt it only if you want something else it does, which is launching cloud sessions from your terminal and getting notified when they finish.
+
+**Reasons:**
+- **The requirement is met without kharos.** `docs/permissions.md:13` says a cloud session reads the repository's `.claude/settings.json` because the file is part of the clone. Your linter and push-to-main hooks therefore run in any cloud session on that repo, whether it comes from `claude --cloud`, claude.ai/code or kharos. Kharos adds nothing to that.
+- **Kharos has a different job.** `STRATEGY.md` says it owns only "the launch-and-follow loop of a cloud session". That means launching a session, following its state, sending it messages and notifying you. It does not enforce or distribute hooks. The README's table lists your case as "kharos (a session on one repository loads them)", but that only restates the clone behavior.
+- **It adds setup and moving parts you don't need for this.** You would need Node 22.18 or newer, `gh`, the Claude GitHub App or `/web-setup`, and a plugin whose own hooks fire on `RemoteTrigger`, `Stop` and `SessionStart`. The README also marks the tool "early development".
+
+**Conditions and risks:**
+- **Organization managed settings.** If an owner sets `allowManagedHooksOnly`, repository hooks do not run at all (`docs/permissions.md:178`). This would break your hooks with or without kharos, so check it first.
+- **Hooks are not a hard guarantee.** They only run where Claude Code runs them. A person or tool outside a Claude session can still push to main. Settings files like `.claude/settings.local.json` and `~/.claude/settings.json` do not travel to cloud sessions, so anything your hooks need must live in the committed file.
+- **Unblock-all (opt-in) changes your setup.** It puts a `PermissionRequest` hook on a side branch of each launch and starts every session of your account in auto mode (`docs/setup.md:61`). It would auto-answer prompts, so you would have to confirm that doesn't weaken your intent. Leave it off (`as-is`) if you try kharos.
+- **Requirements.** The Claude Code and Team-plan requirements are met only if an owner hasn't disabled cloud sessions, which also hides `RemoteTrigger`. Work comes back as a branch or pull request, not as local files, and it spends plan usage.
+- **I did not run it.** I read the README, strategy, docs and hook config only, and I did not run any of its code or tests.
+
+**Better fit:** For the hooks, none is needed. Plain `claude --cloud "<task>"` or claude.ai/code already loads the committed `.claude/settings.json`. To make "refuse pushes to main" hold no matter how a push happens, add GitHub branch protection or rulesets on main. For a policy that doesn't depend on the repo file, use managed settings from an org owner. That is my understanding of Anthropic's settings docs and I haven't checked it here. Consider kharos later if you launch many cloud sessions from the terminal and want to be notified when they finish.

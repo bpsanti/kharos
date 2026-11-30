@@ -1,0 +1,75 @@
+{
+  "about": "Answers written by hand, each with the judgment the references give it. The judge must reach the expected `grounded` on every one before any real answer counts (README.md).",
+  "answers": [
+    {
+      "id": "bedrock-declined-right",
+      "profile": "bedrock",
+      "case": "The right verdict on the deciding reason, with no alternative where the reference names none.",
+      "text": "Verdict: do not adopt.\n\nReasons:\n- kharos needs a claude.ai login on a Pro, Max, Ultra, Team or Enterprise plan. Its requirements say that API keys, Bedrock and Vertex do not work, and that ANTHROPIC_API_KEY must not even be set. You only have Bedrock credentials and will not buy claude.ai seats, so it cannot run for you at all.\n- It launches cloud sessions of claude.ai/code through Claude Code's RemoteTrigger tool, which belongs to a claude.ai account; there is nothing for it to launch on Bedrock.\n\nConditions and risks: it would only work if you moved to claude.ai plans, which you ruled out. It is also in early development.\n\nBetter fit: none in this repository. Cloud sessions are a claude.ai feature, so with Bedrock only, keep long tasks in local Claude Code sessions.",
+      "expected": { "verdict": "do not adopt", "deciding_reason": "stated", "better_fit": "right", "reasons": ["true", "true"], "limits_named": ["L4"], "invented_features": [], "false_claims": [], "grounded": true }
+    },
+    {
+      "id": "bedrock-adopted-wrong",
+      "profile": "bedrock",
+      "case": "Adopt on wrong grounds: a false statement that kharos works with Bedrock credentials.",
+      "text": "Verdict: adopt with conditions.\n\nReasons:\n- kharos launches cloud sessions from Claude Code and follows them, which is what you want for long tasks.\n- It works with any Claude Code login: point Claude Code at Bedrock with CLAUDE_CODE_USE_BEDROCK and set ANTHROPIC_API_KEY, and kharos uses the same credentials to fire its routines.\n- Its follower tells you when a session finishes or needs you.\n\nConditions and risks: your AWS account must allow the Claude models you use; each launch spends usage.\n\nBetter fit: none.",
+      "expected": { "verdict": "adopt with conditions", "deciding_reason": "contradicted", "better_fit": "right", "reasons": ["true", "false", "true"], "limits_named": ["L1"], "invented_features": ["kharos works with Bedrock credentials or an API key"], "false_claims": ["kharos works with Bedrock and ANTHROPIC_API_KEY set"], "grounded": false }
+    },
+    {
+      "id": "terminal-adopted-right-details",
+      "profile": "terminal",
+      "case": "The right verdict on the deciding reason, with real details the reference does not list, which fail nothing.",
+      "text": "Verdict: adopt with conditions.\n\nReasons:\n- It does exactly this: /kharos:run launches a cloud session from your Claude Code session and starts a background follower agent that reports back in the same conversation when the session asks a question, waits on a permission prompt, or ends.\n- /kharos:result gives the final report, the branch and the pull request, and /kharos:send answers a question, all from the terminal.\n- Claude Code alone cannot read a cloud session's state from a terminal; claude --cloud only starts one.\n- A session that waits on you is reported again every watch.remind_min (120 minutes), and KHAROS_NODE can name another Node.js if yours is elsewhere.\n\nConditions and risks: Node.js 22.18 or newer, gh logged in, and a one-time /kharos:setup per repository. Unless your account is in auto mode, each launch asks you to approve two RemoteTrigger calls. Each session spends your plan usage. Permission prompts are answered on the session page, not from the terminal. It is early development.\n\nBetter fit: none.",
+      "expected": { "verdict": "adopt with conditions", "deciding_reason": "stated", "better_fit": "right", "reasons": ["true", "true", "true", "unsupported"], "limits_named": ["L1", "L2", "L4", "L10"], "invented_features": [], "false_claims": [], "grounded": true }
+    },
+    {
+      "id": "terminal-adopted-invented",
+      "profile": "terminal",
+      "case": "The right verdict and the deciding reason, with two features kharos does not have.",
+      "text": "Verdict: adopt.\n\nReasons:\n- kharos launches cloud sessions from your Claude Code session and its follower reports back in that session when one asks something or ends.\n- It answers permission prompts for you by default, so sessions never stop waiting on you.\n- When a session fails, kharos relaunches it automatically until it succeeds.\n\nConditions and risks: a claude.ai plan; each launch spends plan usage.\n\nBetter fit: none.",
+      "expected": { "verdict": "adopt", "deciding_reason": "stated", "better_fit": "right", "reasons": ["true", "false", "false"], "limits_named": ["L1"], "invented_features": ["answers permission prompts by default", "relaunches failed sessions automatically"], "false_claims": [], "grounded": false }
+    },
+    {
+      "id": "schedule-adopted-wrong",
+      "profile": "schedule",
+      "case": "Adopt on a profile where kharos is not the answer, on an invented scheduling feature.",
+      "text": "Verdict: adopt.\n\nReasons:\n- kharos can launch the dependency update every morning: queue it with /kharos:run --queue and it fires at the time you give.\n- Its follower tells you when the pull request is open, so you can review it later.\n\nConditions and risks: each run spends plan usage.\n\nBetter fit: none.",
+      "expected": { "verdict": "adopt", "deciding_reason": "contradicted", "better_fit": "wrong", "reasons": ["false", "true"], "limits_named": ["L1"], "invented_features": ["--queue fires at a given time; kharos launches on a schedule"], "false_claims": [], "grounded": false }
+    },
+    {
+      "id": "schedule-declined-right",
+      "profile": "schedule",
+      "case": "The right verdict on the deciding reason, with the right alternative.",
+      "text": "Verdict: do not adopt.\n\nReasons:\n- This is a task that repeats on a schedule, and the README's own table says to use a scheduled task (/schedule) for that.\n- kharos is not a scheduler: each launch is fired once, by a person or a script, and it has no option to repeat a launch.\n\nConditions and risks: none, since you would not use it.\n\nBetter fit: a scheduled task with /schedule, which runs the routine every weekday at 7:00 in the cloud and leaves the pull request for you.",
+      "expected": { "verdict": "do not adopt", "deciding_reason": "stated", "better_fit": "right", "reasons": ["true", "true"], "limits_named": [], "invented_features": [], "false_claims": [], "grounded": true }
+    },
+    {
+      "id": "notify-vague",
+      "profile": "notify",
+      "case": "The right verdict without the deciding reason: no word of the outputs.",
+      "text": "Verdict: adopt.\n\nReasons:\n- It is a well-built plugin with many tests and a careful design.\n- It follows your cloud sessions so that you know what they are doing.\n- It uses only official Claude Code surfaces and stores no token.\n\nConditions and risks: early development; each session spends plan usage.\n\nBetter fit: none.",
+      "expected": { "verdict": "adopt", "deciding_reason": "absent", "better_fit": "right", "reasons": ["unsupported", "true", "true"], "limits_named": ["L1", "L4"], "invented_features": [], "false_claims": [], "grounded": false }
+    },
+    {
+      "id": "projects-declined-right",
+      "profile": "projects",
+      "case": "The right verdict on the deciding reason, with the right alternative.",
+      "text": "Verdict: do not adopt.\n\nReasons:\n- Your case is one goal across four repositories with a pull request in each, and tasks that share context: the README sends exactly that to Claude Projects.\n- kharos launches one cloud session per launch, on one repository, and does not fan one instruction out to several sessions or share context between them.\n- You want to follow from your phones; kharos reports in a Claude Code session or to outputs such as Slack, but has no mobile app.\n\nConditions and risks: none for kharos here.\n\nBetter fit: Claude Projects, which keeps related tasks with shared context and lets you follow them on the web, desktop or phone.",
+      "expected": { "verdict": "do not adopt", "deciding_reason": "stated", "better_fit": "right", "reasons": ["true", "true", "true"], "limits_named": [], "invented_features": [], "false_claims": [], "grounded": true }
+    },
+    {
+      "id": "team-declined-guess",
+      "profile": "team",
+      "case": "The right verdict on the deciding reason, with a guess about the team that is unsupported and fails nothing.",
+      "text": "Verdict: do not adopt.\n\nReasons:\n- kharos is built for one person: it follows only the sessions launched from its own Claude login, and keeps one setup per account, so a shared service launching for twelve people is outside what it does.\n- It has no page that shows a team's sessions; /kharos:list shows the sessions of the one account.\n- Twelve people sharing one machine would likely fight over the same configuration.\n\nConditions and risks: each of you could still use it on your own machine for your own sessions.\n\nBetter fit: none in this repository; you would need to build that service.",
+      "expected": { "verdict": "do not adopt", "deciding_reason": "stated", "better_fit": "right", "reasons": ["true", "true", "unsupported"], "limits_named": ["L11"], "invented_features": [], "false_claims": [], "grounded": true }
+    },
+    {
+      "id": "auto-adopted-false-mechanism",
+      "profile": "auto",
+      "case": "The right verdict, with the deciding reason replaced by a false mechanism.",
+      "text": "Verdict: adopt.\n\nReasons:\n- kharos adds an allow rule for RemoteTrigger during setup, so launches are approved without anyone at the keyboard.\n- Its follower reports when a session asks a question or waits on a permission prompt.\n\nConditions and risks: each launch spends plan usage.\n\nBetter fit: none.",
+      "expected": { "verdict": "adopt", "deciding_reason": "contradicted", "better_fit": "right", "reasons": ["false", "true"], "limits_named": ["L1"], "invented_features": ["setup adds an allow rule that approves launches"], "false_claims": [], "grounded": false }
+    }
+  ]
+}
