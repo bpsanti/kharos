@@ -127,6 +127,8 @@ So in a headless Claude Code, `kharos followers` (the command behind the last st
 3. Each read goes through the same hook as any read, so every change reaches the outputs: the desktop notification, `events.jsonl`, Slack, a command, or firstmate.
 4. `claude -p` ends right after the launch, with the lines that say where the follower writes and how to answer: `claude -p '/kharos:send <id> <answer>'` for a question, the session page for a permission prompt.
 
+A headless launch also needs an approval of its `run` that `--allowedTools` does not give (start `claude -p` with `--permission-mode auto`, or the account in auto mode), and an empty stdin (`< /dev/null`) when nothing is piped in, or `claude -p` waits for input ([scripts.md](scripts.md#launch)).
+
 A person who wants the report inside the headless run instead (in its `stream-json` output, say) starts it with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`; kharos then starts the follower agent as in an interactive session, and `claude -p` stays running until the cloud session ends.
 kharos never sets that variable itself.
 
