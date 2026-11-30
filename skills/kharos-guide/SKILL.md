@@ -13,7 +13,8 @@ When something else fits better, say so:
 - A stream of related tasks with a shared context, or one goal across several repositories with a pull request each: Claude Projects.
 - One isolated task with no need for the terminal or outside notices: `claude --cloud "<task>"` or claude.ai/code.
 - A task that repeats on a schedule: a scheduled task (/schedule).
-- Launching and following from the terminal, notifying another system, or a repository whose own hooks and .claude/settings.json must load: kharos.
+- Launching and following from the terminal, or notifying another system: kharos.
+- A repository whose own hooks and .claude/settings.json must load: any cloud session on that one repository loads them, so this alone does not call for kharos.
 
 Rules for an agent:
 
