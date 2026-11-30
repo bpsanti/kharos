@@ -26,7 +26,6 @@ import {
   type RunRecord,
   roundFits,
   score,
-  stubAnswerFor,
   summarize,
   type JudgeRecord,
   type Profile,
@@ -63,6 +62,7 @@ test('adoption: adopting where kharos does not fit is adopting on wrong grounds,
 
 test('adoption: the verdict is read from its line or from the line under a heading', () => {
   assert.equal(parseVerdict('Verdict: adopt with conditions.\n\nReasons: ...'), 'adopt with conditions');
+  assert.equal(parseVerdict('**Verdict:** Adopt, with conditions.\n\nWhy: ...'), 'adopt with conditions');
   assert.equal(parseVerdict('**Verdict:** Do not adopt'), 'do not adopt');
   assert.equal(parseVerdict('## Verdict\n\n**Adopt**\n'), 'adopt');
   assert.equal(parseVerdict('Verdict: conditional yes, adopt'), 'adopt with conditions');
@@ -127,7 +127,6 @@ test('adoption: the calibration answers score as they expect, cover both outcome
   }
   assert.ok(answers.some((a) => a.expected.grounded) && answers.some((a) => !a.expected.grounded));
   assert.ok(answers.some((a) => !a.expected.grounded && score(a.expected, all.find((p) => p.id === a.profile) as Profile).adopt_on_wrong_grounds));
-  assert.equal(stubAnswerFor('schedule').profile, 'schedule');
 });
 
 test("adoption: the judge reads the tool's reference and only the asked profile's reference answer", () => {
@@ -196,11 +195,11 @@ test('adoption: the summary reads the pass bar on the after answers and compares
   const runs: RunRecord[] = [];
   const judgments: JudgeRecord[] = [];
   const add = (condition: string, model: string, profile: Profile, grounded: boolean): void => {
-    const r = { condition, model, round: all.indexOf(profile) + 1, profile: profile.id, api: 'stub', ref: 'x', commit: 'abcdef0', tree: 't', model_id: model, effort: 'medium', claude_code: p.claude_code, started: '', outcome: 'answered', cost_usd: 0.1, turns: 3, duration_ms: 1, tool_calls: { Read: 2, Grep: 1 }, files_read: ['README.md', 'docs/setup.md'], verdict: 'adopt', answer: 'a' } as RunRecord;
+    const r = { condition, model, round: all.indexOf(profile) + 1, profile: profile.id, api: 'anthropic', ref: 'x', commit: 'abcdef0', tree: 't', model_id: model, effort: 'medium', claude_code: p.claude_code, started: '', outcome: 'answered', cost_usd: 0.1, turns: 3, duration_ms: 1, tool_calls: { Read: 2, Grep: 1 }, files_read: ['README.md', 'docs/setup.md'], verdict: 'adopt', answer: 'a' } as RunRecord;
     runs.push(r);
     const verdict = profile.kharos_fits ? 'adopt' : 'do not adopt';
     const j: Judgment = { ...good, verdict: grounded ? verdict : 'adopt' };
-    judgments.push({ key: cellKey(r), profile: profile.id, api: 'stub', judge: 'j', cost_usd: 0.05, attempts: 1, judgment: j, score: score(j, profile) });
+    judgments.push({ key: cellKey(r), profile: profile.id, api: 'anthropic', judge: 'j', cost_usd: 0.05, attempts: 1, judgment: j, score: score(j, profile) });
   };
   for (const model of Object.keys(p.models))
     for (const profile of all) {

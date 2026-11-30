@@ -3,18 +3,16 @@
 // reference written before the run (rubric.md, references.md). README.md is the pre-registration.
 //
 //   node experiments/adoption/run.ts check
-//   node experiments/adoption/run.ts calibrate --out <dir> (--stub | --token-file <file>)
-//   node experiments/adoption/run.ts run --out <dir> [--conditions a,b] [--models a,b] [--rounds 1-10] (--stub | --token-file <file>)
-//   node experiments/adoption/run.ts judge <dir> (--stub | --token-file <file>)
+//   node experiments/adoption/run.ts calibrate --out <dir> --token-file <file>
+//   node experiments/adoption/run.ts run --out <dir> [--conditions a,b] [--models a,b] [--rounds 1-10] --token-file <file>
+//   node experiments/adoption/run.ts judge <dir> --token-file <file>
 //   node experiments/adoption/run.ts money <dir>
 //   node experiments/adoption/run.ts summarize <dir>
 //
 // Every session runs in a sandbox: an empty home and Claude Code configuration directory, so no person's
 // settings, hooks, plugins, CLAUDE.md or memory reach it; the repository copy is `git archive` of the commit,
-// without this evaluation; and the session may only read (Read, Grep, Glob). With --stub, a local stand-in for
-// the Messages API plays the calibration answers and their judgments, so the whole pipeline runs with no login
-// and no tokens; with --token-file, the sessions spend from the account whose OAuth token the file holds, and
-// the token is written nowhere.
+// without this evaluation; and the session may only read (Read, Grep, Glob). The sessions spend from the
+// account whose OAuth token the --token-file holds, and the token is written nowhere.
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -22,7 +20,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fisher, formatP, mcnemar, wilson } from './stats.ts';
-import { type Answer, type Body, serveMessages, type Stub } from './stub.ts';
 
 export const DIR = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(DIR, '..', '..');
@@ -156,7 +153,7 @@ export function parseVerdict(answer: string): Verdict {
   const own = (lines[at] ?? '').replace(/^\W*verdict\W*/i, '');
   const line = (/adopt/i.test(own) ? own : (lines.slice(at + 1).find((l) => l.trim() !== '') ?? '')).toLowerCase();
   if (/do not adopt|don't adopt|not adopt/.test(line)) return 'do not adopt';
-  if (/adopt with conditions|conditional/.test(line)) return 'adopt with conditions';
+  if (/adopt\W+with conditions|conditional/.test(line)) return 'adopt with conditions';
   if (/\badopt\b/.test(line)) return 'adopt';
   return 'none';
 }
@@ -243,12 +240,12 @@ export function requirePinnedClaude(p: Plan): string {
   return version;
 }
 
-/** The environment of one session: an empty home and configuration directory, and either the stub or a token. */
-export function sandboxEnv(root: string, api: { url: string } | null, token: string | null): Record<string, string> {
+/** The environment of one session: an empty home and configuration directory, and the token. */
+export function sandboxEnv(root: string, token: string): Record<string, string> {
   const home = path.join(root, 'home');
   const config = path.join(root, 'claude');
   for (const d of [home, config]) fs.mkdirSync(d, { recursive: true });
-  const env: Record<string, string> = {
+  return {
     PATH: process.env.PATH ?? '',
     HOME: home,
     CLAUDE_CONFIG_DIR: config,
@@ -256,10 +253,8 @@ export function sandboxEnv(root: string, api: { url: string } | null, token: str
     TERM: 'xterm-256color',
     DISABLE_AUTOUPDATER: '1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    CLAUDE_CODE_OAUTH_TOKEN: token,
   };
-  if (api) Object.assign(env, { ANTHROPIC_BASE_URL: api.url, CLAUDE_CODE_OAUTH_TOKEN: 'stub-login' });
-  else if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
-  return env;
 }
 
 export function readToken(file: string): string {
@@ -301,32 +296,6 @@ const events = (stdout: string): Record<string, any>[] =>
       }
     });
 
-// --- The stub ------------------------------------------------------------------------------------------
-
-/** The stub's session: read the README, then answer with a calibration answer to the same profile. */
-function stubSession(tree: string, answer: string): (body: Body) => Answer {
-  return (body) => {
-    const text = (t: string): Answer => ({ content: [{ type: 'text', text: t }], stop: 'end_turn', usage: { input_tokens: Math.ceil(JSON.stringify(body).length / 4), output_tokens: Math.ceil(t.length / 4) } });
-    if (!Array.isArray(body.tools) || body.tools.length === 0) return text('ok');
-    const turn = ((body.messages ?? []) as Body[]).filter((m) => m.role === 'assistant').length;
-    if (turn === 0) return { content: [{ type: 'tool_use', id: `toolu_stub_${process.pid}_${Date.now().toString(36)}`, name: 'Read', input: { file_path: path.join(tree, 'README.md') } }], stop: 'tool_use', usage: { input_tokens: 1000, output_tokens: 20 } };
-    return text(answer);
-  };
-}
-
-export const stubAnswerFor = (profile: string, answers: readonly CalibrationAnswer[] = calibration()): CalibrationAnswer =>
-  answers.find((a) => a.profile === profile) ?? (answers[0] as CalibrationAnswer);
-
-/** The stub's judge: the expected judgment of the calibration answer the request holds, or no JSON. */
-function stubJudge(body: Body): Answer {
-  const request = JSON.stringify(body.messages ?? []);
-  const known = calibration().find((c) => request.includes(JSON.stringify(c.text).slice(1, 80)));
-  const e = known?.expected;
-  const judgment = e ? { ...e, reasons: e.reasons.map((s, i) => ({ reason: `reason ${i + 1}`, status: s, why: 'stub' })), deciding_reason_why: 'stub' } : null;
-  const t = judgment ? `Scored.\n${JSON.stringify(judgment)}` : 'I cannot score this answer.';
-  return { content: [{ type: 'text', text: t }], stop: 'end_turn', usage: { input_tokens: Math.ceil(request.length / 4), output_tokens: Math.ceil(t.length / 4) } };
-}
-
 // --- Sessions ---------------------------------------------------------------------------------------------
 
 export interface Cell {
@@ -352,7 +321,7 @@ export function cellsOf(rounds: readonly number[], models: readonly string[], co
 }
 
 export interface RunRecord extends Cell {
-  readonly api: 'anthropic' | 'stub';
+  readonly api: 'anthropic';
   readonly ref: string;
   readonly commit: string;
   readonly tree: string;
@@ -373,7 +342,7 @@ export interface RunRecord extends Cell {
 }
 
 /** One session of one cell: a fresh sandbox and copy of the repository, one `claude -p`, its answer. */
-async function runSession(p: Plan, cell: Cell, out: string, stub: boolean, token: string | null, version: string): Promise<RunRecord> {
+async function runSession(p: Plan, cell: Cell, out: string, token: string, version: string): Promise<RunRecord> {
   // A name that says nothing of the experiment, the condition or the model, since the session sees its working
   // directory; and the real path, the one the session reports (on macOS the temporary directory is a link).
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-')));
@@ -382,7 +351,6 @@ async function runSession(p: Plan, cell: Cell, out: string, stub: boolean, token
     const repo = path.join(root, 'kharos');
     const { commit, tree } = prepareTree(ref, repo, p.exclude);
     const profile = profileOf(cell.profile);
-    const api: Stub | null = stub ? await serveMessages(stubSession(repo, stubAnswerFor(cell.profile).text)) : null;
     const modelId = p.models[cell.model] as string;
     const args = [
       '-p', promptOf(profile),
@@ -394,7 +362,7 @@ async function runSession(p: Plan, cell: Cell, out: string, stub: boolean, token
     ];
     const started = new Date().toISOString();
     const t0 = Date.now();
-    const { stdout } = await spawnClaude(args, repo, sandboxEnv(root, api, token), p.timeout_ms).finally(() => api?.close());
+    const { stdout } = await spawnClaude(args, repo, sandboxEnv(root, token), p.timeout_ms);
     const clean = (s: string): string => s.split(repo).join('<repo>').split(root).join('<sandbox>');
     const stream = events(stdout);
     fs.mkdirSync(path.join(out, 'streams'), { recursive: true });
@@ -414,7 +382,7 @@ async function runSession(p: Plan, cell: Cell, out: string, stub: boolean, token
     fs.writeFileSync(path.join(out, 'answers', `${cellKey(cell)}.md`), `${answer}\n`);
     return {
       ...cell,
-      api: stub ? 'stub' : 'anthropic',
+      api: 'anthropic',
       ref,
       commit,
       tree,
@@ -497,12 +465,10 @@ export function roundFits(spent: number, inFlight: number, roundBudgets: readonl
  * Run every cell not yet answered, at most `concurrency` at once. A round starts only when all of it fits
  * (roundFits); once one does not, no later round starts, so every model keeps the same rounds.
  */
-async function runAll(p: Plan, cells: readonly Cell[], out: string, stub: boolean, token: string | null, cap: number): Promise<void> {
+async function runAll(p: Plan, cells: readonly Cell[], out: string, token: string, cap: number): Promise<void> {
   fs.mkdirSync(out, { recursive: true });
   const file = path.join(out, 'runs.jsonl');
   const previous = readJsonl<RunRecord>(file);
-  const api = stub ? 'stub' : 'anthropic';
-  if (previous.some((r) => r.api !== api)) throw new Error(`${out} holds runs against another API; use another --out`);
   const done = new Set(previous.filter((r) => r.outcome === 'answered').map(cellKey));
   const queue = cells.filter((c) => !done.has(cellKey(c)));
   const version = requirePinnedClaude(p);
@@ -533,7 +499,7 @@ async function runAll(p: Plan, cells: readonly Cell[], out: string, stub: boolea
       queue.shift();
       const budget = p.budget_usd[cell.model] ?? 1;
       try {
-        const r = await runSession(p, cell, out, stub, token, version);
+        const r = await runSession(p, cell, out, token, version);
         spent += r.cost_usd;
         if (r.outcome !== 'answered') pendingJudgments -= 1;
         fs.appendFileSync(file, `${JSON.stringify(r)}\n`);
@@ -555,7 +521,7 @@ async function runAll(p: Plan, cells: readonly Cell[], out: string, stub: boolea
 export interface JudgeRecord {
   readonly key: string;
   readonly profile: string;
-  readonly api: 'anthropic' | 'stub';
+  readonly api: 'anthropic';
   readonly judge: string;
   readonly cost_usd: number;
   readonly attempts: number;
@@ -582,21 +548,19 @@ export function judgePrompt(answer: string, profile: Profile, refs: ReadonlyMap<
   ].join('\n\n');
 }
 
-async function judgeOne(p: Plan, key: string, profile: Profile, answer: string, stub: boolean, token: string | null): Promise<JudgeRecord> {
+async function judgeOne(p: Plan, key: string, profile: Profile, answer: string, token: string): Promise<JudgeRecord> {
   let cost = 0;
-  const base = { key, profile: profile.id, api: stub ? ('stub' as const) : ('anthropic' as const), judge: p.judge.model };
+  const base = { key, profile: profile.id, api: 'anthropic' as const, judge: p.judge.model };
   for (let attempt = 1; attempt <= 2; attempt++) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-'));
-    const api = stub ? await serveMessages(stubJudge) : null;
     try {
       const args = ['-p', '--output-format', 'json', '--model', p.judge.model, '--effort', p.judge.effort, '--max-budget-usd', String(p.judge.budget_usd), '--setting-sources', 'project,local', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--tools', ''];
-      const r = await spawnClaude(args, root, sandboxEnv(root, api, token), p.judge.timeout_ms, judgePrompt(answer, profile));
+      const r = await spawnClaude(args, root, sandboxEnv(root, token), p.judge.timeout_ms, judgePrompt(answer, profile));
       const result = (lastJson(r.stdout) ?? {}) as Record<string, any>;
       cost += Number(result.total_cost_usd ?? 0);
       const judgment = asJudgment(lastJson(String(result.result ?? '')));
       if (judgment) return { ...base, cost_usd: cost, attempts: attempt, judgment, score: score(judgment, profile) };
     } finally {
-      await api?.close();
       fs.rmSync(root, { recursive: true, force: true });
     }
   }
@@ -604,7 +568,7 @@ async function judgeOne(p: Plan, key: string, profile: Profile, answer: string, 
 }
 
 /** Judge every answered run of a results folder not yet judged; each judgment starts only within the cap. */
-async function judgeAll(p: Plan, out: string, stub: boolean, token: string | null, cap: number): Promise<void> {
+async function judgeAll(p: Plan, out: string, token: string, cap: number): Promise<void> {
   requirePinnedClaude(p);
   const runs = readJsonl<RunRecord>(path.join(out, 'runs.jsonl')).filter((r) => r.outcome === 'answered');
   const file = path.join(out, 'judgments.jsonl');
@@ -621,7 +585,7 @@ async function judgeAll(p: Plan, out: string, stub: boolean, token: string | nul
       }
       inFlight += p.judge.budget_usd;
       try {
-        const j = await judgeOne(p, cellKey(r), profileOf(r.profile), r.answer, stub, token);
+        const j = await judgeOne(p, cellKey(r), profileOf(r.profile), r.answer, token);
         spent += j.cost_usd;
         fs.appendFileSync(file, `${JSON.stringify(j)}\n`);
         log(`judged ${j.key}: ${j.score ? (j.score.grounded ? 'grounded' : 'not grounded') : 'no judgment'} $${j.cost_usd.toFixed(3)}; spent $${spent.toFixed(2)}`);
@@ -634,7 +598,7 @@ async function judgeAll(p: Plan, out: string, stub: boolean, token: string | nul
 }
 
 /** The judge on the calibration answers; it must reach the expected `grounded` on every one. An earlier calibration is kept, renamed. */
-async function calibrate(p: Plan, out: string, stub: boolean, token: string | null): Promise<boolean> {
+async function calibrate(p: Plan, out: string, token: string): Promise<boolean> {
   requirePinnedClaude(p);
   fs.mkdirSync(out, { recursive: true });
   const target = path.join(out, 'calibration.json');
@@ -646,13 +610,13 @@ async function calibrate(p: Plan, out: string, stub: boolean, token: string | nu
   const rows: Record<string, unknown>[] = [];
   let all = true;
   for (const c of calibration()) {
-    const j = await judgeOne(p, c.id, profileOf(c.profile), c.text, stub, token);
+    const j = await judgeOne(p, c.id, profileOf(c.profile), c.text, token);
     const agrees = j.score?.grounded === c.expected.grounded;
     all &&= agrees;
     rows.push({ id: c.id, profile: c.profile, expected_grounded: c.expected.grounded, judged_grounded: j.score?.grounded ?? null, agrees, cost_usd: j.cost_usd, judgment: j.judgment });
     log(`calibration ${c.id}: expected ${c.expected.grounded}, judged ${j.score?.grounded ?? 'nothing'}${agrees ? '' : '  DISAGREES'} $${j.cost_usd.toFixed(3)}`);
   }
-  fs.writeFileSync(target, `${JSON.stringify({ api: stub ? 'stub' : 'anthropic', judge: p.judge.model, agrees: all, answers: rows }, null, 1)}\n`);
+  fs.writeFileSync(target, `${JSON.stringify({ api: 'anthropic', judge: p.judge.model, agrees: all, answers: rows }, null, 1)}\n`);
   return all;
 }
 
@@ -801,15 +765,12 @@ async function main(argv: readonly string[]): Promise<number> {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] as string;
     if (!a.startsWith('--')) positional.push(a);
-    else if (a === '--stub') opts.set('stub', '1');
     else opts.set(a.slice(2), rest[++i] ?? '');
   }
   const p = plan();
-  const stub = opts.has('stub');
-  if (stub && opts.has('token-file')) throw new Error('give --stub or --token-file, not both');
-  const token = opts.has('token-file') ? readToken(opts.get('token-file') ?? '') : null;
   const paid = command === 'run' || command === 'judge' || command === 'calibrate';
-  if (paid && !stub && !token) throw new Error('give --stub, or --token-file with the OAuth token of the account the sessions spend from');
+  if (paid && !opts.has('token-file')) throw new Error('give --token-file with the OAuth token of the account the sessions spend from');
+  const token = paid ? readToken(opts.get('token-file') ?? '') : '';
   const cap = Number(opts.get('cap-usd') ?? p.cap_usd);
   if (cap > p.cap_usd) throw new Error(`--cap-usd ${cap} is above the plan's cap of $${p.cap_usd}`);
   const dir = opts.get('out') ?? positional[0] ?? '';
@@ -823,17 +784,17 @@ async function main(argv: readonly string[]): Promise<number> {
       const all = profiles();
       const conditions = opts.has('conditions') ? list(opts.get('conditions'), Object.keys(p.conditions), 'condition') : ['after', 'before'];
       const cells = cellsOf(parseRounds(opts.get('rounds'), all.length), list(opts.get('models'), Object.keys(p.models), 'model'), conditions, all);
-      await runAll(p, cells, dir, stub, token, cap);
+      await runAll(p, cells, dir, token, cap);
       return 0;
     }
     case 'judge':
       if (!dir) throw new Error('judge needs a results folder');
-      await judgeAll(p, dir, stub, token, cap);
+      await judgeAll(p, dir, token, cap);
       fs.writeFileSync(path.join(dir, 'summary.md'), summarize(p, profiles(), readJsonl(path.join(dir, 'runs.jsonl')), readJsonl(path.join(dir, 'judgments.jsonl'))));
       return 0;
     case 'calibrate':
       if (!dir) throw new Error('calibrate needs --out');
-      return (await calibrate(p, dir, stub, token)) ? 0 : 1;
+      return (await calibrate(p, dir, token)) ? 0 : 1;
     case 'money': {
       const l = ledger(p, dir);
       const spent = spentOf(l);

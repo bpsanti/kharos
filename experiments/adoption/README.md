@@ -130,7 +130,6 @@ node experiments/adoption/run.ts money <dir>
 node experiments/adoption/run.ts summarize <dir>
 ```
 
-`--stub` in place of `--token-file` runs every step against a local stand-in for the Messages API, with no login and no tokens: each session reads the README and answers with a calibration answer to its profile, and the judge answers with that answer's expected judgment, so the sandbox, the copy of the repository, the parsing, the scoring, the money guard and the summary are checked end to end.
 `npm test` checks the design files against one another, the scoring, the verdict parsing, the money guard and the summary without Claude Code (`test/adoption.test.ts`).
 
 ## Limits

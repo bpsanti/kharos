@@ -157,6 +157,7 @@ The answers and judgments here were searched for local paths, account names and 
 ## Files
 
 - `runs.jsonl`: one line per session, with its commit, model, profile, cost, turns, tools, files read, verdict and answer.
+  It records `adopt` for `before-41-opus-01-terminal`, whose verdict line reads "Adopt, with conditions.", because the runner's verdict parser then missed the comma; that answer's score uses the judge's reading, `adopt with conditions`.
 - `judgments.jsonl`: one line per judgment, with the judge's JSON and the score.
 - `answers/`: each answer as the session gave it, named `<condition>-<model>-<round>-<profile>.md`.
 - `calibration.json`: the judge on the ten calibration answers.
