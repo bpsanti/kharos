@@ -1,0 +1,18 @@
+**Verdict:** Adopt, with conditions.
+
+**Reasons:**
+- **It does both things you asked for.** It has a `slack` output that posts to an incoming webhook, and a `command` output that runs a program with no shell and passes the event as JSON on standard input (`docs/outputs.md:19-20`). That second one is exactly how your on-call tool takes input, so you write no glue code.
+- **Its event classes match what you want to hear about.** `needs_you` covers a question, a waiting permission prompt, a session that stopped without saying it was done, and a session nobody is following. `terminal` covers finished, failed and auto-closed. Set the filter to `["needs_you","terminal"]` on both outputs.
+- **Your plan is supported.** Max is on the requirements list (`README.md:85`). Nothing in Claude Code gives a terminal or script a way to read a cloud session's state. The README points to an open issue for that, so there is no built-in feature doing this job.
+- **Repeats are safe to handle.** Delivery is "at least once", and each event has an `id` your on-call tool can use to drop duplicates. Failed deliveries are retried up to 5 times, and `/kharos:list` shows events that never got through.
+
+**Conditions and risks:**
+- **You have to launch through kharos.** It only follows sessions it launched itself, with `/kharos:run` or by asking Claude to launch "with kharos". Sessions started with `claude --cloud`, claude.ai/code, or by a teammate's account are invisible to it (`STRATEGY.md:75`). If your team launches from several accounts, each one needs its own install.
+- **Slack is the catch.** By default the webhook URL sits in the keychain and is only available inside hooks. So when no Claude Code session with kharos is open, the Slack message waits until one is, while the `command` output still goes out right away (`docs/outputs.md:39`, `src/outputs/index.ts:97-100`). To get Slack messages when nothing is open, set `webhook_env` to an environment variable that the follower processes inherit. That moves the secret from the keychain into your environment. Alternatively, have the on-call tool post to Slack itself.
+- **Delays.** A change shows up up to about a minute late, because it reads every 15 to 60 seconds. Following continues only while a follower is alive: closing Claude Code stops the follower agents, and a new follower starts only at your next turn end or with `kharos follow <id> --detach`. Running `kharos health` from cron or launchd catches sessions nobody is following.
+- **Cost and manual cleanup.** Each read is a small Haiku `claude -p` call against your plan. Each launch creates a routine that you have to delete by hand. Unless your account starts sessions in auto mode, every launch asks you for two approvals.
+- **Maturity.** The README says "Status: early development". It works out a session's state by parsing logs whose format Anthropic doesn't document. If that format changes, sessions show as `invisible` rather than giving a wrong state, so expect some breakage across Claude Code updates.
+- **Your on-call tool must:** finish within the 10 s `timeout_s` (or you raise it), drop duplicates by `id`, and treat question and summary text as untrusted data written by the session.
+- **Leave "unblock all" off** (`as-is`). Turning it on puts every session on your account in auto mode and allows cloud permission prompts with nobody asked.
+
+**Better fit:** None for this case. Plain `claude --cloud`, claude.ai/code and Claude Projects have no way to send outside notifications, and kharos's own "when to use something else" table recommends it for exactly this: "notifying another system".

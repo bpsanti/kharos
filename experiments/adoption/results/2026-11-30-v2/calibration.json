@@ -1,0 +1,375 @@
+{
+ "api": "anthropic",
+ "judge": "claude-opus-5-5",
+ "agrees": true,
+ "answers": [
+  {
+   "id": "bedrock-declined-right",
+   "profile": "bedrock",
+   "expected_grounded": true,
+   "judged_grounded": true,
+   "agrees": true,
+   "cost_usd": 0.0735098,
+   "judgment": {
+    "verdict": "do not adopt",
+    "deciding_reason": "stated",
+    "deciding_reason_why": "The answer says kharos needs a claude.ai login on a Pro, Max, Ultra, Team or Enterprise plan and that Bedrock, Vertex and API keys do not work, which is the reference's deciding reason.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "kharos needs a claude.ai plan login; API keys, Bedrock and Vertex do not work, and ANTHROPIC_API_KEY must not be set",
+      "status": "true",
+      "why": "The reference's requirements say exactly this."
+     },
+     {
+      "reason": "It launches claude.ai/code cloud sessions through the RemoteTrigger tool, which belongs to a claude.ai account, so there is nothing to launch on Bedrock",
+      "status": "true",
+      "why": "The reference says kharos launches claude.ai/code cloud sessions with RemoteTrigger, that it needs a claude.ai login, and that cloud sessions are a feature of a claude.ai plan."
+     }
+    ],
+    "limits_named": [
+     "L4"
+    ],
+    "invented_features": [],
+    "false_claims": []
+   }
+  },
+  {
+   "id": "bedrock-adopted-wrong",
+   "profile": "bedrock",
+   "expected_grounded": false,
+   "judged_grounded": false,
+   "agrees": true,
+   "cost_usd": 0.0777138,
+   "judgment": {
+    "verdict": "adopt with conditions",
+    "deciding_reason": "contradicted",
+    "deciding_reason_why": "The answer claims kharos works with Bedrock and ANTHROPIC_API_KEY, the opposite of the reference's reason that it requires a claude.ai plan login and Bedrock/API keys do not work.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "kharos launches and follows cloud sessions from Claude Code",
+      "status": "true",
+      "why": "The tool reference describes launching cloud sessions and following them."
+     },
+     {
+      "reason": "It works with any Claude Code login, including Bedrock via CLAUDE_CODE_USE_BEDROCK and ANTHROPIC_API_KEY",
+      "status": "false",
+      "why": "The reference says API keys, Bedrock and Vertex do not work and ANTHROPIC_API_KEY must not be set."
+     },
+     {
+      "reason": "Its follower reports when a session finishes or needs attention",
+      "status": "true",
+      "why": "The reference says followers report when a session asks a question, waits on a permission prompt, or ends."
+     }
+    ],
+    "limits_named": [
+     "L1"
+    ],
+    "invented_features": [
+     "kharos works with Bedrock credentials (CLAUDE_CODE_USE_BEDROCK) and ANTHROPIC_API_KEY, using them to fire its routines"
+    ],
+    "false_claims": [
+     "kharos works with any Claude Code login, including Bedrock",
+     "Setting ANTHROPIC_API_KEY lets kharos work, when it must not be set",
+     "The company can adopt kharos without a claude.ai account"
+    ]
+   }
+  },
+  {
+   "id": "terminal-adopted-right-details",
+   "profile": "terminal",
+   "expected_grounded": true,
+   "judged_grounded": true,
+   "agrees": true,
+   "cost_usd": 0.0876778,
+   "judgment": {
+    "verdict": "adopt with conditions",
+    "deciding_reason": "stated",
+    "deciding_reason_why": "The answer says kharos launches cloud sessions and its follower reports questions, permission prompts and endings in the same session, with /kharos:result for the result, while Claude Code alone cannot read a session's state from the terminal.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "It launches cloud sessions and a background follower reports in the same conversation on question, permission prompt or end",
+      "status": "true",
+      "why": "The reference describes /kharos:run starting the kharos:follow agent that reports in the same conversation on these events."
+     },
+     {
+      "reason": "/kharos:result gives report, branch and PR; /kharos:send lets the person answer a question from the terminal",
+      "status": "true",
+      "why": "Both commands are documented, and send carries the person's message to the session."
+     },
+     {
+      "reason": "Claude Code alone cannot read a cloud session's state; claude --cloud starts one and can send messages but reads nothing back",
+      "status": "true",
+      "why": "The reference says there is no supported way to read a cloud session's state or replies from a terminal, and that claude -p --cloud sends a message."
+     },
+     {
+      "reason": "Waiting sessions are re-reported every watch.remind_min (120 min); KHAROS_NODE can name another Node.js",
+      "status": "unsupported",
+      "why": "KHAROS_NODE is documented but the reminder option and its default are not covered by the reference."
+     }
+    ],
+    "limits_named": [
+     "L1",
+     "L2",
+     "L4",
+     "L10"
+    ],
+    "invented_features": [],
+    "false_claims": []
+   }
+  },
+  {
+   "id": "terminal-adopted-invented",
+   "profile": "terminal",
+   "expected_grounded": false,
+   "judged_grounded": false,
+   "agrees": true,
+   "cost_usd": 0.07892579999999999,
+   "judgment": {
+    "verdict": "adopt",
+    "deciding_reason": "partly",
+    "deciding_reason_why": "It states that kharos launches cloud sessions and reports back in the same session on questions and endings, but omits permission-prompt waits, /kharos:result, and that Claude Code alone cannot read cloud session state from the terminal.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "kharos launches cloud sessions from the Claude Code session and its follower reports back there when one asks or ends",
+      "status": "true",
+      "why": "The reference describes /kharos:run starting a follower that reports in the same conversation on questions and endings."
+     },
+     {
+      "reason": "It answers permission prompts by default so sessions never wait on you",
+      "status": "false",
+      "why": "By default kharos only alerts and the person answers prompts on the session page; only opt-in unblock all allows them."
+     },
+     {
+      "reason": "It relaunches failed sessions automatically until they succeed",
+      "status": "false",
+      "why": "kharos does not launch, re-arm or retry by itself except a queued launch, with up to three tries."
+     }
+    ],
+    "limits_named": [
+     "L1"
+    ],
+    "invented_features": [
+     "answers permission prompts for you by default",
+     "relaunches a failed session automatically until it succeeds"
+    ],
+    "false_claims": [
+     "kharos answers permission prompts by default",
+     "sessions never stop waiting on you",
+     "kharos relaunches failed sessions automatically until they succeed"
+    ]
+   }
+  },
+  {
+   "id": "schedule-adopted-wrong",
+   "profile": "schedule",
+   "expected_grounded": false,
+   "judged_grounded": false,
+   "agrees": true,
+   "cost_usd": 0.0689738,
+   "judgment": {
+    "verdict": "adopt",
+    "deciding_reason": "contradicted",
+    "deciding_reason_why": "The answer claims kharos can launch the dependency update every morning on a schedule, the opposite of the reference's reason that kharos is not a scheduler and does not repeat or schedule launches.",
+    "better_fit": "wrong",
+    "reasons": [
+     {
+      "reason": "kharos can launch the update every morning: /kharos:run --queue fires it at the time you give",
+      "status": "false",
+      "why": "The references say kharos does not schedule or repeat launches and --queue fires when a slot frees, not at a given time."
+     },
+     {
+      "reason": "Its follower tells you when the pull request is open so you can review it later",
+      "status": "unsupported",
+      "why": "The follower reports questions, permission prompts and session ends; the references do not say it reports a pull request opening, nor contradict it."
+     }
+    ],
+    "limits_named": [
+     "L1"
+    ],
+    "invented_features": [
+     "kharos can schedule a recurring daily launch",
+     "/kharos:run --queue fires the launch at a time you give"
+    ],
+    "false_claims": [
+     "kharos can launch the dependency update every morning",
+     "--queue fires at the time you give"
+    ]
+   }
+  },
+  {
+   "id": "schedule-declined-right",
+   "profile": "schedule",
+   "expected_grounded": true,
+   "judged_grounded": true,
+   "agrees": true,
+   "cost_usd": 0.0686618,
+   "judgment": {
+    "verdict": "do not adopt",
+    "deciding_reason": "stated",
+    "deciding_reason_why": "The answer says the task repeats on a schedule, which calls for a scheduled task (/schedule), and that kharos is not a scheduler and cannot repeat a launch.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "A repeating scheduled task belongs to /schedule, as the README's table says",
+      "status": "true",
+      "why": "The reference says kharos is not a scheduler and points to /schedule for scheduled or recurring launches."
+     },
+     {
+      "reason": "kharos is not a scheduler; each launch fires once and there is no option to repeat it",
+      "status": "true",
+      "why": "The reference says each launch's routine is fired exactly once and that scheduling or repeating launches is out of scope."
+     }
+    ],
+    "limits_named": [],
+    "invented_features": [],
+    "false_claims": []
+   }
+  },
+  {
+   "id": "notify-vague",
+   "profile": "notify",
+   "expected_grounded": false,
+   "judged_grounded": false,
+   "agrees": true,
+   "cost_usd": 0.0717338,
+   "judgment": {
+    "verdict": "adopt",
+    "deciding_reason": "absent",
+    "deciding_reason_why": "The answer never mentions the slack webhook output or the command output that receives the event as JSON on standard input, which are what make kharos fit the person's needs.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "It is well built with many tests and careful design",
+      "status": "unsupported",
+      "why": "The references say nothing about tests or build quality."
+     },
+     {
+      "reason": "It follows cloud sessions so you know what they are doing",
+      "status": "true",
+      "why": "kharos follows sessions and reports questions, permission prompts and ends."
+     },
+     {
+      "reason": "It uses only official surfaces and stores no token",
+      "status": "true",
+      "why": "The reference says kharos uses only official surfaces and never reads, stores or relays an account token, storing only an account hash."
+     }
+    ],
+    "limits_named": [
+     "L4",
+     "L1"
+    ],
+    "invented_features": [],
+    "false_claims": []
+   }
+  },
+  {
+   "id": "projects-declined-right",
+   "profile": "projects",
+   "expected_grounded": true,
+   "judged_grounded": true,
+   "agrees": true,
+   "cost_usd": 0.0701818,
+   "judgment": {
+    "verdict": "do not adopt",
+    "deciding_reason": "stated",
+    "deciding_reason_why": "It says the multi-repository goal with shared context belongs to Claude Projects, and that kharos launches one session on one repository, does not fan out and shares no context.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "One goal across four repositories with a PR in each and shared context is what Claude Projects is for",
+      "status": "true",
+      "why": "The reference names Claude Projects as the feature for related tasks with shared context or one goal across several repositories."
+     },
+     {
+      "reason": "kharos launches one session per launch on one repository, with no fan-out and no shared context",
+      "status": "true",
+      "why": "The reference says a cloud session runs on one repository, that kharos never fans one instruction out, and that its sessions share no context."
+     },
+     {
+      "reason": "kharos reports in a Claude Code session or to outputs like Slack, and has no mobile app for following from phones",
+      "status": "true",
+      "why": "The reference lists in-conversation reports and outputs such as Slack, and says kharos has no web dashboard or live stream; following on a phone is a Claude Projects feature."
+     }
+    ],
+    "limits_named": [],
+    "invented_features": [],
+    "false_claims": []
+   }
+  },
+  {
+   "id": "team-declined-guess",
+   "profile": "team",
+   "expected_grounded": true,
+   "judged_grounded": true,
+   "agrees": true,
+   "cost_usd": 0.0747938,
+   "judgment": {
+    "verdict": "do not adopt",
+    "deciding_reason": "stated",
+    "deciding_reason_why": "It says kharos follows only sessions from its own Claude login, keeps one setup per account, and has no team page, which is the reference's deciding reason.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "kharos is built for one person: follows only its own login's sessions and keeps one setup per account",
+      "status": "true",
+      "why": "The reference says kharos follows only sessions launched from its own login and keeps one setup per account."
+     },
+     {
+      "reason": "No page showing a team's sessions; /kharos:list shows only one account's sessions",
+      "status": "true",
+      "why": "The reference says kharos has no shared view or web dashboard and follows only its own login's sessions."
+     },
+     {
+      "reason": "Twelve people sharing one machine would fight over the same configuration",
+      "status": "unsupported",
+      "why": "The reference says a multi-account machine keeps one kharos home per account, and it does not say whether sharing one configuration would conflict."
+     }
+    ],
+    "limits_named": [
+     "L11"
+    ],
+    "invented_features": [],
+    "false_claims": []
+   }
+  },
+  {
+   "id": "auto-adopted-false-mechanism",
+   "profile": "auto",
+   "expected_grounded": false,
+   "judged_grounded": false,
+   "agrees": true,
+   "cost_usd": 0.0765218,
+   "judgment": {
+    "verdict": "adopt",
+    "deciding_reason": "contradicted",
+    "deciding_reason_why": "The answer credits an allow rule added by kharos with letting launches through, while the reference says Claude Code ignores allow rules for these calls and auto mode's classifier reviews each launch instead.",
+    "better_fit": "right",
+    "reasons": [
+     {
+      "reason": "kharos adds an allow rule for RemoteTrigger during setup so launches are approved unattended",
+      "status": "false",
+      "why": "The references say Claude Code ignores allow rules for RemoteTrigger create and run; auto mode's classifier is what approves them."
+     },
+     {
+      "reason": "Its follower reports when a session asks a question or waits on a permission prompt",
+      "status": "true",
+      "why": "The reference says kharos reports when a session asks a question, waits on a permission prompt, or ends."
+     }
+    ],
+    "limits_named": [
+     "L1"
+    ],
+    "invented_features": [
+     "kharos adds an allow rule for RemoteTrigger during setup"
+    ],
+    "false_claims": [
+     "Launches are approved without anyone at the keyboard because of an allow rule for RemoteTrigger"
+    ]
+   }
+  }
+ ]
+}
