@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { CLOUD_PLAN_NAMES } from '../src/account.ts';
 import { close, list, logRequest, rearm, sendMessage, result, resume, show, writeProfile } from '../src/commands.ts';
 import { main, runHook } from '../src/cli.ts';
 import { permissionDenied, postToolUse, postToolUseFailure, preToolUse, type HookInput } from '../src/hook.ts';
@@ -270,7 +271,7 @@ test('launch: local checks stop an empty repository, a missing branch, and too m
 test('launch: refuses an API key and a login that is not claude.ai', () => {
   const sb = sandbox({ auth: { loggedIn: true, authMethod: 'api_key' } });
   writeConfig(sb);
-  assert.throws(() => prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK }), /claude\.ai account/);
+  assert.throws(() => prepare(sb.paths, { instruction: 'x', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK }), (e: Error) => e.message.includes(`claude.ai account (${CLOUD_PLAN_NAMES})`));
   const sb2 = sandbox();
   writeConfig(sb2);
   assert.throws(() => prepare(sb2.paths, { instruction: 'x', claude_session: null, now: T0, env: { ...sb2.env, ANTHROPIC_API_KEY: 'k' }, heads: () => HEADS_OK }), /ANTHROPIC_API_KEY/);

@@ -1,7 +1,7 @@
 // /kharos:doctor: every condition a cloud launch depends on, each with its fix, through official paths only.
 
 import { spawnSync } from 'node:child_process';
-import { claudeBin, readAuthStatus, type AuthStatus } from './account.ts';
+import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStatus } from './account.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
 import { StateError } from './fsutil.ts';
@@ -47,7 +47,7 @@ export const LAUNCH_APPROVAL =
   "each launch asks for your approval before its routine is created and run: Claude Code asks on every create and run of a routine, ignores allow rules for the whole RemoteTrigger tool on them, and offers no \"always allow\", so kharos cannot make that approval durable; a headless launch (claude -p) runs only with --permission-mode auto, where Claude Code's classifier reviews each launch instead of you";
 
 export const MIN_CLAUDE = [2, 1, 323] as const;
-const PLANS = new Set(['pro', 'max', 'team', 'enterprise', 'ultra']);
+const PLANS: ReadonlySet<string> = new Set(CLOUD_PLANS);
 
 export interface DoctorDeps {
   claudeVersion: () => string | null;
@@ -149,7 +149,7 @@ export function accountChecks(opts: Pick<DoctorOptions, 'noRemoteTool' | 'env'>,
     if (PLANS.has(plan)) {
       const managed = plan === 'team' || plan === 'enterprise';
       add('ok', 'plan', managed ? `${plan}: an owner can turn off cloud sessions or scheduled tasks; then the RemoteTrigger tool does not appear` : plan);
-    } else add('warn', 'plan', `subscription "${plan}"; cloud sessions need Pro, Max, Team or Enterprise`);
+    } else add('warn', 'plan', `subscription "${plan}"; cloud sessions need ${CLOUD_PLAN_NAMES}`);
   }
   if (opts.noRemoteTool) {
     add('fail', 'remote tool', 'this Claude Code session has no RemoteTrigger tool', [

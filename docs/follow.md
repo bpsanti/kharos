@@ -124,7 +124,7 @@ So in a headless Claude Code, `kharos followers` (the command behind the last st
    When the last try fails too, the process sends a `session.unfollowed` event (`needs_you`) to the outputs, since nobody reads its log, and exits.
    That notice stays open on the session, so the next follower that reads it running again sends `session.back`.
    It writes one JSON line per change to `logs/<id>.follower.log` in the state folder, the same line as `kharos wait`, and holds the follower lease, so `kharos list` and `kharos health` count it as following.
-3. Each read goes through the same hook as any read, so every change reaches the outputs: the desktop notification, `events.jsonl`, Slack, a command, or firstmate.
+3. Each read goes through the same hook as any read, so every change reaches the outputs: the desktop notification, `events.jsonl`, a command, or firstmate; a Slack message with the default webhook option may wait for the next hook of a Claude Code session ([outputs.md](outputs.md#slack)).
 4. `claude -p` ends right after the launch, with the lines that say where the follower writes and how to answer: `claude -p '/kharos:send <id> <answer>'` for a question, the session page for a permission prompt.
 
 A headless launch also needs an approval of its `run` that `--allowedTools` does not give (start `claude -p` with `--permission-mode auto`, or the account in auto mode), and an empty stdin (`< /dev/null`) when nothing is piped in, or `claude -p` waits for input ([scripts.md](scripts.md#launch)).

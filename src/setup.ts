@@ -138,6 +138,8 @@ export type Next =
       options: PermissionOption[];
       /** The modes to offer for the repository; empty when that choice is made already. */
       offer: PermissionChoice[];
+      /** How a launch gets past its approval prompt on this account: the classifier in auto mode, otherwise the person. */
+      approval: string;
       /** What unblock-all frees and its token, the preview of that option; null when it is not offered. `noOrgSettings` is the token of the same change with the statement that this account has no organization settings, offered while there is no copy of them. */
       unblockAll: { text: string; token: string | null; noOrgSettings: string | null } | null;
     }
@@ -447,7 +449,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const accountPart = ua.parts.find((p) => p.id === 'account');
   const willAuto = unblockNow && !!input.unblockExpect && !accountPart?.unavailable;
   const launches = acctAuto
-    ? `this account starts its sessions in auto mode, so launches need no approval prompt, ${ACCOUNT_AUTO_CAVEAT}`
+    ? ACCOUNT_AUTO_LAUNCHES
     : willAuto
       ? 'this account starts its sessions in auto mode once the confirmed change is written'
       : 'each launch asks for your approval (headless: claude -p --permission-mode auto)';
@@ -459,7 +461,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     add('choose', `${options.filter((o) => o.unavailable === null).length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
     const unblockAll =
       (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
-    permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offer(options), unblockAll };
+    permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offer(options), approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll };
   }
 
   // The cap on open sessions, kharos's own: asked once per account, with the next question that is asked anyway.
@@ -545,7 +547,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     `Ready: profile ${name}${isDefault ? ' (default)' : ''} launches on ${where} in ${env.name ? `"${env.name}"` : env.id}.`,
     confirmed ? `GitHub: Claude reaches ${slug}.` : `GitHub: not confirmed for ${slug} yet; the first launch checks it before any session starts, at no cost.`,
     `Commits: authored as Claude <noreply@anthropic.com> unless ${envLabel} sets GIT_AUTHOR_* and GIT_COMMITTER_* (on claude.ai/code: the environment's settings, Environment variables).`,
-    `Permissions: ${choice ? CHOICE_TEXT[choice] : 'not chosen'}${choice === 'unblock-all' ? ` (now ${describeUnblockAll(readUnblockAll(paths, input.env, policy).parts).text})` : ''}; ${accountAutoNow(input.env) ? `this account starts its sessions in auto mode, so launches need no approval prompt, ${ACCOUNT_AUTO_CAVEAT}` : launches}.`,
+    `Permissions: ${choice ? CHOICE_TEXT[choice] : 'not chosen'}${choice === 'unblock-all' ? ` (now ${describeUnblockAll(readUnblockAll(paths, input.env, policy).parts).text})` : ''}; ${accountAutoNow(input.env) ? ACCOUNT_AUTO_LAUNCHES : launches}.`,
     ...(input.confirmed && script?.status === 'unreadable'
       ? [`Setup script: ${SETUP_SCRIPT_PATH} could not be read (${clean(script.error, 120)}), so /kharos:doctor will ask you to paste it again, and to confirm once it can read it.`]
       : open.length
@@ -560,6 +562,9 @@ function accountAutoNow(env: NodeJS.ProcessEnv): boolean {
   const a = readAccountMode(env);
   return !('error' in a) && a.mode === 'auto';
 }
+
+/** What a launch needs on an account whose sessions start in auto mode: no approval prompt, as long as the folder does not set another mode. */
+const ACCOUNT_AUTO_LAUNCHES = `this account starts its sessions in auto mode, so launches need no approval prompt, ${ACCOUNT_AUTO_CAVEAT}`;
 
 export class SetupError extends Error {}
 
@@ -599,7 +604,7 @@ export function formatSetup(r: SetupResult): string {
       lines.push(`      does: ${o.does}`, `      trade-off: ${o.tradeoff}`);
       if (o.note && !o.unavailable) lines.push(`      note: ${o.note}`);
     }
-    lines.push(`Launch approval: ${LAUNCH_APPROVAL}.`);
+    lines.push(`Launch approval: ${n.approval}.`);
     if (n.offer.length) lines.push(`To offer in the question, recommended first: ${n.offer.join(', ')}.`);
     if (n.unblockAll) {
       const { token, noOrgSettings } = n.unblockAll;

@@ -367,6 +367,30 @@ test('setup: a repository with a setup script asks once whether the environment 
   if (n.next.kind === 'env-assist') assert.match(n.next.action, /kharos env-guide --repo example\/demo --copy --open/);
 });
 
+test('setup: the permission question says a launch asks for approval only when the account does not start its sessions in auto mode', () => {
+  const sb = sandbox();
+  const conf = path.join(sb.dir, 'claude-config');
+  fs.mkdirSync(conf);
+  const settingsFile = path.join(conf, 'settings.json');
+  const ask = () => runSetup(sb.paths, input(sb, { env: { ...sb.env, CLAUDE_CONFIG_DIR: conf }, environment: 'demo' }), deps());
+
+  fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { defaultMode: 'acceptEdits' } }) + '\n');
+  const manual = ask();
+  if (manual.next.kind !== 'ask-permissions') return assert.fail(`expected the permission question, got ${manual.next.kind}`);
+  assert.match(formatSetup(manual), /^Launch approval: each launch asks for your approval before its routine is created and run/m);
+
+  fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { defaultMode: 'auto' } }) + '\n');
+  const auto = ask();
+  if (auto.next.kind !== 'ask-permissions') return assert.fail(`expected the permission question, got ${auto.next.kind}`);
+  const text = formatSetup(auto);
+  assert.match(text, /^Launch approval: this account starts its sessions in auto mode, so launches need no approval prompt, unless the folder you launch from sets another permissions\.defaultMode/m);
+  assert.doesNotMatch(text, /each launch asks for your approval/, 'the question does not contradict the end of setup');
+
+  const done = runSetup(sb.paths, input(sb, { env: { ...sb.env, CLAUDE_CONFIG_DIR: conf }, environment: 'demo', permissions: 'as-is' }), deps());
+  if (done.next.kind !== 'ready') return assert.fail(`expected ready, got ${done.next.kind}`);
+  assert.match(done.next.summary.join('\n'), /this account starts its sessions in auto mode, so launches need no approval prompt/);
+});
+
 test('setup: unblock all is one option with one confirmation; it frees all three parts, and its own undo takes them back', () => {
   const sb = sandbox();
   const conf = path.join(sb.dir, 'claude-config');

@@ -13,6 +13,12 @@ export interface AuthStatus {
   email?: string | null;
 }
 
+/** The `subscriptionType` values of `claude auth status` whose accounts can run cloud sessions, in the order the plans are named. */
+export const CLOUD_PLANS = ['pro', 'max', 'ultra', 'team', 'enterprise'] as const;
+
+/** The same plans as a person reads them; a test keeps it naming every plan of CLOUD_PLANS. */
+export const CLOUD_PLAN_NAMES = 'Pro, Max, Ultra, Team or Enterprise';
+
 export function claudeBin(env: NodeJS.ProcessEnv = process.env): string {
   return env.KHAROS_CLAUDE_BIN || 'claude';
 }

@@ -66,7 +66,7 @@ In that same direction, and only when a profile opts in (off by default), the nu
 The core knows no orchestrator; firstmate is one adapter among the outputs.
 Any other destination is a `command` output, so a new destination needs no change to the core.
 An output writes only where its configuration or launch points it, and never guesses a destination.
-kharos installs straight from its repository: TypeScript that Node runs directly, with no build step and no runtime dependency.
+Installed from its repository, kharos is TypeScript that Node runs directly, with no build step; the npm package ships a compiled copy, because Node does not strip types inside `node_modules`; neither has a runtime dependency.
 
 ### Scope
 

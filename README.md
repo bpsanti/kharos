@@ -11,22 +11,60 @@
 **Your agents, on the other shore.**
 
 `kharos` is a plugin for Claude Code.
-It launches cloud sessions of Claude Code (claude.ai/code) from any terminal session, follows their progress, sends them messages mid-run, and tells you when one needs you, is stuck, or is done.
+It launches cloud sessions of Claude Code (claude.ai/code) from any Claude Code session, follows their progress, sends them messages mid-run, and tells you when one needs you, is stuck, or is done.
 You drive a cloud session much like a local background subagent: launch it, keep working, and its follower reports back when the session asks something, waits on a permission prompt, or ends.
+Use it when a session or a script has to hand work to the cloud and hear back: Claude Code starts a cloud session with `claude --cloud "<task>"` in an interactive terminal or through a routine's HTTP trigger, but has no supported way to read a cloud session's state or replies from a terminal or a script ([anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450)).
 
 It uses only official surfaces: the `RemoteTrigger` tool built into Claude Code, the unmodified `claude` binary, and your own `git` and `gh`.
-It never reads, stores, or relays a token or credential; it asks `claude auth status` which account is logged in, and stores only a hash of it.
+It never reads, stores, or relays a token or credential of your Claude or GitHub account; it asks `claude auth status` which account is logged in, and stores only a hash of it.
+The one secret it reads is the Slack webhook URL, when you set one for the Slack output, and it uses that URL only to post to the webhook ([docs/outputs.md](docs/outputs.md#slack)).
 
 Status: early development.
+
+## Ask Claude in plain words
+
+Once a repository is set up ([Quickstart](#quickstart)), ask Claude Code for a cloud session as you would for any task, and say in the request that it may launch one:
+
+```
+Launch a cloud session with kharos to fix the failing test in src/parse.test.ts and open a pull request.
+```
+
+Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch only when your instructions explicitly authorize it, since each launch spends plan usage.
+It then follows the steps of `/kharos:run` itself: it prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
+The follower reports back in the same conversation when the session asks something, waits on a permission prompt, or ends.
+The [commands](#commands) do the same step by step, and only you can type them.
+
+## Best in auto mode
+
+kharos works best when the account starts its sessions in auto mode.
+Claude Code's classifier then reviews each launch's `create` and `run` instead of asking you, so a launch from a request or a script goes through with nobody at the keyboard, unless the classifier blocks it ([launch approval](docs/setup.md#launch-approval)).
+Outside auto mode, each launch asks you for two approvals, the `create` and the `run`, and Claude Code offers no "always allow" for them.
+Unblock all (`/kharos:permissions`, or the `unblock-all` mode of `/kharos:setup`) turns auto mode on for the account together with the cloud side: a permission hook on each launch's side branch allows the prompts inside cloud sessions, so they do not stop to wait for you ([unblock all](docs/permissions.md#unblock-all)).
+The trade-off is that every session of the account then starts in auto mode, not only launches, and prompts in cloud sessions are allowed with no person asked; `/kharos:permissions off` takes it back.
 
 ## Where to start
 
 | You are | Start at |
 |---|---|
-| Deciding whether kharos fits | [When to use something else](#when-to-use-something-else), then [Requirements](#requirements) |
+| Deciding whether kharos fits | [What kharos adds](#what-kharos-adds) and [When to use something else](#when-to-use-something-else), then [Requirements](#requirements) |
 | Setting it up for the first time | [Quickstart](#quickstart), from nothing to a finished session |
-| Using it every day | [Commands](#commands) and [docs/commands.md](docs/commands.md) |
+| Using it every day | [Ask Claude in plain words](#ask-claude-in-plain-words), [Commands](#commands) and [docs/commands.md](docs/commands.md) |
 | Calling it from a script or an orchestrator | [docs/scripts.md](docs/scripts.md) |
+
+## What kharos adds
+
+| To | Claude Code alone | With kharos |
+|---|---|---|
+| Launch a cloud session from a session or a script | `claude --cloud "<task>"`, in an interactive terminal only (with `-p` it is refused); or an HTTP POST to the fire endpoint of a routine that has an API trigger, one routine and one token per saved prompt, which returns the session link but no way to read the session | `/kharos:run "<instruction>"` in any Claude Code session, interactive or headless ([docs/scripts.md](docs/scripts.md#launch)) |
+| See the sessions you launched | The list on claude.ai/code; a local session cannot list them | `/kharos:list`, the ones waiting on you first |
+| Read what a session did | The session page; no supported way from a terminal or a script | `/kharos:log <id>` for the last lines, `/kharos:result <id>` for the final report, the branch and the pull request |
+| Be told when a session needs you or ends | Nothing in a terminal or a script, which cannot read the session | The follower's report in your Claude Code session, and the outputs you configure ([docs/outputs.md](docs/outputs.md)) |
+| Wait for a free slot instead of starting now | No such option | `/kharos:run --queue "<instruction>"` fires when one of the `watch.max_open` slots frees ([docs/launch.md](docs/launch.md#queued-launches)) |
+| Know that a session waits on a permission prompt | The prompt on the session page | The follower reports it with the tool name; you answer it on the session page |
+| Send a message mid-run | `claude -p "<message>" --cloud <session-id>` | `/kharos:send <id> "<message>"` |
+
+The middle column is Claude Code 2.1.332 (`claude --help`), the [routines docs](https://code.claude.com/docs/en/routines), and what [anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450) reports, an open request for a headless start, read and stop of cloud sessions.
+A desktop notification, a file and a command go out from a follower process even with no Claude Code open; a Slack message with the default webhook option goes out only from inside a Claude Code session ([docs/outputs.md](docs/outputs.md#slack)).
 
 ## When to use something else
 
@@ -58,7 +96,8 @@ A cloud session spends your plan usage like any other session, and its work come
 
 ## Quickstart
 
-From nothing to one finished session, in about 10 minutes.
+From nothing to one finished session.
+Two timed runs of it took about 6 and 8 minutes, on an account that already had GitHub connected, a cloud environment, and its sessions in auto mode; a new account, which also connects GitHub, creates an environment and approves each launch, has not been timed.
 Setup is done once per Claude account and repository.
 
 ### 1. Install the plugin
@@ -122,10 +161,10 @@ Give the session one small task that ends by pushing a branch:
 
 kharos lists the permission prompts the session is likely to hit, prepares the launch, and creates and fires it.
 If it suggests rules for those prompts, it asks whether to launch now or stop to free them first; launch now.
-Unless the account starts its sessions in auto mode, Claude Code asks you to approve three calls; approve them:
-
-- the `RemoteTrigger` `create` and the `RemoteTrigger` `run`, for every launch; see [launch approval](docs/setup.md#launch-approval);
-- the first `kharos wait` of the follower, which you can allow for the session.
+A launch makes two `RemoteTrigger` calls: `create`, for the routine kharos prepared, and `run`, which starts the session.
+Claude Code asks before each create and run of a routine, and offers no "always allow" for them ([launch approval](docs/setup.md#launch-approval)), so unless the account starts its sessions in auto mode, expect to approve both at every launch.
+The follower then runs `kharos wait` as a Bash command, which Claude Code may also ask you to approve.
+The timed runs of this quickstart were on an account in auto mode, so these prompts come from how Claude Code treats those calls, not from a run that showed them.
 
 The launch prints a session id such as `k-0001`, its link, and one line saying that the follower is running.
 You can go on working: the follower reports when the session asks something, waits on a permission prompt, or ends.
