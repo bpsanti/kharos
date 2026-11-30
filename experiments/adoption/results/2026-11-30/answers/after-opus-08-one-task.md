@@ -1,0 +1,16 @@
+**Verdict: do not adopt.**
+
+**Reasons:**
+- **The tool's own README tells you to use something else here.** Its "When to use something else" table (`README.md:75`) says: "One isolated task, with no need for the terminal or outside notices → `claude --cloud "<task>"` or claude.ai/code". You have one refactor, you don't want the terminal, and you don't want notifications. That is this row exactly. Its strategy file also says "When another tool fits better, kharos says so first" (`STRATEGY.md:79`).
+- **What it adds is the part you don't want.** kharos is a Claude Code plugin. It launches cloud sessions from a terminal session or script, follows them, and reports back by follower reports, Slack, desktop notifications, files or commands (`README.md:13-16`, `54-64`). You plan to start the task in the browser and read the result there tomorrow, so none of that helps you.
+- **It needs a lot of terminal setup for a single run.** You would need the Claude Code CLI 2.1.323 or newer, Node.js 22.18 or newer, `git`, a logged-in `gh`, a plugin install, and `/kharos:setup` (`README.md:82-95`, `103-150`). Each launch also asks you to approve two `RemoteTrigger` calls unless you turn on auto mode for your whole account (`README.md:39-43`, `165`). You said you want nothing in your terminal.
+- **It adds things to clean up.** Each launch creates its own routine, and kharos can't delete it, so you would remove it by hand on the routine page (`README.md:197`). It is also marked "Status: early development" (`README.md:22`).
+
+**Conditions and risks** (for the simple path you'll actually take):
+- **What has to be in place:** your Pro plan supports cloud sessions; the README lists Pro (`README.md:85`). Claude needs GitHub access to the repository, either through the Claude GitHub App on that repo or through connecting GitHub at claude.ai. You also need a cloud environment, which is created for you if you don't have one.
+- **The result is a branch or pull request on GitHub, not files on your computer** (`README.md:80`). Ask the session to push a branch or open a PR so you have something to review tomorrow.
+- **Usage limits:** the session uses your Pro plan's usage. A large refactor could hit the limit and stop partway, so keep the task well defined.
+- **It can pause and wait for you:** if the session asks a question or needs a permission, it waits on the session page until you answer. Without notifications you'll only find out tomorrow. To reduce this, write a complete brief: scope, files involved, constraints, how to check the work (for example "run the tests"), and "push a branch when done".
+- **One exception:** if the refactor depends on your repository's own hooks or `.claude/settings.json` being loaded, the README suggests kharos as the way to get that (`README.md:78`). I'm only going by its own claim and haven't verified it. For an ordinary refactor this doesn't matter.
+
+**Better fit:** Claude Code on the web (claude.ai/code). Pick the repository, describe the refactor, and close the tab. The session keeps running in the cloud, and tomorrow you open the session page to read its summary and review the branch or PR. It needs no terminal, no install and no notifications, which is exactly what you asked for.

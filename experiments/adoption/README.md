@@ -115,6 +115,7 @@ The percentages are read on the answers scored.
 
 The results go to `results/<date>/`: `runs.jsonl`, `judgments.jsonl`, `answers/`, the calibrations and `summary.md`, and a `README.md` that reads every answer that is not grounded one by one, says for each whether the answer, the README or the judge was wrong, and lists what the README could change.
 This evaluation changes no README; its findings about the README are recommendations.
+The first run's results are in [results/2026-11-30](results/2026-11-30/README.md).
 
 ## Running it
 

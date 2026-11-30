@@ -1,0 +1,16 @@
+Verdict: do not adopt.
+
+Reasons:
+- kharos is built for one person on one claude.ai login. `STRATEGY.md` says it "is not a team service: kharos follows only sessions launched from its own login," and it lists "a team service, or a dashboard" among the changes it should resist. Your request is a shared Slack-triggered launcher and a team-wide dashboard, so it works against the tool's stated design.
+- Your twelve people each have their own Team seat. kharos follows only sessions launched from the login on the machine where it runs. A build-server install would either hold one login and see only that account's sessions, or hold twelve logins, which the docs don't cover and which would put twelve credentials on one shared machine. The docs say a machine serving several accounts needs one kharos home per account.
+- The launch flow needs a person at the keyboard unless the account is in auto mode. Each `RemoteTrigger` create and run asks for approval, and "always allow" is not offered. The non-prompting path is "unblock all," which sets `permissions.defaultMode: "auto"` for the whole account and lets a hook allow permission prompts in cloud sessions without anyone being asked. On a shared server that means every session on that account, and every colleague who uses it, runs without prompts. That is a security decision for the whole team, not a convenience.
+- Slack is not a command interface. The only Slack support is an outgoing webhook, and by default it posts only from inside a Claude Code session. kharos has no inbound Slack command.
+- The project says it is "early development," and its `Status` is not a basis for a team's production service.
+
+Conditions and risks:
+- If you still wanted to use it, each person would need their own kharos install on their own machine with their own login. That removes the shared build server and the shared page. Each person would see only their own sessions.
+- With a shared service, the classifier, the permission hook, and the auto-mode setting all apply to one account. Any misuse or prompt injection that reaches a session would run under a team account with no human approval step.
+- Claude Code's `RemoteTrigger` tool, which kharos relies on, can change between releases. The docs say such changes show as `invisible` state, so a silent failure is possible.
+- Cloud sessions spend plan usage. Twelve people sharing one queue and cap would need a shared policy, and kharos's `max_open` is per account, not per person.
+
+Better fit: none of the candidates I could check here does this job. The README says a routine's HTTP trigger returns a session link but gives no way to read session state, so a thin Slack-to-routine launcher could start sessions, but it could not show their state on one page. I did not verify whether the Team admin console or claude.ai/code shows members' sessions to an admin, or whether Anthropic offers an API for listing and reading cloud sessions. Before you build anything, check those two things with your Anthropic admin. If neither exists, a Slack launcher calling routine triggers, with each person's link recorded in a shared page, is the closest fit, and the team should accept that the page can show links but not live state. I read only the repository's README, STRATEGY, and setup docs; I did not run the tool or check the code paths behind these claims.
