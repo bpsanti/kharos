@@ -21,13 +21,34 @@ The one secret it reads is the Slack webhook URL, when you set one for the Slack
 
 Status: early development.
 
+## Ask Claude in plain words
+
+Once a repository is set up ([Quickstart](#quickstart)), ask Claude Code for a cloud session as you would for any task, and say in the request that it may launch one:
+
+```
+Launch a cloud session with kharos to fix the failing test in src/parse.test.ts and open a pull request.
+```
+
+Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch only when your instructions explicitly authorize it, since each launch spends plan usage.
+It then follows the steps of `/kharos:run` itself: it prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
+The follower reports back in the same conversation when the session asks something, waits on a permission prompt, or ends.
+The [commands](#commands) do the same step by step, and only you can type them.
+
+## Best in auto mode
+
+kharos works best when the account starts its sessions in auto mode.
+Claude Code's classifier then reviews each launch's `create` and `run` instead of asking you, so a launch from a request or a script goes through with nobody at the keyboard, unless the classifier blocks it ([launch approval](docs/setup.md#launch-approval)).
+Outside auto mode, each launch asks you for two approvals, the `create` and the `run`, and Claude Code offers no "always allow" for them.
+Unblock all (`/kharos:permissions`, or the `unblock-all` mode of `/kharos:setup`) turns auto mode on for the account together with the cloud side: a permission hook on each launch's side branch allows the prompts inside cloud sessions, so they do not stop to wait for you ([unblock all](docs/permissions.md#unblock-all)).
+The trade-off is that every session of the account then starts in auto mode, not only launches, and prompts in cloud sessions are allowed with no person asked; `/kharos:permissions off` takes it back.
+
 ## Where to start
 
 | You are | Start at |
 |---|---|
 | Deciding whether kharos fits | [What kharos adds](#what-kharos-adds) and [When to use something else](#when-to-use-something-else), then [Requirements](#requirements) |
 | Setting it up for the first time | [Quickstart](#quickstart), from nothing to a finished session |
-| Using it every day | [Commands](#commands) and [docs/commands.md](docs/commands.md) |
+| Using it every day | [Ask Claude in plain words](#ask-claude-in-plain-words), [Commands](#commands) and [docs/commands.md](docs/commands.md) |
 | Calling it from a script or an orchestrator | [docs/scripts.md](docs/scripts.md) |
 
 ## What kharos adds
