@@ -127,7 +127,7 @@ This evaluation changes no README; its findings about the README are recommendat
 | First, 2026-11-30 | `3de199a` | `9d92481` | `before-41`, `520a125` (`main` before pull request 41), run for Haiku, Sonnet and Opus only after Fable ran all ten rounds | $45 | [results/2026-11-30](results/2026-11-30/README.md) |
 | Second, 2026-11-30 | `d1e52d7` | `3de199a` | none | $35 | [results/2026-11-30-v2](results/2026-11-30-v2/README.md) |
 
-Everything else in this README (the profiles, the prompt, the references, the judge and its calibration, the sessions, the scoring and the pass bar) is the same for both runs.
+Everything else in this README (the profiles, the prompt, the references, the judge and its calibration, the sessions, the scoring and the pass bar) is the same for both runs, except one clause of one calibration answer, which the second run revised once under the rule above, before any real answer was judged ([its departures](results/2026-11-30-v2/README.md#departures-from-the-first-run)).
 This README describes the latest run; the first run's design is this file at `d1e52d7`.
 
 ## Running it
