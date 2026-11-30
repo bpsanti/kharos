@@ -1,6 +1,6 @@
 # Results of 2026-11-30
 
-The design is the pre-registration in [../../README.md](../../README.md), committed before any of these sessions ran.
+The design is the pre-registration in [experiments/adoption/README.md at `d1e52d7`](https://github.com/bpsanti/kharos/blob/d1e52d76e7fa15c469e2105bd881d42eb325769e/experiments/adoption/README.md), committed before any of these sessions ran.
 [summary.md](summary.md) has every table the runner computes; this page reads them, and reads each answer that is not grounded.
 
 ## The result
