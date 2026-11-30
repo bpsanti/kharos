@@ -38,6 +38,7 @@ The [commands](#commands) do the same step by step, and only you can type them.
 
 kharos works best when the account starts its sessions in auto mode.
 Claude Code's classifier then reviews each launch's `create` and `run` instead of asking you, so a launch from a request or a script goes through with nobody at the keyboard, unless the classifier blocks it ([launch approval](docs/setup.md#launch-approval)).
+For one headless launch, `claude -p --permission-mode auto` does the same for that run alone, without turning auto mode on for the account ([calling kharos from a script](docs/scripts.md#launch)).
 Outside auto mode, each launch asks you for two approvals, the `create` and the `run`, and Claude Code offers no "always allow" for them.
 Unblock all (`/kharos:permissions`, or the `unblock-all` mode of `/kharos:setup`) turns auto mode on for the account together with the cloud side: a permission hook on each launch's side branch allows the prompts inside cloud sessions, so they do not stop to wait for you ([unblock all](docs/permissions.md#unblock-all)).
 The trade-off is that every session of the account then starts in auto mode, not only launches, and prompts in cloud sessions are allowed with no person asked; `/kharos:permissions off` takes it back.
@@ -63,7 +64,7 @@ The trade-off is that every session of the account then starts in auto mode, not
 | Know that a session waits on a permission prompt | The prompt on the session page | The follower reports it with the tool name; you answer it on the session page |
 | Send a message mid-run | `claude -p "<message>" --cloud <session-id>` | `/kharos:send <id> "<message>"` |
 
-The middle column is Claude Code 2.1.332 (`claude --help`), the [routines docs](https://code.claude.com/docs/en/routines), and what [anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450) reports, an open request for a headless start, read and stop of cloud sessions.
+The middle column is Claude Code 2.1.332 (`claude --help`), the [routines docs](https://code.claude.com/docs/en/routines), and what [anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450) reports, an open request for a supported headless read and stop of cloud sessions, and for starting one straight from `claude -p`.
 A desktop notification, a file and a command go out from a follower process even with no Claude Code open; a Slack message with the default webhook option goes out only from inside a Claude Code session ([docs/outputs.md](docs/outputs.md#slack)).
 
 ## When to use something else
@@ -75,7 +76,7 @@ A desktop notification, a file and a command go out from a follower process even
 | One isolated task, with no need for the terminal or outside notices | `claude --cloud "<task>"` or claude.ai/code |
 | A task that repeats on a schedule | A scheduled task (`/schedule`) |
 | Launching and following from the terminal, or notifying another system | kharos |
-| A repository whose own hooks and `.claude/settings.json` must load in the session | kharos (a session on one repository loads them) |
+| A repository whose own hooks and `.claude/settings.json` must load in the session | Any cloud session on that one repository: `claude --cloud`, claude.ai/code or kharos, since all of them load what is in the clone |
 
 A cloud session spends your plan usage like any other session, and its work comes back as a branch or a pull request, not as files in your checkout.
 
@@ -127,6 +128,9 @@ It first makes one list with the state of everything a launch needs, in order: a
 Claude Code may show that list collapsed (`Ran 1 shell command`); Ctrl+O expands it.
 Then it asks only what it cannot settle itself, in two rounds: first the environment and the number of open sessions, then the permission mode, after a text on everything `unblock-all` would free.
 A round with nothing left to ask is skipped.
+
+The commit identity step tells you how to author the session's commits as you.
+On a public repository, the pull request a cloud session opens can publish the session link: see [commit identity](docs/setup.md#commit-identity).
 
 | Question | What it decides | If unsure |
 |---|---|---|
@@ -183,6 +187,9 @@ Session: https://claude.ai/code/session_...
 Details: /kharos:result k-0001
 ```
 
+That block is the follower's report after `/kharos:run`.
+When you asked for the session [in plain words](#ask-claude-in-plain-words), the conversation shows `Message from @kharos-follow` instead, and Claude relays the report in its own words, for example after checking the pull request with `gh`.
+
 `/kharos:result k-0001` prints the final report, the branch, the pull request if it opened one, and how to bring the work here: the `git fetch` command for the branch, or `claude --teleport` to continue the session locally.
 
 If it asks you something instead, answer with `/kharos:send k-0001 "<answer>"`; if it waits on a permission prompt, answer it on the session page.
@@ -219,6 +226,28 @@ Every option is in [docs/commands.md](docs/commands.md), with the files kharos k
 
 Commands that spend plan usage or change state can only be started by you.
 An agent launches a session only when your instructions explicitly authorize it.
+
+## Updating
+
+Each release bumps the version, so `/kharos:doctor` offers it, and these two commands install it:
+
+```sh
+claude plugin marketplace update kharos
+claude plugin update kharos@kharos
+```
+
+Between releases the version stays the same, so `claude plugin update` says `already at the latest version` and does not bring new commits of `main`.
+To get them, update the marketplace and reinstall the plugin:
+
+```sh
+claude plugin marketplace update kharos
+claude plugin uninstall kharos@kharos --keep-data
+claude plugin install kharos@kharos
+```
+
+The uninstall still clears the plugin's options, so set the Slack webhook again if you use it.
+Restart Claude Code after either one.
+More about updates is in [docs/commands.md](docs/commands.md#updating).
 
 ## Documentation
 
