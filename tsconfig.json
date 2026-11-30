@@ -23,6 +23,7 @@
   "include": [
     "src",
     "test",
-    "cloud"
+    "cloud",
+    "experiments"
   ]
 }
