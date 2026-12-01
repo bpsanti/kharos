@@ -18,7 +18,7 @@ import type { RemoteSettings } from '../src/permissions.ts';
 import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
-import { captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
+import { captured, frontmatter, HEADS_OK, optionsOf, sandbox, T0, type Sandbox } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = '#!/bin/bash\nset -e\necho setup\n';
@@ -182,6 +182,14 @@ test('setup: the in-session setup is offered for a declared script, and picking 
   assert.match(text, /The in-session setup \(recommended\), an option of its own \(--session-setup on\)/);
   assert.match(text, /Offer the in-session setup first, as the recommended option/);
   assert.match(text, /trade-off: the script runs at every session start without the platform cache/);
+  // Its options draw previews, so what each one does and turns on is in its preview, and the cut notice in the question.
+  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that says "N lines hidden" did not show all of its text/);
+  const opts = optionsOf(text);
+  assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['In-session setup', true], ['Yes', false], ['No', false], ['Read all of it first', false]]);
+  assert.match(opts[0]?.preview[0] ?? '', /^Picking it turns the in-session setup on for this profile: each session runs tools\/cloud\/setup\.sh as it starts/);
+  assert.match(opts[0]?.preview[1] ?? '', /^does: kharos puts a SessionStart hook/);
+  assert.match(opts[0]?.preview[2] ?? '', /^trade-off: the script runs at every session start/);
+  for (const o of opts) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
   assert.equal(loadConfig(sb.paths).exists, false);
 
   assert.equal(setup(sb, d, { sessionSetup: true }).next.kind, 'ready');

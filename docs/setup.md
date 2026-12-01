@@ -22,6 +22,8 @@ It shows one list of everything a launch needs, in the order each step depends o
 
 ### Recommended answers
 
+A terminal that draws the previews of a question's options shows no description of any option, so in a question that uses previews every option has one, and everything an option says (what it does and costs, the parts it leaves out, what picking it confirms, the check a statement needs) is in its preview, first, before any long text; the notice of a preview cut short is in the question's own text.
+
 Each question setup asks puts first, labeled recommended, the answer that makes kharos easier to use, when one does.
 The label changes only the order and the wording: it never answers for you, never skips a question, and turns nothing on; without your answer, or without the token a confirmation needs, setup stays at that question and writes nothing.
 Every option keeps its whole explanation, what it does and what it costs.
@@ -257,8 +259,9 @@ It asks two questions, and no more:
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
 2. Whether to open a pull request with them: a choice, with "Yes, open the pull request" first, as the recommended answer, then "Show the files whole first", then "No".
    You choose with the arrow keys and no typed answer, and see the files whole while you choose: the preview of an option shows only the terminal's rows less the question around it, with no scroll, so `kharos env-draft show` pages both files, then what the reading could not determine and the result of `kharos env-check`, over the options of up to three questions, one page per option, and the last question of the same call is the yes or no.
-   A page is at most 10 rows of 38 columns, every row counted (each file's name, its fences, and a line that wraps), which shows whole on a terminal of at least 30 rows; on a shorter one a page is cut, says how many lines it hides, and each option says where to read it whole: the same text, written before the questions, the folder of the files, or "Show the files whole first".
-   Files that take more than 12 pages, or a line longer than a page, come whole in the last message of a turn first, and the yes or no comes after your answer, which then needs you to type something.
+   Pages are filled in order, small files sharing one under their names; a page is at most 16 rows of 60 columns, every row counted (each file's name, its fences, and a line that wraps), a budget for an ordinary terminal of 100 columns by 36 rows or larger, so a minimal draft takes one question of pages.
+   On a smaller terminal a page is cut and says how many lines it hides, and the question's own text says what to do then: "Show the files whole first", or open the folder of the files; the same text is also written before the questions.
+   Files that take more than 12 pages (well over 100 lines), or a line longer than a page, come whole in the last message of a turn first, and the yes or no comes after your answer, which then needs you to type something.
    Only a pick of yes is a yes: a page, Other, a note, a change you ask for, a dismissed question, or an answer the question gave by itself when it timed out is not one, and a change is made, shown again and asked again.
    A file keeps its executable bit on the new branch; a declared setup script that is a link, not a regular file, gets no question until it is made one.
    On that one yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.

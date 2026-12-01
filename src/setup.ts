@@ -666,6 +666,79 @@ function maxOpenQuestion(q: MaxOpenQuestion, also: boolean): string {
   );
 }
 
+/** What a preview cut short means, said where it always shows: in the question's own text. */
+export const CUT_NOTICE = 'A preview that says "N lines hidden" did not show all of its text: pick "Read all of it first", which answers nothing.';
+
+/**
+ * The permission question as the skill asks it: its text, then each option with its preview. A terminal that
+ * draws previews shows no option's description, so everything the person must see before picking an option is in
+ * its preview, first, before any long text; every option has one, and the notice of a cut preview is in the question.
+ */
+function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo: string): string[] {
+  const ua = n.unblockAll;
+  const confirmOnly = n.offer.length === 0;
+  const unblock = n.options.find((o) => o.id === 'unblock-all') as PermissionOption;
+  const plainOffered = ua?.token != null && (confirmOnly || n.offer.includes('unblock-all'));
+  const confirms = 'Picking it confirms all of the text below at once, auto mode for every session of this account included; nothing else is asked.';
+  const cut = 'If this preview says lines are hidden, it did not show all of it: pick "Read all of it first".';
+  const check = ua ? ua.text.split('\n').find((l) => l.trim().startsWith('Check first:'))?.trim() : undefined;
+  const options: Array<{ label: string; preview: string[]; flags: string }> = [];
+  const unblockPreview = (title: string) => [
+    title,
+    `does: ${unblock.does}`,
+    `trade-off: ${unblock.tradeoff}`,
+    ...(unblock.note ? [`note: ${unblock.note}`] : []),
+    confirms,
+    cut,
+    'Everything it frees:',
+    ...(ua ? [ua.text] : []),
+  ];
+  const ids = confirmOnly ? (plainOffered ? ['unblock-all'] : []) : n.offer;
+  for (const id of ids) {
+    const o = n.options.find((x) => x.id === id) as PermissionOption;
+    if (id === 'unblock-all') {
+      options.push({
+        label: confirmOnly ? 'Yes, unblock all' : 'Unblock all',
+        preview: unblockPreview(confirmOnly ? 'Yes: unblock all, with everything below.' : o.title),
+        flags: `--permissions unblock-all --unblock-expect ${ua?.token ?? ''}`,
+      });
+    } else {
+      options.push({ label: 'As-is', preview: [o.title, `does: ${o.does}`, `trade-off: ${o.tradeoff}`], flags: '--permissions as-is' });
+    }
+  }
+  if (ua?.noOrgSettings) {
+    options.push({
+      label: 'Unblock all, no org settings',
+      preview: [
+        'Unblock all, with the statement "this account has no organization settings"',
+        'Picking it states that this account has no organization settings, which kharos cannot check, and confirms all of the text below at once, auto mode for every session of this account included.',
+        ...(check ? [check] : []),
+        cut,
+        'Everything it frees:',
+        ua.text,
+      ],
+      flags: `--permissions unblock-all --no-org-settings --unblock-expect ${ua.noOrgSettings}`,
+    });
+  }
+  if (ua) {
+    options.push({
+      label: 'Read all of it first',
+      preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'],
+      flags: 'none: end the turn with that text, and ask again',
+    });
+  }
+  const out = [
+    `The question, its own text: "${confirmOnly ? `Unblock all for this account, with everything its preview lists, for ${repo}?` : `How should kharos handle permission prompts for ${repo}?`}${ua ? ` ${CUT_NOTICE}` : ''}"`,
+    'Its options, in this order, each with its preview between its markers, exactly as printed (a terminal that draws previews shows no description, so a description may repeat its preview, never hold anything alone):',
+  ];
+  options.forEach((o, i) => {
+    out.push(`--- option ${i + 1}: "${o.label}"${i === 0 ? ' (recommended)' : ''}; it runs step 3 with ${o.flags} ---`, ...o.preview, `--- end of option ${i + 1} ---`);
+  });
+  if (ua && !plainOffered) out.push('Unblock all without the statement has nothing to change here, so it is not offered, and as-is is the recommended mode.');
+  if (ua?.noOrgSettings) out.push('The option with the statement comes after the other modes and is never the recommended one, since kharos cannot check that statement.');
+  return out;
+}
+
 const LABEL: Record<StepState, string> = { ok: 'ok', missing: 'missing', choose: 'choose', check: 'check', note: 'note', waiting: 'waiting' };
 
 /** The report: the whole list up front while something is left, the short summary once it is ready. */
@@ -695,6 +768,23 @@ export function formatSetup(r: SetupResult): string {
         `      trade-off: ${SESSION_SETUP_COST}`,
         ...(n.manual.length ? [`      still yours to set on claude.ai/code, with either: ${n.manual.join('; ')}`] : []),
       );
+      // Its options draw previews, and a terminal that draws previews shows no description: each option has one.
+      const label = `"${n.environment}"`;
+      const ask = [...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ');
+      const what = [...(n.script ? [`runs ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual.replace(/^have /, 'has ')] : [])].join(', and ');
+      const opts: Array<[string, string, string[]]> = [
+        ['In-session setup', '--session-setup on', [
+          `Picking it turns the in-session setup on for this profile: each session runs ${n.script ?? 'the declared setup script'} as it starts, with nothing pasted.`,
+          `does: ${SESSION_SETUP_DOES}`,
+          `trade-off: ${SESSION_SETUP_COST}`,
+          ...(n.manual.length ? [`still yours to set on claude.ai/code: ${n.manual.join('; ')}`] : []),
+        ]],
+        ['Yes', '--confirmed', [`Yes: ${label} ${what}; setup records it, and the setup script is not run in the sessions.`]],
+        ['No', 'none: kharos env-guide, as above', [`No: kharos env-guide prepares what to paste into ${label}, or into a new environment.`]],
+        ['Read all of it first', 'none: end the turn with that text, and ask again', ['Not an answer: the whole text of these options comes as the last message of this turn, and this question is asked again once you answer.']],
+      ];
+      lines.push('', `The question, its own text: "Does ${label} ${ask}, or should each session run the script instead? ${CUT_NOTICE}"`, 'Its options, in this order, each with its preview between its markers, exactly as printed (a terminal that draws previews shows no description, so a description may repeat its preview, never hold anything alone):');
+      opts.forEach(([l, flags, preview], i) => lines.push(`--- option ${i + 1}: "${l}"${i === 0 ? ' (recommended)' : ''}; it runs step 3 with ${flags} ---`, ...preview, `--- end of option ${i + 1} ---`));
     } else if (n.session) lines.push(`The in-session setup, which pastes nothing, is not available here: ${n.session.unavailable}.`);
   } else if (n.kind === 'ask-env-draft') {
     lines.push(
@@ -729,27 +819,7 @@ export function formatSetup(r: SetupResult): string {
     }
     lines.push(`Launch approval: ${n.approval}.`);
     if (n.offer.length) lines.push(`To offer in the question, recommended first: ${n.offer.join(', ')}.`);
-    if (n.unblockAll) {
-      const { token, noOrgSettings } = n.unblockAll;
-      const plain = token !== null && (n.offer.includes('unblock-all') || n.offer.length === 0);
-      lines.push(
-        '',
-        plain
-          ? `Unblock all, everything it frees, for the one confirmation (token ${token}); picking it confirms all of this, so it is the preview of that option${n.offer.length ? '' : ', and the question itself, with its yes (recommended) first'}:`
-          : 'Unblock all, everything it frees with the statement below, its preview: unblock all without that statement has nothing to change here, so it is not offered, and as-is is the recommended mode:',
-        n.unblockAll.text,
-      );
-      if (noOrgSettings) {
-        lines.push(
-          '',
-          `Unblock all with the statement "this account has no organization settings" is an option of its own (token ${noOrgSettings}), with the same text as its preview, after the other options and never the recommended one, since kharos cannot check that statement: picking it confirms all of it, that statement included; then step 3 runs with --permissions unblock-all --no-org-settings --unblock-expect ${noOrgSettings}.`,
-        );
-      }
-      lines.push(
-        '',
-        `A preview shows only the rows of the terminal less the question around it, with no scroll, so this text may be cut ("N lines hidden"): write it whole before the question too, say in the description of each option that carries it that a preview cut short did not show all of it, and offer "Read all of it first" as an option of its own. That option is not a yes: it ends the turn with the whole text as its last message, and the question is asked again once the person answers.`,
-      );
-    }
+    lines.push('', ...permissionQuestion(n, r.repo));
   }
   // Asked in the same AskUserQuestion call as the question of this step, or alone once it is the last one.
   if (r.maxOpen && n.kind.startsWith('ask-')) lines.push('', maxOpenQuestion(r.maxOpen, n.kind !== 'ask-max-open'));

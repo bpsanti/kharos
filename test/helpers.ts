@@ -146,3 +146,12 @@ export function frontmatter(text: string): Record<string, string> {
   }
   return out;
 }
+
+/** The options of a question as setup prints them: label, recommended or not, and the preview between the markers. */
+export function optionsOf(text: string): Array<{ label: string; recommended: boolean; preview: string[] }> {
+  return [...text.matchAll(/^--- option (\d+): "([^"]+)"( \(recommended\))?; [^\n]* ---\n([\s\S]*?)\n--- end of option \1 ---$/gm)].map((m) => ({
+    label: m[2] as string,
+    recommended: !!m[3],
+    preview: (m[4] as string).split('\n'),
+  }));
+}

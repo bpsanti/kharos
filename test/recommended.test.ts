@@ -17,14 +17,11 @@ function item(text: string, next: string): string {
 
 test('setup skill: the permission question offers unblock all first, labeled recommended, and only the token turns it on', () => {
   const t = item(skill('setup'), 'ask-permissions');
-  assert.match(t, /in its order: the recommended one first, labeled \(recommended\), which is `unblock-all` whenever it is offered/);
-  assert.match(t, /each with its one-line "does" and "trade-off" in the description/);
-  assert.match(t, /the whole text the output prints after "Unblock all, everything it frees", exactly as printed, never a summary of it/);
-  assert.match(t, /as the preview of the yes option, which comes first, labeled \(recommended\)/);
-  assert.match(t, /after the others and never labeled recommended/, 'the statement stays out of the easy path');
-  assert.match(t, /never pick it for the person/);
+  assert.match(t, /ask one AskUserQuestion laid out exactly as the output prints it after "The question, its own text": that text as the question, and its options in that order, the first labeled \(recommended\), which is `unblock-all` whenever the output offers it, each with the preview printed between its markers, exactly as printed and never shortened/);
+  assert.match(t, /The option with the statement "this account has no organization settings" comes after the others and is never labeled recommended; never pick it for the person/);
   assert.match(t, /The label changes only the order and the wording: it never answers for the person, and nothing is turned on until they pick it and setup runs with its token\./);
-  assert.match(t, /with `--unblock-expect <the token it printed>`/);
+  assert.match(t, /`--unblock-expect <the token it printed>`/);
+  assert.match(t, /When the output does not offer `unblock-all` \(it has nothing to change without the statement\), do not offer it: the output's options are as-is, recommended, and the option with the statement\./);
 });
 
 test('setup skill: the initial commit, the draft and the in-session setup put their recommended answer first; facts only the person knows get none', () => {
@@ -36,8 +33,8 @@ test('setup skill: the initial commit, the draft and the in-session setup put th
   const draft = item(s, 'ask-env-draft');
   assert.match(draft, /as it is, with Yes \(recommended\) first, then No\./);
   const ready = item(s, 'ask-environment-ready');
-  assert.match(ready, /offer it too, first and labeled \(recommended\), with its "does" and "trade-off" lines, exactly as printed/);
-  assert.match(ready, /Never pick it for the person\./);
+  assert.match(ready, /the in-session setup first and labeled \(recommended\), each with the preview printed between its markers, exactly as printed/);
+  assert.match(ready, /Never pick the in-session setup for the person\./);
   assert.match(ready, /Yes and no say what the environment has, which only the person knows: neither is labeled recommended/);
   assert.match(item(s, 'ask-adopt'), /with no option labeled recommended: only the person knows/);
   assert.match(item(s, 'ask-accounts'), /No option is labeled recommended: only the person knows which accounts are theirs\./);
@@ -57,20 +54,30 @@ test('setup skill: the pull request of the draft is a choice with no typed answe
   assert.doesNotMatch(t, /do not use AskUserQuestion here/);
 });
 
-test('setup skill: text to confirm is written before the question, each option that carries it says a cut preview did not show all of it, and reading it first is not a yes', () => {
+test('skills: in a question that uses previews, everything an option says is in its preview or the question, never only in a description', () => {
   const s = skill('setup');
   const perm = item(s, 'ask-permissions');
-  assert.match(perm, /gives its note, when the output prints one, word for word \(the parts it leaves out here\)/);
-  assert.match(perm, /When the output does not offer `unblock-all` \(it has nothing to change without the statement below\), do not offer it: offer as-is, recommended, and the option with the statement\./);
-  assert.match(perm, /write it whole before the question too, say in the description of each option that carries it that a preview cut short did not show all of it, and offer "Read all of it first" as an option of its own; that option is not a yes/);
-  assert.match(item(s, 'ask-environment-ready'), /and written before the question too; its description says that picking it turns it on for this profile, and that a preview cut short did not show all of it/);
-  assert.match(skill('permissions'), /offer "Read all of it first" as an option of its own, which is not a yes/);
+  assert.match(perm, /A terminal that draws previews shows no description of any option, so all an option says is in its preview, first: its does and trade-off lines, its note \(the parts it leaves out\), what picking it confirms \(all of the text, auto mode for every session of the account included\), the check the statement option names and that kharos cannot check it, and that a cut preview did not show all of it; the question's own text says what to do when a preview is cut\. A description may repeat its preview, never hold anything alone\./);
+  assert.match(perm, /"Read all of it first" is not a yes/);
+  const ready = item(s, 'ask-environment-ready');
+  assert.match(ready, /a terminal that draws previews shows no description, so what picking the in-session setup turns on, its does and trade-off lines, and what yes and no mean are in the previews, and a description may only repeat them/);
+  assert.match(item(s, 'ask-env-draft'), /Each question's own text is what `show` prints for it, with the notice of a page cut short and where to read it whole: a terminal that draws previews shows no description, so a description may only repeat a preview\./);
+  // Nothing the person must see is put in a description alone.
+  for (const [name, text] of [['ask-permissions', perm], ['ask-environment-ready', ready], ['ask-env-draft', item(s, 'ask-env-draft')], ['permissions', skill('permissions')]] as const) {
+    assert.doesNotMatch(text, /(its|whose|the) description (says|gives|holds)/, `${name}: nothing only in a description`);
+    assert.doesNotMatch(text, /in the description\b/, `${name}: nothing only in a description`);
+  }
+  const p = skill('permissions');
+  assert.match(p, /A terminal that draws previews shows no description of any option, so every option has a preview, and everything an option says is in its preview, first, before any long text/);
+  assert.match(p, /its preview starts with: the person accepts all of it, auto mode for every session of this account included, and a cut preview did not show all of it; then the output's diff of the account's settings, never shortened/);
+  assert.match(p, /Its preview starts with that statement, that kharos cannot check it, and the check the output names/);
+  assert.match(p, /a preview that says "N lines hidden" did not show all of it, so "Read all of it first" shows it\./, 'the notice is in the question');
 });
 
 test('permissions skill: the yes of on comes first, labeled recommended; the statement and off get no recommendation', () => {
   const t = skill('permissions');
-  assert.match(t, /its yes option, first and labeled \(recommended\) for `on`, says the person accepts all of it/);
-  assert.match(t, /for `off`, no option is labeled recommended, since the person asked to take it back/);
+  assert.match(t, /The yes option comes first, labeled \(recommended\) for `on`/);
+  assert.match(t, /For `off`, no option is labeled recommended, since the person asked to take it back\./);
   assert.match(t, /That option comes after the first yes and is never labeled recommended\. Never pick it for the person/);
   assert.match(t, /Only on an explicit yes, run the `kharos permissions unblock-all on --expect <token>` command/);
 });

@@ -274,14 +274,14 @@ function shown(record: DraftRecord, dir: string, pick: (base: string) => string,
 
 /**
  * The room kharos counts on in the preview of one AskUserQuestion option. The preview shows the terminal's rows
- * less the question drawn around it (its header, its options, the keys below), with no scroll: a longer preview is
- * cut, with "N lines hidden". So the files are paged over the options of several questions, each page at most
- * PREVIEW_ROWS rows, a row being PREVIEW_COLUMNS characters (a longer line wraps and takes more rows), and every
- * row counted: the file's name, its fences and its lines. These numbers assume a terminal of at least 30 rows;
- * a shorter one cuts a page, which says so, and each option's description says where to read it whole.
+ * less the question drawn around it, and about the terminal's columns less the labels beside it, with no scroll: a
+ * longer preview is cut, with "N lines hidden". So the files are paged over the options of several questions, each
+ * page at most PREVIEW_ROWS rows of PREVIEW_COLUMNS characters (a longer line wraps and takes more rows), every row
+ * counted: each file's name, its fences and its lines. The budget is for an ordinary terminal, 100 columns by 36
+ * rows or larger; a smaller one cuts a page, which says so, and the question says what to do then.
  */
-export const PREVIEW_ROWS = 10;
-export const PREVIEW_COLUMNS = 38;
+export const PREVIEW_ROWS = 16;
+export const PREVIEW_COLUMNS = 60;
 /** Three questions of four options hold the pages; the fourth question of the call is the yes or no. */
 export const PREVIEW_PAGES = 12;
 
@@ -297,12 +297,18 @@ function fenceFor(text: string): string {
 }
 
 /**
- * The pages of the previews: each file from the start of a page, in pieces under its name and inside its own fence,
- * then the Could not determine lines of the reading, then env-check's lines. Null when one line alone does not fit
- * a page, or the pages are more than PREVIEW_PAGES.
+ * The pages of the previews, filled in order: each file in pieces, each piece under the file's name and inside its
+ * own fence, several small files on one page; then the Could not determine lines of the reading, then env-check's
+ * lines. Null when one line alone does not fit a page, or the pages are more than PREVIEW_PAGES.
  */
 export function previewPages(files: readonly TreeFile[], notes: readonly string[], check: readonly string[]): string[] | null {
-  const pages: string[] = [];
+  const pages: string[][] = [[]];
+  let used = 0;
+  const page = () => pages[pages.length - 1] as string[];
+  const turn = () => {
+    pages.push([]);
+    used = 0;
+  };
   for (const f of files) {
     const text = f.content.replace(/\n$/, '');
     const all = text.split('\n');
@@ -311,54 +317,67 @@ export function previewPages(files: readonly TreeFile[], notes: readonly string[
     while (i < all.length) {
       const from = i;
       const name = (to: number) => `${f.path}, lines ${from + 1} to ${to} of ${all.length}:`;
-      // The name and both fences, then as many lines as fit; the name is counted at its longest.
-      let used = previewRows(name(all.length)) + 2;
+      // The name, counted at its longest, both fences, and at least one line, or the piece starts a new page.
+      const head = previewRows(name(all.length)) + 2;
+      if (used > 0 && used + head + previewRows(all[i] as string) > PREVIEW_ROWS) turn();
+      let rows = used + head;
       const piece: string[] = [];
-      while (i < all.length && used + previewRows(all[i] as string) <= PREVIEW_ROWS) {
-        used += previewRows(all[i] as string);
+      while (i < all.length && rows + previewRows(all[i] as string) <= PREVIEW_ROWS) {
+        rows += previewRows(all[i] as string);
         piece.push(all[i] as string);
         i++;
       }
       if (piece.length === 0) return null;
-      pages.push([name(i), fence, ...piece, fence].join('\n'));
+      page().push(name(i), fence, ...piece, fence);
+      used = rows;
+      if (i < all.length) turn();
     }
   }
   const text = (title: string, lines: readonly string[]) => {
-    let page: string[] = [title];
-    let used = previewRows(title);
+    const titleRows = previewRows(title);
+    if (lines.some((l) => titleRows + previewRows(l) > PREVIEW_ROWS)) return false;
+    if (used > 0 && used + titleRows + previewRows(lines[0] ?? '') > PREVIEW_ROWS) turn();
+    page().push(title);
+    used += titleRows;
     for (const line of lines) {
-      const rows = previewRows(line);
-      if (rows + previewRows(title) > PREVIEW_ROWS) return false;
-      if (used + rows > PREVIEW_ROWS) {
-        pages.push(page.join('\n'));
-        page = [title];
-        used = previewRows(title);
+      if (used + previewRows(line) > PREVIEW_ROWS) {
+        turn();
+        page().push(title);
+        used = titleRows;
       }
-      page.push(line);
-      used += rows;
+      page().push(line);
+      used += previewRows(line);
     }
-    pages.push(page.join('\n'));
     return true;
   };
   if (!text('Could not determine (the reading):', notes.length ? notes : ['(none given to kharos env-draft show)'])) return null;
   if (!text('env-check:', check)) return null;
-  return pages.length > PREVIEW_PAGES ? null : pages;
+  const out = pages.filter((p) => p.length).map((p) => p.join('\n'));
+  return out.length > PREVIEW_PAGES ? null : out;
 }
 
-/** How the second question is asked: one call, the pages first, then the yes or no, yes first. */
+/** What a page cut short means, said in the question's own text, which always shows. */
+function cutNotice(dir: string): string {
+  return `A page that says "N lines hidden" did not show all of it (a terminal smaller than 100 columns by 36 rows): pick "Show the files whole first" in the last question, or open ${dir}.`;
+}
+
+/** How the second question is asked: one call, the pages first, then the yes or no, yes first; every option has a preview. */
 function askLines(files: readonly TreeFile[], dir: string, pages: string[] | null, notesGiven: boolean, branch: string, slug: string, revision: string): string[] {
   const common = [
     'Before the AskUserQuestion call, in the same message, write each file above whole, in a code block under its name (a fence longer than any in the file), the Could not determine lines of the reading, the env-check lines and the question: a second way to read them, which Claude Code may fold after long tool use, so it never replaces the pages.',
     'Only a pick of the yes option is a yes. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not: for a change, fix the files, run kharos env-draft show again, and ask again.',
     'On "Show the files whole first", end the turn with one message that holds what the paragraph above says, and no tool call after it, then ask the questions again once the person answers.',
+    'A terminal that draws previews shows no description of any option, so every option has its preview, as printed; a description may repeat it, never hold anything alone.',
   ];
-  const cut = `a preview cut short ("N lines hidden") did not show all of its page: pick "Show the files whole first", or open ${dir}`;
+  const whole = 'Not an answer: the files come whole as the last message of this turn, and the questions are asked again once you answer.';
+  const option = (label: string, preview: string[], recommended = false) => [`  "${label}"${recommended ? ' (recommended)' : ''}; preview:`, ...preview.map((l) => `    ${l}`)];
   const last = [
-    `Last question (header "Pull request"): the question above, as it is. Options in this order, each with this description and preview:`,
-    `  "Yes, open the pull request" (recommended): description "Opens it with exactly the files of the pages before, which the token checks; ${cut}"; preview:`,
-    `    Yes opens a pull request on ${slug} from the new branch ${branch} into ${revision}, with ${files.map((f) => `${f.path} (${f.content.replace(/\n$/, '').split('\n').length} lines)`).join(' and ')}, shown whole on the pages before.`,
-    `  "Show the files whole first": description "Not an answer: the files come whole in a message, and the question comes again."`,
-    `  "No": description "Keeps the setup as it is."`,
+    `Last question (header "Pull request"), its own text: the question above, as it is, then: "${cutNotice(dir)}" Options in this order:`,
+    ...option('Yes, open the pull request', [
+      `Yes opens a pull request on ${slug} from the new branch ${branch} into ${revision}, with exactly ${files.map((f) => `${f.path} (${f.content.replace(/\n$/, '').split('\n').length} lines)`).join(' and ')}, as shown whole on the pages; the token checks they are the same files.`,
+    ], true),
+    ...option('Show the files whole first', [whole]),
+    ...option('No', ['No keeps the setup as it is: no pull request, no declaration.']),
   ];
   if (pages === null) {
     return [
@@ -371,7 +390,7 @@ function askLines(files: readonly TreeFile[], dir: string, pages: string[] | nul
   for (let i = 0; i < pages.length; i += 4) groups.push(pages.slice(i, i + 4));
   const n = pages.length;
   const out = [
-    `Previews: ${n} page(s) of at most ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, every row counted (names, fences and wrapped lines); they show whole on a terminal of at least 30 rows.`,
+    `Previews: ${n} page(s) of at most ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, every row counted (names, fences and wrapped lines), for a terminal of 100 columns by 36 rows or larger.`,
     ...(notesGiven ? [] : ['The Could not determine lines were not given: run this again with --from-reading and those lines on stdin, so a page holds them.']),
     `Ask one AskUserQuestion call with ${groups.length + 1} questions, each single-select, in this order; a page is the preview of its option exactly as printed between its markers:`,
   ];
@@ -379,12 +398,12 @@ function askLines(files: readonly TreeFile[], dir: string, pages: string[] | nul
   groups.forEach((g, q) => {
     const first = k + 1;
     const lastPage = k + g.length;
-    out.push(`Question ${q + 1} (header "Files ${q + 1}"): "Read the drafted files, pages ${first} to ${lastPage} of ${n}: each option shows one page, and picking one answers nothing." Options:`);
-    for (const page of g) {
+    out.push(`Question ${q + 1} (header "Files ${q + 1}"), its own text: "Read the drafted files, pages ${first} to ${lastPage} of ${n}: each option shows one page, and picking one answers nothing. ${cutNotice(dir)}" Options:`);
+    for (const _ of g) {
       k++;
-      out.push(`  "Page ${k} of ${n}": description "${cut}"; preview: page ${k}`);
+      out.push(`  "Page ${k} of ${n}"; preview: page ${k}`);
     }
-    if (g.length === 1) out.push(`  "Show the files whole first": description "Not an answer: the files come whole in a message, and the questions come again."; preview: page ${k}`);
+    if (g.length === 1) out.push(...option('Show the files whole first', [whole]));
   });
   out.push(...last);
   pages.forEach((page, i) => out.push(`--- page ${i + 1} of ${n} ---`, page, `--- end of page ${i + 1} ---`));
