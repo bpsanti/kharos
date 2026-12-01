@@ -33,6 +33,7 @@ Rules for an agent:
   Unblock all, when the person turned it on, answers prompts inside cloud sessions with no person asked; never install, change or turn it on yourself.
 - A repository says what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts, and the names of variables, never a value.
   `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" env-check` checks that file and the script in a checkout; /kharos:env-draft, which the person types, drafts both.
+  When the launch branch has none, /kharos:setup offers the same draft and opens a pull request with it after the person's two yeses; never open one yourself, and never commit the files on a branch the person works on.
   With the in-session setup the person turned on for a profile, a hook on the launch's side branch runs that script as the session starts; `prepare` says so in its `environment setup:` line, which you show the person.
   Never turn it on or off yourself, and never set, ask for or write the value of a variable: network access other than Limited and the values of variables are set only by the person, on claude.ai/code.
 - Never change a repository's `.claude/settings.json` or the permission hook's files, and never turn on unblock all yourself: the person does that with /kharos:permissions, after one confirmation.

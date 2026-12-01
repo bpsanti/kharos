@@ -11,7 +11,7 @@ It shows one list of everything a launch needs, in the order each step depends o
 1. Account and plan: Claude Code, a claude.ai login on a plan with cloud sessions, the `RemoteTrigger` tool, and which account this is.
 2. GitHub connection: whether your Claude account has GitHub connected; if not, `/web-setup` or https://claude.ai/connect-github.
 3. Repository access: a first commit (setup offers one, and writes it only on a yes), the branch, and whether Claude reaches the repository.
-4. Cloud environment: picked by name from the environments of your account.
+4. Cloud environment: picked by name from the environments of your account; when the launch branch has no `.kharos/environment.json`, setup offers to draft it and open a pull request with it ([drafting it from setup](#drafting-it-from-setup)).
 5. Commit identity: how commits are authored (see below).
 6. Permission prompts: two modes, each with what it does and its trade-off; you pick one, once.
    `as-is` leaves the rules as they are: before each launch kharos lists the prompts the session is likely to hit, and tells you when one waits.
@@ -34,11 +34,11 @@ Its bundled `/schedule` skill lists the account's cloud environments (with their
 Claude Code checks only the repository of the current folder, so for another repository the first launch is the access check (below), and the summary says so.
 
 The permission mode is recorded in the profile, so setup does not ask it again.
-kharos never changes the repository's own files: unblock all works on a side branch of each launch.
+kharos never changes the repository's own files: unblock all works on a side branch of each launch, and a drafted declaration reaches the repository only through a pull request you said yes to.
 A profile that an earlier kharos wrote with a mode that is gone (`standard`, `hook`, `standard+hook`, `auto-preflight` or `unblock`) still loads, and reads as `as-is`; the configuration switches that answer led to stay as they are.
 `--permissions default` is accepted as `as-is`, and `auto-unblock` as `unblock-all`.
 
-`kharos setup` takes `--repo`, `--profile`, `--revision`, `--from-schedule`, `--environment`, `--confirmed`, `--session-setup`, `--permissions` (with `--unblock-expect <token>` for `unblock-all`, and `--no-org-settings` when that token is the one for the statement that the account has no organization settings), `--max-open`, `--adopt` and `--no-remote-tool`; `/kharos:setup` passes them for you.
+`kharos setup` takes `--repo`, `--profile`, `--revision`, `--from-schedule`, `--environment`, `--confirmed`, `--session-setup`, `--env-draft off` (no to the draft), `--permissions` (with `--unblock-expect <token>` for `unblock-all`, and `--no-org-settings` when that token is the one for the statement that the account has no organization settings), `--max-open`, `--adopt` and `--no-remote-tool`; `/kharos:setup` passes them for you.
 The other fields of a profile (`model`, `allowed_tools`, `connectors`) are edited in the configuration file, and `/kharos:run` takes `--model` for one launch.
 A profile's `deadline_min`, and `watch.unmarked_end_min` and `watch.quiet_end_min`, are no longer read: a configuration that sets them still loads, and `/kharos:doctor` says they are ignored.
 
@@ -224,6 +224,27 @@ A file that cannot be used is a warning: setup and the launch go on without it, 
 It reads the build files, toolchain pins, services, CI and dev scripts, and answers with what it found (with the file behind each fact), what it drafted, what it could not determine, and what stays manual.
 It never commits, launches or runs the script: you review both files and commit them yourself.
 
+### Drafting it from setup
+
+When the branch a profile launches from has no `.kharos/environment.json`, `/kharos:setup` offers to draft it, so one command does what `/kharos:env-draft`, a review, a commit and a second setup did.
+It asks two questions, and no more:
+
+1. Whether to draft it. On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own, `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
+   Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
+2. Whether to open a pull request with them, once setup showed both files whole with the result of `kharos env-check`.
+   On yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.
+   It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists.
+   Setup then turns the in-session setup on for the profile (`session_setup`), once: a later `--session-setup off` stands.
+
+Each yes is a token: setup prints it with the question, and `kharos env-draft prepare` and `kharos env-draft open` refuse to act without the one that matches.
+The second token is a digest of the two files shown, so a file changed after you saw it opens nothing until it is shown again.
+A no at either question (`--env-draft off`) leaves setup exactly as without the offer; so does a branch that has a declaration already, a tag, or a GitHub login that cannot push to the repository.
+Like `/kharos:env-draft`, the reading never opens a file that holds values, and writes names of variables only.
+
+The declaration is on the pull request's branch until it is merged, and a launch reads the branch it starts from: launches use it once `kharos/environment-<id>` is the launch revision (`--revision` on `/kharos:run`, or on `/kharos:setup`), or the launch branch once the pull request is merged.
+Setup and `/kharos:doctor` say so until then.
+The setup script has not been run anywhere: the first cloud session is its first test.
+
 ## The in-session setup
 
 The setup script of an environment runs before Claude Code and is cached, but only a person can paste it.
@@ -277,7 +298,7 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 | `claude access` | the service answered `repo_access_denied` | see below |
 | `environment` | warning, when the environment was not confirmed for the repository and either the repository ships `tools/cloud/bootstrap.sh` while the environment was only picked by name or used on other repositories, or the account has routines, none use it, and it was not picked by name; or when the setup script changed on the profile's revision since you confirmed ("the setup script changed on <revision>; paste it again"). With no routine yet, information only | `/kharos:setup`, which picks it by name and asks about the setup script; for a changed script, `kharos env-guide --profile <name> --copy`, paste it into the environment, and confirm it with `/kharos:setup` |
 | `environment needs` | what `.kharos/environment.json` declares and what of it is still manual; a warning when you have not confirmed that the environment has the manual part (or it changed since), when the file cannot be used, or when it declares a script that is not on the branch | set it on https://claude.ai/code and confirm it with `/kharos:setup`; a broken file or a missing script is fixed on the branch |
-| `in-session setup` | `session_setup` is on, but the branch declares no script, or the organization allows only managed hooks (warning) | declare one (`/kharos:env-draft`), paste the script instead, or turn it off |
+| `in-session setup` | `session_setup` is on, but the branch declares no script, or the organization allows only managed hooks (warning); with the pull request setup opened, it names it | merge the pull request setup opened, or declare one (`/kharos:setup` or `/kharos:env-draft`), paste the script instead, or turn it off |
 | `account files` | profiles or sessions of this account still sit in the files every account shared (warning) | `/kharos:setup` once on this account |
 | `profile <name>` | the profile was set up on another Claude account (information, or a failure when named with `--profile`) | `/kharos:setup` on this account |
 | `commits` | (information) how cloud commits are authored | see [Commit identity](#commit-identity) |

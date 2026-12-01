@@ -18,6 +18,7 @@ import {
   openBrowser,
 } from './environment.ts';
 import { checkDraft } from './draft.ts';
+import { openDraft, prepareDraft, realClone, showDraft } from './env-pr.ts';
 import { kick, KICKS_QUEUE, permissionDenied, postToolUse, postToolUseFailure, preToolUse, sessionStart, stop, type Ctx, type HookInput } from './hook.ts';
 import { dispatchQueued, kickQueue } from './queue.ts';
 import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from './launch.ts';
@@ -71,12 +72,13 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   dispatch: NO_FLAGS,
   environments: { booleans: [], values: ['session', 'repo'] },
   'env-check': NO_FLAGS,
+  'env-draft': { booleans: [], values: ['repo', 'revision', 'expect'] },
   'env-guide': { booleans: ['copy', 'open'], values: ['repo', 'revision', 'profile'] },
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
   setup: {
     booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings'],
-    values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt', 'session-setup'],
+    values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt', 'session-setup', 'env-draft'],
   },
   'repo-init': NO_FLAGS,
   'permissions unblock-all': { booleans: ['no-org-settings'], values: ['expect'] },
@@ -197,8 +199,10 @@ const USAGE = `usage: kharos <command>
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
   env-check [folder]   (the .kharos/environment.json and the setup script of a checkout, checked; nothing is run or written)
+  env-draft prepare --repo owner/name --revision r --expect token | env-draft show --repo owner/name --revision r | env-draft open --repo owner/name --revision r --expect token
+        (used by /kharos:setup: a copy of the branch to draft the declaration in, the drafted files, and the pull request with them, each after the person's yes)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
-        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
+        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
   permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
@@ -423,6 +427,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
             shared: sharedPaths(env),
             confirmed: args.flags.confirmed === true,
             ...(flag(args, 'session-setup') !== undefined ? { sessionSetup: onOff(flag(args, 'session-setup') as string, 'session-setup') } : {}),
+            ...(flag(args, 'env-draft') !== undefined ? { envDraft: onOff(flag(args, 'env-draft') as string, 'env-draft') } : {}),
             adopt: flag(args, 'adopt') === undefined ? null : (flag(args, 'adopt') as string).split(',').map((n) => n.trim()).filter((n) => n && n !== 'none'),
             noRemoteTool: args.flags['no-remote-tool'] === true,
             now,
@@ -432,6 +437,23 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         );
         out(formatSetup(r));
         return r.next.kind === 'not-ready' ? 1 : 0;
+      }
+      case 'env-draft': {
+        const [sub, extra] = args.positional;
+        const repo = flag(args, 'repo');
+        const revision = flag(args, 'revision');
+        if (extra !== undefined || repo === undefined || revision === undefined || (sub !== 'prepare' && sub !== 'show' && sub !== 'open')) {
+          throw new cmd.CommandError('env-draft takes prepare, show or open, with --repo owner/name and --revision <branch> (prepare and open also with --expect <token>)');
+        }
+        if (sub === 'show') {
+          if (flag(args, 'expect') !== undefined) throw new cmd.CommandError('env-draft show takes no --expect');
+          const r = showDraft(paths, { repo, revision });
+          out(r.text);
+          return r.ok ? 0 : 1;
+        }
+        const opts = { repo, revision, expect: flag(args, 'expect'), now };
+        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env)) : openDraft(paths, opts, realGh(env)));
+        return 0;
       }
       case 'repo-init': {
         const r = initialCommit(need(args, 0, 'repository'), env);

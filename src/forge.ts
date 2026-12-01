@@ -2,7 +2,8 @@
 // preflight, and the per-launch side branch that automatic preflight writes the permission hook to.
 // A side branch is one commit on top of the branch a profile launches from; kharos creates it through
 // the Git data API, so no local checkout and no shared branch is ever touched, and deletes it only
-// while its tip is still that commit.
+// while its tip is still that commit. The branch of a drafted environment declaration is made the same
+// way, and is the head of the pull request that /kharos:setup opens after the person said yes.
 
 import { spawnSync } from 'node:child_process';
 import { repoSlug } from './config.ts';
@@ -97,6 +98,18 @@ export function isSideBranchName(name: string): boolean {
   return SIDE_BRANCH_RE.test(name);
 }
 
+/** The branch of a drafted environment declaration: kharos/environment- and 8 hex digits of what the person confirmed. */
+const ENVIRONMENT_BRANCH_RE = /^kharos\/environment-[0-9a-f]{8}$/;
+
+export function isEnvironmentBranchName(name: string): boolean {
+  return ENVIRONMENT_BRANCH_RE.test(name);
+}
+
+/** A branch kharos itself makes, and so may create or delete; never one a person works on. */
+function ownBranch(name: string): boolean {
+  return isSideBranchName(name) || isEnvironmentBranchName(name);
+}
+
 const not404 = (r: GhResult) => !/\b404\b|not found/i.test(`${r.stderr}`);
 
 export function ghForge(gh: Gh): Forge {
@@ -136,7 +149,7 @@ export function ghForge(gh: Gh): Forge {
     },
 
     createBranch(repo, name, base, files, message) {
-      if (!isSideBranchName(name)) return { ok: false, error: `${name} is not a kharos side branch name` };
+      if (!ownBranch(name)) return { ok: false, error: `${name} is not a kharos side branch name` };
       const slug = repoSlug(repo);
       const exists = gh(['api', `repos/${slug}/git/ref/heads/${name}`, '--jq', '.object.sha']);
       if (exists.status === 0) return { ok: false, error: `the branch ${name} exists already; kharos never overwrites a branch` };
@@ -166,11 +179,20 @@ export function ghForge(gh: Gh): Forge {
     },
 
     deleteBranch(repo, name) {
-      if (!isSideBranchName(name)) return { ok: false, error: `${name} is not a kharos side branch name` };
+      if (!ownBranch(name)) return { ok: false, error: `${name} is not a kharos side branch name` };
       const r = gh(['api', '-X', 'DELETE', `repos/${repoSlug(repo)}/git/refs/heads/${name}`]);
       return r.status === 0 ? { ok: true } : { ok: false, error: lastLine(r) };
     },
   };
+}
+
+/** Opens a pull request from `head`, a branch kharos made, into `base`, through the person's own gh; its URL. */
+export function openPullRequest(gh: Gh, repo: string, head: string, base: string, title: string, body: string): Outcome<{ url: string }> {
+  if (!ownBranch(head)) return { ok: false, error: `${head} is not a branch kharos made` };
+  const r = gh(['api', '-X', 'POST', `repos/${repoSlug(repo)}/pulls`, '--input', '-', '--jq', '.html_url'], JSON.stringify({ title, head, base, body }));
+  if (r.status !== 0) return { ok: false, error: lastLine(r) };
+  const url = r.stdout.trim();
+  return /^https:\/\/\S+\/pull\/\d+$/.test(url) ? { ok: true, url } : { ok: false, error: 'the pull request answer has no URL' };
 }
 
 /** Where a pull request stands on GitHub. */

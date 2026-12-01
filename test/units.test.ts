@@ -192,8 +192,9 @@ test('remote: environments come from the routines, most recent first', () => {
 
 test('repo: ls-remote tells an empty repository and a missing branch apart', () => {
   const sha = 'a'.repeat(40);
-  assert.deepEqual(parseLsRemote(`ref: refs/heads/main\tHEAD\n${sha}\tHEAD\n${sha}\trefs/heads/main\n`, 'main'), { empty: false, defaultBranch: 'main', hasRevision: true });
-  assert.deepEqual(parseLsRemote('', 'main'), { empty: true, defaultBranch: null, hasRevision: false });
+  assert.deepEqual(parseLsRemote(`ref: refs/heads/main\tHEAD\n${sha}\tHEAD\n${sha}\trefs/heads/main\n`, 'main'), { empty: false, defaultBranch: 'main', hasRevision: true, branch: true });
+  assert.deepEqual(parseLsRemote('', 'main'), { empty: true, defaultBranch: null, hasRevision: false, branch: false });
+  assert.equal(parseLsRemote(`${sha}\trefs/tags/v1\n`, 'v1').branch, false, 'a tag is no base for a pull request');
   assert.equal(parseLsRemote(`ref: refs/heads/trunk\tHEAD\n${sha}\tHEAD\n`, 'main').hasRevision, false);
 });
 

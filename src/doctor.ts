@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStatus } from './account.ts';
 import { SETUP_SCRIPT_PATH } from './environment.ts';
+import { openedDraft, whenLaunchesUse } from './env-pr.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
 import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
 import { StateError } from './fsutil.ts';
@@ -268,7 +269,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
       continue;
     }
     checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy);
-    checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision));
+    checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision), paths);
   }
   checkAccountMode(opts.env, policy, add);
   add('info', 'commits', COMMIT_IDENTITY, ['Set them on the environment at claude.ai/code: open the environment selector, the settings of the environment, and add one NAME=value line each under Environment variables.']);
@@ -339,6 +340,7 @@ function checkEnvironment(
   noHooks: boolean,
   envs: EnvironmentBook | null,
   confirmed: EnvironmentSetup | null,
+  paths: Paths,
 ): void {
   const label = `${name}: environment`;
   const slug = repoSlug(p.repo);
@@ -378,7 +380,13 @@ function checkEnvironment(
   } else if (needs.status === 'invalid') {
     add('warn', `${name}: environment needs`, `${DECLARATION_PATH} of ${slug}@${p.revision}: ${needs.error}`, ['Fix the file on that branch; `kharos env-check` checks it in a checkout.']);
   } else if (p.session_setup && needs.status === 'none') {
-    add('warn', `${name}: in-session setup`, `session_setup is on, but ${slug}@${p.revision} has no ${DECLARATION_PATH}, so there is no declared script to run`, ['/kharos:env-draft drafts the file and the script, or set session_setup to false in the profile.']);
+    const drafted = openedDraft(paths, p.repo, p.revision);
+    add(
+      'warn',
+      `${name}: in-session setup`,
+      `session_setup is on, but ${slug}@${p.revision} has no ${DECLARATION_PATH}, so there is no declared script to run${drafted ? `; ${whenLaunchesUse(drafted, p.revision)}` : ''}`,
+      [drafted ? `Merge ${drafted.url}, or launch with --revision ${drafted.branch}.` : '/kharos:setup drafts the file and the script (or /kharos:env-draft in a checkout), or set session_setup to false in the profile.'],
+    );
   }
   if (confirmed?.environment === p.environment) {
     const script = shipped();
