@@ -96,9 +96,12 @@ export function otherAccounts(env: NodeJS.ProcessEnv, paths: Paths): Array<{ acc
     .filter((o) => o.paths.state !== paths.state);
 }
 
+/** The text as one shell word. */
+export const shellQuote = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+
 /** How a person starts `claude` on an account. */
 export function claudeOn(dir: string | null): string {
-  return dir === null ? 'env -u CLAUDE_CONFIG_DIR claude' : `CLAUDE_CONFIG_DIR='${dir.replaceAll("'", `'\\''`)}' claude`;
+  return dir === null ? 'env -u CLAUDE_CONFIG_DIR claude' : `CLAUDE_CONFIG_DIR=${shellQuote(dir)} claude`;
 }
 
 export const KHAROS_HOME_REFUSAL = 'KHAROS_HOME is set, which keeps the files of every account in one folder, so accounts cannot be told apart: unset it to use declared accounts';

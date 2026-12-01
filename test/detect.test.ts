@@ -87,7 +87,7 @@ test('detect: folders are found by what they hold, at the top of the home direct
   assert.match(r.stdout, /new account me: me@example\.com, organization me@example\.com's Organization, plan max; folder ~\/\.claude\n/);
   assert.match(r.stdout, /new account acme-corp: me@acme\.test, organization Acme Corp, plan team; folder ~\/work-claude\n/);
   assert.match(r.stdout, /folders outside the home directory, are not found: declare them with their folder, kharos accounts add <name> <folder>/);
-  assert.match(r.stdout, /kharos accounts detect --declare me=.*\/\.claude,acme-corp=.*\/work-claude\nnext: ask-accounts\n$/);
+  assert.match(r.stdout, /kharos accounts detect --declare 'me=.*\/\.claude,acme-corp=.*\/work-claude'\nnext: ask-accounts\n$/);
   assert.ok(!fs.existsSync(accountsFile(h.env)), 'nothing is written without the confirmation');
 });
 
@@ -199,12 +199,31 @@ test('detect: an existing declaration is never replaced; only what is new is off
   folder(h, '.claude-new', { email: 'new@acme.test', org: 'org-acme', orgName: 'Acme' });
   const more = await h.run(['accounts', 'detect']);
   assert.match(more.stdout, /new account acme-new: new@acme\.test/);
-  assert.match(more.stdout, /--declare acme-new=.*\/\.claude-new\nnext: ask-accounts\n$/);
+  assert.match(more.stdout, /--declare 'acme-new=.*\/\.claude-new'\nnext: ask-accounts\n$/);
   const taken = await h.run(['accounts', 'detect', '--declare', 'acme=~/.claude-new']);
   assert.match(taken.stderr, /an account "acme" is declared already .*a declaration is never replaced/);
   assert.equal(fs.readFileSync(accountsFile(h.env), 'utf8'), before);
   assert.equal((await h.run(['accounts', 'detect', '--declare', 'acme-new=~/.claude-new'])).value, 0);
   assert.deepEqual(loadDeclared(h.env).accounts.map((a) => a.name), ['acme', 'personal', 'side', 'acme-new']);
+});
+
+test('detect: the printed --declare line declares a folder with a space as it is, and a folder with a comma is sent to accounts add', async () => {
+  const h = home();
+  const spaced = folder(h, 'Claude Work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
+  const comma = folder(h, 'claude,side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
+  const r = await h.run(['accounts', 'detect']);
+  assert.equal(r.value, 0, r.stderr);
+  assert.match(r.stdout, /new account side: .*; its folder name has a comma, which --declare cannot take: declare it with kharos accounts add side '.*\/claude,side'\n/);
+  const line = /^To declare what the person confirmed: kharos accounts detect --declare '([^']*)'$/m.exec(r.stdout);
+  assert.ok(line, r.stdout);
+  assert.equal(line[1], `acme=${spaced}`, 'the comma folder is left out of the line');
+  const ok = await h.run(['accounts', 'detect', '--declare', line[1] as string]);
+  assert.equal(ok.value, 0, ok.stderr);
+  assert.deepEqual(loadDeclared(h.env).accounts.map((a) => [a.name, a.folder]), [['acme', spaced]]);
+  const refused = await h.run(['accounts', 'detect', '--declare', `side=${comma}`]);
+  assert.equal(refused.value, 1);
+  assert.match(refused.stderr, /"side" is not one, and nothing was declared\. A folder whose name has a comma is declared with kharos accounts add <name> <folder>/);
+  assert.equal(loadDeclared(h.env).accounts.length, 1);
 });
 
 test('detect: with KHAROS_HOME set, accounts are shown and none is declared', async () => {

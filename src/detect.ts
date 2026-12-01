@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readAuthStatus, type AuthStatus } from './account.ts';
 import { CommandError } from './commands.ts';
-import { accountEnv, claudeOn, declareMany, dirOf, KHAROS_HOME_REFUSAL, loadDeclared, NAME_RE, NAME_RULE, type Account, type ReadAuth } from './declared.ts';
+import { accountEnv, claudeOn, declareMany, dirOf, KHAROS_HOME_REFUSAL, loadDeclared, NAME_RE, NAME_RULE, shellQuote, type Account, type ReadAuth } from './declared.ts';
 import { accountsFile, resolvePaths } from './paths.ts';
 
 /** Claude Code's configuration file, in the folder CLAUDE_CONFIG_DIR names; the default account may keep it beside its folder, in the home directory. */
@@ -177,12 +177,12 @@ export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
   const lines = [`Claude Code folders in ${d.home} (its direct children, found by what they hold):`];
   if (d.entries.length === 0) lines.push('  none');
   for (const e of d.entries) {
-    if (e.state === 'new') lines.push(`  new account ${e.name}: ${who(e.auth)}; folder ${t(e.folder)}${also(e)}`);
+    if (e.state === 'new') lines.push(`  new account ${e.name}: ${who(e.auth)}; folder ${t(e.folder)}${also(e)}${e.folder.includes(',') ? `; its folder name has a comma, which --declare cannot take: declare it with kharos accounts add ${e.name} ${shellQuote(e.folder)}` : ''}`);
     else if (e.state === 'declared') lines.push(`  declared already as ${e.name}: ${e.auth?.loggedIn ? who(e.auth) : 'no login now'}; folder ${t(e.folder)}${also(e)}`);
     else if (e.state === 'not-claude-ai') lines.push(`  ${t(e.folder)}: logged in with ${e.auth?.authMethod ?? 'an unknown method'}, not a claude.ai account; not declared`);
     else lines.push(`  ${t(e.folder)}: logged out; not declared. To declare it later, log in there first: ${claudeOn(dirOf(e.folder, env))} auth login`);
   }
-  const fresh = d.entries.filter((e) => e.state === 'new');
+  const fresh = d.entries.filter((e) => e.state === 'new' && !e.folder.includes(','));
   lines.push('Accounts logged in under no folder here, and folders outside the home directory, are not found: declare them with their folder, kharos accounts add <name> <folder>.');
   if (env.KHAROS_HOME) {
     lines.push(`${KHAROS_HOME_REFUSAL}.`, 'next: none');
@@ -194,7 +194,7 @@ export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
   }
   lines.push(
     `Nothing is declared until the person confirms. Each name is a suggestion (${NAME_RULE}); the folder can be any of the folders listed for that account. Declared in ${accountsFile(env)}, which keeps only names and folders.`,
-    `To declare what the person confirmed: kharos accounts detect --declare ${fresh.map((e) => `${e.name}=${e.folder}`).join(',')}`,
+    `To declare what the person confirmed: kharos accounts detect --declare ${shellQuote(fresh.map((e) => `${e.name}=${e.folder}`).join(','))}`,
     'next: ask-accounts',
   );
   return lines.join('\n');
@@ -208,7 +208,7 @@ export function parseDeclare(text: string, home: string): Array<{ name: string; 
     .filter(Boolean)
     .map((pair) => {
       const at = pair.indexOf('=');
-      if (at <= 0) throw new CommandError(`--declare takes <name>=<folder> pairs, comma-separated; "${pair}" is not one`);
+      if (at <= 0) throw new CommandError(`--declare takes <name>=<folder> pairs, comma-separated; "${pair}" is not one, and nothing was declared. A folder whose name has a comma is declared with kharos accounts add <name> <folder>`);
       const name = pair.slice(0, at).trim();
       const raw = pair.slice(at + 1).trim();
       const folder = raw === '~' ? home : raw.startsWith('~/') ? path.join(home, raw.slice(2)) : raw;
