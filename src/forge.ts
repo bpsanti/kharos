@@ -98,8 +98,8 @@ export function isSideBranchName(name: string): boolean {
   return SIDE_BRANCH_RE.test(name);
 }
 
-/** The branch of a drafted environment declaration: kharos/environment- and 8 hex digits of what the person confirmed. */
-const ENVIRONMENT_BRANCH_RE = /^kharos\/environment-[0-9a-f]{8}$/;
+/** The branch of a drafted environment declaration: kharos/environment-, 8 hex digits of the files shown, and -2 to -99 when an earlier branch has that name. */
+const ENVIRONMENT_BRANCH_RE = /^kharos\/environment-[0-9a-f]{8}(?:-[2-9]|-[1-9][0-9])?$/;
 
 export function isEnvironmentBranchName(name: string): boolean {
   return ENVIRONMENT_BRANCH_RE.test(name);
@@ -202,6 +202,23 @@ export type PullRequestState = 'open' | 'merged' | 'closed';
 export type PullRequestReader = (url: string) => Outcome<{ state: PullRequestState }>;
 
 const PR_STATES: Record<string, PullRequestState> = { OPEN: 'open', MERGED: 'merged', CLOSED: 'closed' };
+
+/**
+ * A pull request's state through the REST API of the person's own gh, by its URL: the repository and the
+ * number come from the URL, so the call names the repository and never reads the folder's origin.
+ */
+export function pullRequestRestReader(gh: Gh): PullRequestReader {
+  return (url) => {
+    const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(url);
+    if (!m) return { ok: false, error: 'not the URL of a GitHub pull request' };
+    const r = gh(['api', `repos/${m[1]}/pulls/${m[2]}`, '--jq', '.state + " " + (.merged | tostring)']);
+    if (r.status !== 0) return { ok: false, error: lastLine(r) };
+    const [state, merged] = r.stdout.trim().split(' ');
+    if (state === 'open') return { ok: true, state: 'open' };
+    if (state === 'closed') return { ok: true, state: merged === 'true' ? 'merged' : 'closed' };
+    return { ok: false, error: 'gh gave no pull request state' };
+  };
+}
 
 /** A pull request's state through the person's own gh, which holds the GitHub access kharos uses. */
 export function pullRequestReader(gh: Gh): PullRequestReader {

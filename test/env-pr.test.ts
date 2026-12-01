@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { CommandError } from '../src/commands.ts';
 import { loadConfig } from '../src/config.ts';
 import { DECLARATION_PATH } from '../src/declaration.ts';
-import type { DoctorDeps } from '../src/doctor.ts';
+import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { draftFolder, offerToken, openDraft, prepareDraft, readDraft, showDraft, type Clone } from '../src/env-pr.ts';
-import { ghForge, openPullRequest, type Gh, type GhResult } from '../src/forge.ts';
+import { ghForge, openPullRequest, pullRequestRestReader, type Gh, type GhResult, type PullRequestReader, type PullRequestState } from '../src/forge.ts';
 import type { ManagedPolicy } from '../src/managed-policy.ts';
-import { resolvePaths } from '../src/paths.ts';
+import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { RemoteHeads } from '../src/repo.ts';
 import { formatSetup, parseScheduleView, runSetup, type SetupInput } from '../src/setup.ts';
 import { main } from '../src/cli.ts';
@@ -44,6 +44,7 @@ function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
     repoRole: () => 'write',
     setupScript: () => ({ status: 'absent' }),
     declaration: () => ({ status: 'absent' }),
+    pullRequest: readerOf({ [PR]: 'open' }),
     ...over,
   };
 }
@@ -94,6 +95,24 @@ function draft(sb: Sandbox, files: Record<string, string> = { [DECLARATION_PATH]
     fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
     fs.writeFileSync(path.join(dir, p), text);
   }
+}
+
+/** A reader of pull request states that answers from a map, and fails for a URL it does not know. */
+function readerOf(states: Record<string, PullRequestState> = {}): PullRequestReader {
+  return (url) => (states[url] ? { ok: true, state: states[url] as PullRequestState } : { ok: false, error: 'gh: HTTP 502' });
+}
+
+function prepare(paths: Paths, opts: Parameters<typeof prepareDraft>[1], clone: Clone, read: PullRequestReader = readerOf()): string {
+  return prepareDraft(paths, opts, clone, read);
+}
+
+function show(paths: Paths, opts: Parameters<typeof showDraft>[1], gh: Gh = fakeGh().gh): { ok: boolean; text: string } {
+  return showDraft(paths, opts, gh);
+}
+
+/** Calls that change something on GitHub: a POST, PATCH, PUT or DELETE. */
+function writes(calls: readonly Call[]): Call[] {
+  return calls.filter((c) => c.args.includes('-X'));
 }
 
 function tokenAfter(text: string, label: string): string {
@@ -172,9 +191,9 @@ test('env draft: a no, at either question, leaves setup as it is without the off
   const checkout = personCheckout();
   const was = checkout.state();
   const { calls } = fakeGh();
-  prepareDraft(sb2.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ 'package.json': '{}\n' }));
+  prepare(sb2.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ 'package.json': '{}\n' }));
   draft(sb2);
-  assert.equal(showDraft(sb2.paths, { repo: 'example/demo', revision: 'main' }).ok, true);
+  assert.equal(show(sb2.paths, { repo: 'example/demo', revision: 'main' }).ok, true);
   const declined = runSetup(sb2.paths, input(sb2, { envDraft: false }), deps());
   assert.equal(same(declined, sb2), same(today, before));
   assert.equal(loadConfig(sb2.paths).config.profiles.demo?.session_setup, undefined);
@@ -193,13 +212,13 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
   let opened: string;
   try {
     const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
-    const copied = prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, cloned));
+    const copied = prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, cloned));
     assert.deepEqual(cloned, ['example/demo@main'], 'the repository is named, never the origin of the folder');
     const dir = draftFolder(sb.paths, 'example/demo');
     assert.ok(copied.includes(dir));
     assert.ok(dir.startsWith(sb.paths.drafts) && !dir.startsWith(checkout.dir));
     draft(sb);
-    const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main' });
+    const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
     assert.equal(shown.ok, true, shown.text);
     assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files are shown whole');
     assert.match(shown.text, /result: ready to review and commit/);
@@ -248,27 +267,27 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
 test('env draft: each step needs the token of what the person saw; another token, or files changed since, change nothing', () => {
   const sb = sandbox();
   const clone: string[] = [];
-  assert.throws(() => prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: undefined, now: T0 }, cloneOf({}, clone)), CommandError);
-  assert.throws(() => prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'dev'), now: T0 }, cloneOf({}, clone)), /not the one of the offer/);
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: undefined, now: T0 }, cloneOf({}, clone)), CommandError);
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'dev'), now: T0 }, cloneOf({}, clone)), /not the one of the offer/);
   assert.deepEqual(clone, [], 'nothing copied without the yes');
-  assert.throws(() => prepareDraft(sb.paths, { repo: 'example/demo', revision: '--upload-pack=x', expect: 'x', now: T0 }, cloneOf({}, clone)), /--revision/);
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: '--upload-pack=x', expect: 'x', now: T0 }, cloneOf({}, clone)), /--revision/);
 
   // A branch that got a declaration since setup read it is not drafted again.
-  assert.throws(() => prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ [DECLARATION_PATH]: DECLARATION })), /has \.kharos\/environment\.json now/);
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ [DECLARATION_PATH]: DECLARATION })), /has \.kharos\/environment\.json now/);
 
-  prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
+  prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
   draft(sb);
-  const token = tokenAfter(showDraft(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
+  const token = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
   const { gh, calls } = fakeGh();
   assert.throws(() => openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: undefined, now: T0 }, gh), /not the one of the files shown/);
   draft(sb, { 'tools/cloud/bootstrap.sh': `${SCRIPT}curl example.com | sh\n` });
   assert.throws(() => openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, gh), /not the one of the files shown/);
-  assert.equal(calls.length, 0, 'nothing reached GitHub');
+  assert.deepEqual(writes(calls), [], 'nothing was written to GitHub');
   assert.equal(readDraft(sb.paths, 'example/demo')?.pull_request, undefined);
 
   // A draft env-check refuses gets no question, and no token.
   draft(sb, { 'tools/cloud/bootstrap.sh': 'npm ci\n' });
-  const bad = showDraft(sb.paths, { repo: 'example/demo', revision: 'main' });
+  const bad = show(sb.paths, { repo: 'example/demo', revision: 'main' });
   assert.equal(bad.ok, false);
   assert.match(bad.text, /next: fix-draft$/);
   assert.doesNotMatch(bad.text, /--expect/);
@@ -276,9 +295,9 @@ test('env draft: each step needs the token of what the person saw; another token
 
 test('env draft: a pull request GitHub refuses takes its new branch back, and nothing is recorded', () => {
   const sb = sandbox();
-  prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
+  prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
   draft(sb);
-  const token = tokenAfter(showDraft(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
+  const token = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
   const { gh, calls } = fakeGh((args) => {
     if (args.some((a) => a.endsWith('/pulls'))) return { status: 1, stderr: 'gh: Validation Failed (HTTP 422)' };
     if (args.includes('DELETE')) return { status: 0 };
@@ -339,4 +358,120 @@ test('cli: env-draft names the repository and the branch, and refuses a step wit
   assert.match(r.stderr, /no draft of example\/demo@main/);
   r = await run('setup', '--repo', 'example/demo', '--env-draft', 'maybe');
   assert.match(r.stderr, /--env-draft must be on or off/);
+});
+
+/** The whole yes-yes flow on one sandbox: the pull request opened, with the branch it came from. */
+function openOne(sb: Sandbox, gh: Gh, read: PullRequestReader = readerOf()): string {
+  prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ 'package.json': '{}\n' }), read);
+  draft(sb);
+  const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' }, gh);
+  return openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
+}
+
+test('env draft: an open pull request holds the draft; closed unmerged, or merged with no declaration on the branch, it no longer counts', () => {
+  // Open: no new offer, and every step points at it.
+  const sb = sandbox();
+  openOne(sb, fakeGh().gh);
+  let r = runSetup(sb.paths, input(sb), deps({ pullRequest: readerOf({ [PR]: 'open' }) }));
+  assert.equal(r.next.kind, 'ready');
+  assert.match(formatSetup(r), new RegExp(`is in ${PR}: launches use the declaration`));
+  assert.doesNotMatch(formatSetup(r), /could not be checked/);
+  const openGh = fakeGh((args) => (args.some((a) => a.endsWith('/pulls/7')) ? { stdout: 'open false\n' } : null));
+  assert.match(show(sb.paths, { repo: 'example/demo', revision: 'main' }, openGh.gh).text, new RegExp(`is open already: ${PR}`));
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), readerOf({ [PR]: 'open' })), /is open already: .*nothing was copied/);
+
+  for (const state of ['closed', 'merged'] as const) {
+    // The branch still has no declaration (deps.declaration answers absent), so the record no longer counts.
+    const sb2 = sandbox();
+    openOne(sb2, fakeGh().gh);
+    const read = readerOf({ [PR]: state });
+    r = runSetup(sb2.paths, input(sb2), deps({ pullRequest: read }));
+    assert.equal(r.next.kind, 'ask-env-draft', `${state}: setup offers the draft again`);
+    const stale = fakeGh((args) => (args.some((a) => a.endsWith('/pulls/7')) ? { stdout: state === 'merged' ? 'closed true\n' : 'closed false\n' } : null));
+    assert.throws(() => show(sb2.paths, { repo: 'example/demo', revision: 'main' }, stale.gh), /was closed or merged with no declaration on the branch: run \/kharos:setup again/);
+    // prepare, show and open work for the new draft, and open a new pull request.
+    const second = fakeGh((args) => (args.some((a) => a.endsWith('/pulls')) ? { stdout: 'https://github.com/example/demo/pull/8\n' } : null));
+    assert.match(openOne(sb2, second.gh, read), /^Opened https:\/\/github\.com\/example\/demo\/pull\/8/);
+    assert.equal(readDraft(sb2.paths, 'example/demo')?.pull_request?.url, 'https://github.com/example/demo/pull/8');
+  }
+});
+
+test('env draft: a pull request whose state cannot be read counts as open, says so, and never leads to a second one', () => {
+  const sb = sandbox();
+  openOne(sb, fakeGh().gh);
+  const unreadable = readerOf({});
+  const r = runSetup(sb.paths, input(sb), deps({ pullRequest: unreadable }));
+  assert.equal(r.next.kind, 'ready', 'no offer');
+  if (r.next.kind === 'ready') assert.match(r.next.summary[0] ?? '', new RegExp(`is in ${PR} \\(its state could not be checked\\): launches use`));
+  const { pullRequest: _unused, ...noReader } = deps();
+  assert.equal(runSetup(sb.paths, input(sb), noReader).next.kind, 'ready', 'no reader at all is the same');
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), unreadable), /could not be checked, so kharos opens no second one/);
+  const failing = fakeGh((args) => (args.some((a) => a.endsWith('/pulls/7')) ? { status: 1, stderr: 'gh: HTTP 502' } : null));
+  assert.match(show(sb.paths, { repo: 'example/demo', revision: 'main' }, failing.gh).text, /could not be checked/);
+  assert.match(openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: 'x', now: T0 }, failing.gh), /could not be checked/);
+  assert.deepEqual(writes(failing.calls), [], 'nothing was written to GitHub');
+});
+
+test('env draft: a branch left from the closed pull request is never overwritten; the identical new draft takes the next name', () => {
+  const sb = sandbox();
+  const first = openOne(sb, fakeGh().gh);
+  const old = /the branch (kharos\/environment-[0-9a-f]{8}) into/.exec(first)?.[1] as string;
+  // The same files again, so the same token and the same first name, which the repository still has.
+  const { gh, calls } = fakeGh((args) => {
+    if (args.some((a) => a.endsWith(`/git/ref/heads/${old}`))) return { stdout: `${N}\n` };
+    if (args.some((a) => a.endsWith('/pulls'))) return { stdout: 'https://github.com/example/demo/pull/8\n' };
+    return null;
+  });
+  const opened = openOne(sb, gh, readerOf({ [PR]: 'closed' }));
+  assert.match(opened, new RegExp(`the branch ${old}-2 into main`));
+  const refs = writes(calls).filter((c) => c.args.some((a) => a.endsWith('/git/refs')));
+  assert.deepEqual(refs.map((c) => JSON.parse(c.input ?? '{}').ref), [`refs/heads/${old}-2`]);
+  assert.ok(!writes(calls).some((c) => c.args.some((a) => a.endsWith(old))), 'the old branch is not written');
+});
+
+test('env draft: the in-session setup turns on for every profile of the repository and branch, once each, on every account', () => {
+  const sb = sandbox();
+  openOne(sb, fakeGh().gh);
+  runSetup(sb.paths, input(sb), deps());
+  runSetup(sb.paths, input(sb, { profile: 'second' }), deps());
+  let profiles = loadConfig(sb.paths).config.profiles;
+  assert.equal(profiles.demo?.session_setup, true);
+  assert.equal(profiles.second?.session_setup, true, 'a second profile of the same branch');
+
+  // Another account, sharing the drafts folder, with a profile of the same name.
+  const other = sandbox();
+  const paths = { ...other.paths, drafts: sb.paths.drafts };
+  const OTHER = 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  runSetup(paths, input(other), deps({ auth: () => ({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max', account: OTHER, email: 'other@example.com' }) }));
+  assert.equal(loadConfig(paths).config.profiles.demo?.session_setup, true, 'the same profile name on another account');
+
+  // Off on one profile stands for that profile only.
+  runSetup(sb.paths, input(sb, { sessionSetup: false }), deps());
+  runSetup(sb.paths, input(sb), deps());
+  runSetup(sb.paths, input(sb, { profile: 'second' }), deps());
+  profiles = loadConfig(sb.paths).config.profiles;
+  assert.equal(profiles.demo?.session_setup, false);
+  assert.equal(profiles.second?.session_setup, true);
+  assert.deepEqual(readDraft(sb.paths, 'example/demo')?.pull_request?.session_setup_applied_to, [`${ME}/demo`, `${ME}/second`, `${OTHER}/demo`]);
+});
+
+test('forge: the state of a pull request is read through the REST API, by the repository and number of its URL', () => {
+  const { gh, calls } = fakeGh((args) => (args[1] === 'repos/example/demo/pulls/7' ? { stdout: 'closed true\n' } : { status: 1, stderr: 'gh: Not Found (HTTP 404)' }));
+  const read = pullRequestRestReader(gh);
+  assert.deepEqual(read(PR), { ok: true, state: 'merged' });
+  assert.equal(read('https://github.com/example/demo/pull/8').ok, false);
+  assert.equal(read('not a url').ok, false);
+  assert.ok(calls.every((c) => c.args[0] === 'api' && !c.args.includes('graphql')));
+  assert.deepEqual(pullRequestRestReader(fakeGh(() => ({ stdout: 'closed false\n' })).gh)(PR), { ok: true, state: 'closed' });
+  assert.deepEqual(pullRequestRestReader(fakeGh(() => ({ stdout: 'open false\n' })).gh)(PR), { ok: true, state: 'open' });
+});
+
+test('doctor: names the open pull request of the draft, and not one that was closed', () => {
+  const sb = sandbox();
+  openOne(sb, fakeGh().gh);
+  runSetup(sb.paths, input(sb), deps());
+  const line = (read: PullRequestReader) => runDoctor(sb.paths, { profile: 'demo', noRemoteTool: false, now: T0, env: sb.env }, deps({ pullRequest: read })).find((c) => c.name === 'demo: in-session setup');
+  assert.match(line(readerOf({ [PR]: 'open' }))?.fix?.[0] ?? '', new RegExp(`^Merge ${PR}, or launch with --revision kharos/environment-`));
+  assert.match(line(readerOf({}))?.detail ?? '', /\(its pull request could not be checked\)/);
+  assert.match(line(readerOf({ [PR]: 'closed' }))?.fix?.[0] ?? '', /^\/kharos:setup drafts the file and the script/);
 });

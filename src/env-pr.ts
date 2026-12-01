@@ -1,7 +1,11 @@
 // The environment declaration /kharos:setup drafts when a repository has none on its launch branch, and the
-// pull request that brings it there. Each step that acts needs the person's yes, carried as a token kharos
-// printed with the question: `prepare` makes a copy of the launch branch in kharos's own folder for the
-// env-draft reading, and `open` opens a pull request with exactly the two files `show` showed. The person's
+// pull request that brings it there. Setup offers to draft it, shows both files, and on one yes after that
+// opens the pull request. Each of the two yeses is a token kharos printed with its question: `prepare`, after
+// the yes to the offer, makes a copy of the launch branch in kharos's own folder for the env-draft reading, and
+// `open`, after the yes once the files were shown, opens a pull request with exactly the two files `show` showed.
+// A pull request that was closed without merging, or merged while the branch still has no declaration, no
+// longer counts, and setup offers a new draft; one whose state cannot be read counts as open, so a failed read
+// never leads to a second pull request. The person's
 // checkout, index, branches and stash are never touched: the copy is a fresh clone in kharos's folder, and the
 // branch is made through the Git data API with the person's own gh, as a new branch of kharos's own.
 // Nothing here runs the setup script, and no variable value is read or written.
@@ -14,7 +18,7 @@ import { CommandError } from './commands.ts';
 import { normalizeRepo, repoSlug } from './config.ts';
 import { DECLARATION_PATH, readNeeds } from './declaration.ts';
 import { checkDraft } from './draft.ts';
-import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, type Gh, type Outcome } from './forge.ts';
+import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, pullRequestRestReader, type Forge, type Gh, type Outcome, type PullRequestReader } from './forge.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
 import type { Paths } from './paths.ts';
 
@@ -25,8 +29,11 @@ export interface DraftPullRequest {
   /** The setup script the declaration names, or null when it declares none. */
   setup_script: string | null;
   opened_at: string;
-  /** Set once setup turned the in-session setup on for the profile, so a later "off" is not undone. */
-  session_setup_applied?: boolean;
+  /**
+   * The profiles setup turned the in-session setup on for, as `<account>/<profile>`, each once, so a later
+   * "off" on one of them stands. The drafts folder is shared by every account, hence the account in the key.
+   */
+  session_setup_applied_to?: string[];
 }
 
 /** One repository's draft: the copy of the launch branch it was drafted on, and its pull request once open. */
@@ -71,10 +78,50 @@ export function openedDraft(paths: Paths, repo: string, revision: string): Draft
   return r && r.revision === revision && r.pull_request ? r.pull_request : null;
 }
 
-/** Records that setup turned the in-session setup on for this draft, once. */
-export function markSessionSetupApplied(paths: Paths, repo: string): void {
+/** Where a recorded pull request stands: `unknown` when gh could not tell, which counts as open. */
+export type DraftPrState = 'open' | 'unknown' | 'closed' | 'merged';
+
+function stateOf(pr: DraftPullRequest, read: PullRequestReader | undefined): DraftPrState {
+  const r = read ? read(pr.url) : null;
+  return r?.ok ? r.state : 'unknown';
+}
+
+/**
+ * The pull request that still brings a declaration to a launch branch that has none: open, or of a state gh
+ * could not read (`checked` false). Null when none was opened, when it was closed without merging, or when it
+ * was merged and the branch still has no declaration, which the caller knows: a new draft is offered then.
+ */
+export function liveDraft(paths: Paths, repo: string, revision: string, read: PullRequestReader | undefined): { pr: DraftPullRequest; checked: boolean } | null {
+  const pr = openedDraft(paths, repo, revision);
+  if (!pr) return null;
+  const state = stateOf(pr, read);
+  return state === 'open' || state === 'unknown' ? { pr, checked: state === 'open' } : null;
+}
+
+/** Who a profile is, across the accounts that share the drafts folder. */
+export function profileKey(account: string | null, profile: string): string {
+  return `${account ?? 'no-account'}/${profile}`;
+}
+
+export function sessionSetupApplied(pr: DraftPullRequest, who: string): boolean {
+  return pr.session_setup_applied_to?.includes(who) === true;
+}
+
+/** Records that setup turned the in-session setup on for this profile, once. */
+export function markSessionSetupApplied(paths: Paths, repo: string, who: string): void {
   const r = readDraft(paths, repo);
-  if (r?.pull_request) writeJsonAtomic(recordFile(paths, repo), { ...r, pull_request: { ...r.pull_request, session_setup_applied: true } });
+  if (!r?.pull_request || sessionSetupApplied(r.pull_request, who)) return;
+  writeJsonAtomic(recordFile(paths, repo), { ...r, pull_request: { ...r.pull_request, session_setup_applied_to: [...(r.pull_request.session_setup_applied_to ?? []), who] } });
+}
+
+/** What a recorded pull request means for a new step of the draft: go on, or the reason to stop. */
+function blockedBy(record: DraftRecord, read: PullRequestReader): string | null {
+  const pr = record.pull_request;
+  if (!pr) return null;
+  const state = stateOf(pr, read);
+  if (state === 'open') return `the draft of ${record.repo}@${record.revision} is open already: ${pr.url}`;
+  if (state === 'unknown') return `the draft of ${record.repo}@${record.revision} has a pull request, ${pr.url}, whose state could not be checked, so kharos opens no second one; check it on GitHub, and run /kharos:setup again`;
+  return null;
 }
 
 /** A branch name git and a pull request take, and a shell reads as one word. */
@@ -82,7 +129,7 @@ function checkRevision(revision: string): void {
   if (!/^[\w][\w./-]*$/.test(revision) || revision.includes('..') || revision.endsWith('/') || revision.length > 200) throw new CommandError('--revision must be the branch setup named');
 }
 
-/** The first question: whether setup drafts the declaration. Its token is the person's yes to `prepare`. */
+/** The offer: whether setup drafts the declaration. Its token is the person's yes to `prepare`. */
 export function offerQuestion(repo: string, revision: string): string {
   const slug = repoSlug(repo);
   return (
@@ -108,12 +155,16 @@ function inside(parent: string, child: string): boolean {
 }
 
 /** After the yes to the first question: a fresh copy of the launch branch in kharos's folder, for the reading. */
-export function prepareDraft(paths: Paths, opts: { repo: string; revision: string; expect: string | undefined; now: number }, clone: Clone): string {
+export function prepareDraft(paths: Paths, opts: { repo: string; revision: string; expect: string | undefined; now: number }, clone: Clone, read: PullRequestReader): string {
   const slug = repoSlug(normalizeRepo(opts.repo));
   checkRevision(opts.revision);
   if (opts.expect !== offerToken(slug, opts.revision)) {
     throw new CommandError(`the token is not the one of the offer for ${slug}@${opts.revision}: nothing was copied. Run /kharos:setup again and answer its question.`);
   }
+  // A pull request that is open, or whose state cannot be read, stops a second draft; a merged one is checked by the copy below.
+  const earlier = readDraft(paths, slug);
+  const blocked = earlier && earlier.revision === opts.revision ? blockedBy(earlier, read) : null;
+  if (blocked) throw new CommandError(`${blocked}: nothing was copied`);
   const dir = draftFolder(paths, slug);
   if (!inside(paths.drafts, dir)) throw new CommandError('the draft folder is outside the drafts folder of kharos');
   fs.rmSync(dir, { recursive: true, force: true });
@@ -161,7 +212,7 @@ function current(paths: Paths, repo: string, revision: string): { record: DraftR
 }
 
 /** The two drafted files, whole, with env-check's result; the token of the second question when they are ready. */
-function shown(record: DraftRecord, dir: string): Shown {
+function shown(record: DraftRecord, dir: string, pick: (base: string) => string): Shown {
   const slug = record.repo;
   const check = checkDraft(dir);
   const declaration = readText(path.join(dir, DECLARATION_PATH));
@@ -178,7 +229,7 @@ function shown(record: DraftRecord, dir: string): Shown {
     return { ok: false, text: [...lines, '', 'Not ready: the reading fixes what env-check calls a problem in the drafted files, then runs kharos env-draft show again.', 'next: fix-draft'].join('\n'), token: null, branch: null, files, script };
   }
   const token = sha256(JSON.stringify({ repo: slug, revision: record.revision, commit: record.commit, files })).slice(0, 12);
-  const branch = `kharos/environment-${token.slice(0, 8)}`;
+  const branch = pick(`kharos/environment-${token.slice(0, 8)}`);
   lines.push(
     '',
     `Open a pull request on ${slug} with ${files.length === 1 ? 'this file' : `these ${files.length} files`}? ` +
@@ -191,11 +242,40 @@ function shown(record: DraftRecord, dir: string): Shown {
   return { ok: true, text: lines.join('\n'), token, branch, files, script };
 }
 
-export function showDraft(paths: Paths, opts: { repo: string; revision: string }): { ok: boolean; text: string } {
+/**
+ * The first name of kharos/environment-<id>, -2 and on, that no branch of the repository has: a branch left
+ * from an earlier pull request is never overwritten, and an identical draft gives the same <id>.
+ */
+function freeBranch(forge: Forge, slug: string, base: string): Outcome<{ branch: string }> {
+  for (let i = 1; i < 100; i++) {
+    const name = i === 1 ? base : `${base}-${i}`;
+    const tip = forge.branchTip(slug, name);
+    if (!tip.ok) return { ok: false, error: tip.error };
+    if (tip.tip === null) return { ok: true, branch: name };
+  }
+  return { ok: false, error: `${slug} has every branch from ${base} to ${base}-99` };
+}
+
+/** A pull request that no longer counts: why a new draft goes through setup first. */
+function ended(record: DraftRecord): string {
+  return `the pull request of the earlier draft of ${record.repo}@${record.revision}, ${record.pull_request?.url}, was closed or merged with no declaration on the branch: run /kharos:setup again, which offers a new draft`;
+}
+
+export function showDraft(paths: Paths, opts: { repo: string; revision: string }, gh: Gh): { ok: boolean; text: string } {
   const { record, dir } = current(paths, opts.repo, opts.revision);
-  if (record.pull_request) return { ok: true, text: `The draft of ${record.repo}@${record.revision} is open already: ${record.pull_request.url}\nnext: setup` };
+  const read = pullRequestRestReader(gh);
+  if (record.pull_request) {
+    const blocked = blockedBy(record, read);
+    if (blocked) return { ok: true, text: `${blocked.replace(/^t/, 'T')}\nnext: setup` };
+    throw new CommandError(ended(record));
+  }
   if (!fs.existsSync(dir)) throw new CommandError(`the draft folder ${dir} is gone: run /kharos:setup again`);
-  const s = shown(record, dir);
+  const forge = ghForge(gh);
+  // The name the yes would make; when gh cannot tell, open checks again and stops.
+  const s = shown(record, dir, (base) => {
+    const free = freeBranch(forge, record.repo, base);
+    return free.ok ? free.branch : base;
+  });
   return { ok: s.ok, text: s.text };
 }
 
@@ -217,20 +297,31 @@ function prBody(files: readonly { path: string }[]): string {
   ].join('\n');
 }
 
-/** After the yes to the second question: the new branch with exactly the files shown, and its pull request. */
+/** After the one yes once the files were shown: the new branch with exactly those files, and its pull request. */
 export function openDraft(paths: Paths, opts: { repo: string; revision: string; expect: string | undefined; now: number }, gh: Gh): string {
   const { record, dir } = current(paths, opts.repo, opts.revision);
   const slug = record.repo;
-  if (record.pull_request) return `The draft of ${slug}@${record.revision} is open already: ${record.pull_request.url}\n${whenLaunchesUse(record.pull_request, record.revision)}.`;
+  if (record.pull_request) {
+    const blocked = blockedBy(record, pullRequestRestReader(gh));
+    if (blocked) return `${blocked.replace(/^t/, 'T')}.\n${whenLaunchesUse(record.pull_request, record.revision)}.`;
+    throw new CommandError(ended(record));
+  }
   if (!fs.existsSync(dir)) throw new CommandError(`the draft folder ${dir} is gone: run /kharos:setup again`);
-  const s = shown(record, dir);
+  const forge = ghForge(gh);
+  let nameError: string | null = null;
+  const s = shown(record, dir, (base) => {
+    const free = freeBranch(forge, slug, base);
+    if (free.ok) return free.branch;
+    nameError = free.error;
+    return base;
+  });
+  if (nameError !== null) throw new CommandError(`no new branch name could be checked on ${slug} (${nameError}): nothing was opened`);
   if (!s.ok || s.token === null || s.branch === null) throw new CommandError('the draft is not ready: run kharos env-draft show, and fix what env-check calls a problem');
   if (opts.expect !== s.token) throw new CommandError('the token is not the one of the files shown (they changed since, or it is another draft): nothing was opened. Run kharos env-draft show again, and ask again.');
   if (!SHA_RE.test(record.commit) || !SHA_RE.test(record.tree)) throw new CommandError('the draft record has no commit to build on: run /kharos:setup again');
   const branch = s.branch;
   // Never a branch a person works on: only a new branch of kharos's own name, never the launch branch.
   if (!isEnvironmentBranchName(branch) || branch === record.revision) throw new CommandError(`${branch} is not a branch kharos may make`);
-  const forge = ghForge(gh);
   const made = forge.createBranch(slug, branch, { commit: record.commit, tree: record.tree }, s.files, `chore: declare the cloud environment in ${DECLARATION_PATH}\n\nDrafted by /kharos:setup from the repository's files and reviewed before this commit; the setup script was not run.`);
   if (!made.ok) throw new CommandError(`the branch ${branch} was not made: ${made.error}`);
   const pr = openPullRequest(gh, slug, branch, record.revision, TITLE, prBody(s.files));

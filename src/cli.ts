@@ -22,7 +22,7 @@ import { openDraft, prepareDraft, realClone, showDraft } from './env-pr.ts';
 import { kick, KICKS_QUEUE, permissionDenied, postToolUse, postToolUseFailure, preToolUse, sessionStart, stop, type Ctx, type HookInput } from './hook.ts';
 import { dispatchQueued, kickQueue } from './queue.ts';
 import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from './launch.ts';
-import { ghForge, realGh } from './forge.ts';
+import { ghForge, pullRequestRestReader, realGh } from './forge.ts';
 import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
 import { readAccountPolicy } from './org-confirmations.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError } from './setup.ts';
@@ -447,12 +447,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         }
         if (sub === 'show') {
           if (flag(args, 'expect') !== undefined) throw new cmd.CommandError('env-draft show takes no --expect');
-          const r = showDraft(paths, { repo, revision });
+          const r = showDraft(paths, { repo, revision }, realGh(env));
           out(r.text);
           return r.ok ? 0 : 1;
         }
         const opts = { repo, revision, expect: flag(args, 'expect'), now };
-        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env)) : openDraft(paths, opts, realGh(env)));
+        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env), pullRequestRestReader(realGh(env))) : openDraft(paths, opts, realGh(env)));
         return 0;
       }
       case 'repo-init': {
