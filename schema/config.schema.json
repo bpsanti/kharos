@@ -117,6 +117,11 @@
           "type": "string",
           "description": "The environment's name as the account lists it; /kharos:setup writes it when the person picks the environment by name."
         },
+        "session_setup": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in in-session setup: each launch puts a SessionStart hook on its side branch that runs the setup script the repository declares in .kharos/environment.json inside the session, when the environment did not run that same script. /kharos:setup turns it on when the person picks it; see docs/setup.md."
+        },
         "permissions": {
           "enum": [
             "as-is",

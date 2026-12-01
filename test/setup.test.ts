@@ -349,7 +349,7 @@ test('setup: a repository with a setup script asks once whether the environment 
   const script = () => ({ status: 'found' as const, text: '#!/bin/sh\necho setup\n' });
   let r = runSetup(sb.paths, input(sb, { environment: 'demo', permissions: 'as-is' }), deps({ setupScript: script }));
   assert.equal(r.next.kind, 'ask-environment-ready');
-  if (r.next.kind === 'ask-environment-ready') assert.deepEqual(r.next, { kind: 'ask-environment-ready', environment: 'demo', script: 'tools/cloud/bootstrap.sh', changed: false });
+  if (r.next.kind === 'ask-environment-ready') assert.deepEqual(r.next, { kind: 'ask-environment-ready', environment: 'demo', script: 'tools/cloud/bootstrap.sh', changed: false, manual: [], session: null });
   assert.equal(loadConfig(sb.paths).exists, false);
 
   r = runSetup(sb.paths, input(sb, { environment: 'demo', permissions: 'as-is', confirmed: true }), deps({ setupScript: script }));

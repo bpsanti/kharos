@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The cloud environment a repository declares
+
+- A repository can declare what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value. `/kharos:setup`, `/kharos:doctor` and `kharos env-guide` read it instead of guessing from documents, and say what is still manual on claude.ai/code. Without the file, everything is as before.
+- In-session setup, off by default: for a declared script, `/kharos:setup` offers to run it inside each session, with nothing pasted. A hook on the launch's side branch runs it once per session, unless the environment ran that same script already, and tells the session which required variables are not set. It costs the platform's cache: the script runs at every session start.
+- With a declaration, the script `kharos env-guide` gives you to paste has one line more, which says on the machine which version of it ran.
+- New command `/kharos:env-draft`: it drafts the declaration and the setup script from the repository's build files, toolchains, services, CI and dev scripts, says what it could not determine, and never commits, launches or runs the script. `kharos env-check` checks both files in a checkout.
+- `/kharos:doctor` has the lines `environment needs` and `in-session setup`, and asks for a new confirmation when what the declaration leaves to you changes.
+
 ### Several accounts on one machine
 
 - `/kharos:accounts add <name> <folder>` declares a Claude account that is logged in under its own folder; `/kharos:run --account <name>` launches on it, a profile can pin one (`/kharos:accounts pin <name>`), and in plain words you name it.

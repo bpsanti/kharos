@@ -16,6 +16,12 @@ For what the follower does after that, see [follow.md](follow.md).
 A launch for another declared account than the one in use takes steps 2 and 3 in `kharos fire <id>`: one headless Claude Code of that account makes the `create`, and another the `run`, through the same hooks and the same one-run guard ([setup.md](setup.md#which-account-a-launch-goes-to)).
 It is not tried again by itself: what came of it is printed, and `/kharos:run --resume <id>` goes on from there.
 
+## The side branch
+
+A launch starts on the branch asked for, unless something has to be in the clone for that session alone: the permission hook of unblock all ([permissions.md](permissions.md#unblock-all)), or the hook of the in-session setup ([setup.md](setup.md#the-in-session-setup)).
+Then kharos makes a branch `kharos/<id>` on GitHub, one commit on top of the branch asked for, and the session starts there.
+It is made through the GitHub API with your `gh`, so no checkout changes; the session is told to keep that commit out of its work, and `/kharos:close` deletes the branch while its tip is still that commit.
+
 ## When an answer is lost
 
 When the answer to `run` is lost, `/kharos:run --resume <id>` asks `list_runs` for the session instead of firing again.

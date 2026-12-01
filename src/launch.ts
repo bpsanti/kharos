@@ -7,7 +7,7 @@ import { CLOUD_PLAN_NAMES, readAuthStatus } from './account.ts';
 import { autoModeRefusal } from './account-mode.ts';
 import { buildCreateBody, clean, gitBranch, MAX_INSTRUCTION_CHARS, sha256, sideBranchLines } from './body.ts';
 import { ConfigError, loadConfig, MAX_OPEN_TRADEOFF, otherAccount, pickProfile, repoSlug, type Config, type OutputConfig, type Profile } from './config.ts';
-import { ghForge, realGh, type Forge } from './forge.ts';
+import { ghForge, realGh, type Forge, type Outcome, type RepoSnapshot } from './forge.ts';
 import { appendLine, writeJsonAtomic } from './fsutil.ts';
 import { unmigratedNote } from './accounts.ts';
 import { sharedPaths, type Paths } from './paths.ts';
@@ -15,6 +15,8 @@ import { activeCount, bodyPath, collectGarbage, formatId, queuedLaunches, slotHo
 import { buildEvent, enqueue } from './events.ts';
 import { hooksBlocked, mirrorRefusal, readManagedPolicy, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy } from './org-confirmations.ts';
+import { DECLARATION_PATH, readNeeds } from './declaration.ts';
+import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, parseRulesText, planHook, type FileChange } from './permission-hook.ts';
 import { SETTINGS_PATH, SettingsError } from './settings.ts';
 import { readRemoteHookFiles, type RemoteHookFiles } from './permissions.ts';
@@ -135,14 +137,18 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   // With the opt-in permission hook, the rules on the branch now are the ones the session's hook uses,
   // so kharos can attribute its decisions. An unreadable branch gives no rules, and no attribution;
   // nor does a managed policy that runs no repository hook.
-  const policy = config.permission_hook || config.preflight_auto ? accountPolicy(paths, (opts.managedPolicy ?? (() => readManagedPolicy(env)))()) : null;
+  const policy = config.permission_hook || config.preflight_auto || profile.session_setup ? accountPolicy(paths, (opts.managedPolicy ?? (() => readManagedPolicy(env)))()) : null;
   let hookRules = null;
   if (config.permission_hook && policy && !hooksBlocked(policy)) {
     const found = (opts.hookFiles ?? ((r, rev) => readRemoteHookFiles(r, rev, env)))(profile.repo, profile.revision);
     hookRules = found.status === 'found' ? hookSnapshot(found.files) : null;
   }
   const forge = opts.forge ?? ghForge(realGh(env));
-  const auto = config.preflight_auto && policy ? planAuto(paths, config, profile, instruction, policy, forge, opts.now) : null;
+  // One read of the branch serves both, so what they write is one commit on top of one tip.
+  let snapped: Outcome<{ snapshot: RepoSnapshot }> | null = null;
+  const snapshot = () => (snapped ??= forge.snapshot(profile.repo, profile.revision, (all) => selectForLaunch(all, config.preflight_auto, profile.session_setup === true)));
+  const auto = config.preflight_auto && policy ? planAuto(paths, config, profile, instruction, policy, snapshot, opts.now) : null;
+  const setup = profile.session_setup && policy ? planSetup(profile, policy, snapshot, forge, auto && 'files' in auto ? auto.files : []) : null;
   const repoAsk = recentRepoRules(paths, profile.repo, profile.revision, opts.now);
 
   // A queued launch is fired later from a headless Claude Code in auto mode, where Claude Code's classifier approves the fire.
@@ -216,21 +222,30 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
       ...(opts.no_push ? { no_push: true } : {}),
       ...(full ? { queue: { queued_at: createdAt, tries: 0, next_try_at: null, blocked: null, fired_by_queue_at: null } } : {}),
       preflight: auto === null ? null : 'skipped' in auto ? { status: 'skipped', reason: auto.skipped } : { status: 'creating', branch: `kharos/${id}`, base: profile.revision, applied: auto.patterns },
+      ...(setup === null ? {} : { session_setup: 'skipped' in setup ? { status: 'skipped', reason: setup.skipped } : { status: 'creating', branch: `kharos/${id}`, base: profile.revision, script: setup.spec.script } }),
     };
     reg.sessions[id] = s;
     if (full) enqueue(paths, [buildEvent(s, 'session.queued', 'launching', `every watch.max_open slot is taken (${activeCount(reg)} of ${config.watch.max_open}); it fires by itself when one frees`, opts.now)]);
     return s;
   });
-  if (auto === null || 'skipped' in auto) return prepared;
+  const rules = auto && 'files' in auto ? auto : null;
+  const script = setup && 'files' in setup ? setup : null;
+  const base = rules?.base ?? script?.base;
+  if (!base) return prepared;
 
   // The side branch is made outside the registry lock: it is a few calls to GitHub.
   const id = prepared.id;
   const branch = `kharos/${id}`;
-  const made = forge.createBranch(profile.repo, branch, auto.base, auto.files, `chore: add the kharos permission hook for cloud session ${id}\n\nAutomatic permission preflight; kharos deletes this branch when the session is closed.`);
+  const adds = [...(rules ? ['the kharos permission hook'] : []), ...(script ? ['the kharos in-session setup hook'] : [])].join(' and ');
+  const why = [...(rules ? ['Automatic permission preflight'] : []), ...(script ? ['In-session setup'] : [])].join(' and ');
+  const files = new Map([...(rules?.files ?? []), ...(script?.files ?? [])].map((f) => [f.path, f]));
+  const made = forge.createBranch(profile.repo, branch, base, [...files.values()], `chore: add ${adds} for cloud session ${id}\n\n${why}; kharos deletes this branch when the session is closed.`);
   return updateRegistry(paths, (reg) => {
     const s = reg.sessions[id] as Session;
     if (!made.ok) {
-      s.preflight = { status: 'skipped', reason: `the side branch ${branch} could not be created (${made.error}); the session starts on ${profile.revision} without the suggested rules` };
+      const failed = `the side branch ${branch} could not be created (${made.error}); the session starts on ${profile.revision} without`;
+      if (rules) s.preflight = { status: 'skipped', reason: `${failed} the suggested rules` };
+      if (script) s.session_setup = { status: 'skipped', reason: `${failed} the in-session setup of ${script.spec.script}` };
       return s;
     }
     const body = buildCreateBody({
@@ -239,15 +254,17 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
       instruction,
       profile: { ...profile, revision: branch },
       model,
-      footerLines: [...(opts.footer_lines ?? []), ...sideBranchLines(branch, profile.revision, made.commit)],
+      footerLines: [...(opts.footer_lines ?? []), ...sideBranchLines(branch, profile.revision, made.commit, adds)],
       push: !opts.no_push,
       now: opts.now,
     });
     writeJsonAtomic(bodyPath(paths, id), body);
     s.revision = branch;
-    s.permission_hook = auto.rules;
-    s.preflight = { status: 'applied', branch, base: profile.revision, commit: made.commit, applied: auto.patterns, mirrored: auto.mirrored, unblock: auto.unblock, note: auto.note, deleted_at: null };
-    appendLine(paths.preflight, JSON.stringify({ at: new Date(opts.now).toISOString(), kharos: id, repo: profile.repo, base: profile.revision, branch, commit: made.commit, applied: auto.patterns, mirrored: auto.mirrored, unblock: auto.unblock }));
+    if (script) s.session_setup = { status: 'applied', branch, base: profile.revision, commit: made.commit, script: script.spec.script, deleted_at: null };
+    if (!rules) return s;
+    s.permission_hook = rules.rules;
+    s.preflight = { status: 'applied', branch, base: profile.revision, commit: made.commit, applied: rules.patterns, mirrored: rules.mirrored, unblock: rules.unblock, note: rules.note, deleted_at: null };
+    appendLine(paths.preflight, JSON.stringify({ at: new Date(opts.now).toISOString(), kharos: id, repo: profile.repo, base: profile.revision, branch, commit: made.commit, applied: rules.patterns, mirrored: rules.mirrored, unblock: rules.unblock }));
     return s;
   });
 }
@@ -258,11 +275,11 @@ type AutoPlan = { patterns: string[]; mirrored: string[]; unblock: boolean; note
  * What automatic permission preflight writes for this launch: the suggested allow patterns and prefix rules, through
  * the hook's plan and filters, with no broad pattern of its own, and the unblock preset while it is confirmed.
  */
-function planAuto(paths: Paths, config: Config, profile: Profile, instruction: string, policy: ManagedPolicy, forge: Forge, now: number): AutoPlan {
+function planAuto(paths: Paths, config: Config, profile: Profile, instruction: string, policy: ManagedPolicy, snapshot: () => Outcome<{ snapshot: RepoSnapshot }>, now: number): AutoPlan {
   if (!config.permission_hook) return { skipped: 'preflight_auto is on, but permission_hook is off, so nothing was applied' };
   const blocked = hooksBlocked(policy);
   if (blocked) return { skipped: `${blocked}; nothing was applied` };
-  const read = forge.snapshot(profile.repo, profile.revision, selectFiles);
+  const read = snapshot();
   if (!read.ok) return { skipped: `${repoSlug(profile.repo)}@${profile.revision} could not be read with gh (${read.error}); nothing was applied` };
   const snap = read.snapshot;
   const ask = snapshotAsk(snap);
@@ -308,6 +325,57 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
     base: snap.base,
     rules: rules && !('error' in rules) ? rules : null,
   };
+}
+
+/** The files a launch reads of the branch: what automatic preflight reads, and the declaration for the in-session setup. */
+function selectForLaunch(all: readonly string[], auto: boolean, setup: boolean): string[] {
+  const own = setup ? [SETTINGS_PATH, DECLARATION_PATH].filter((p) => all.includes(p)) : [];
+  return [...new Set([...(auto ? selectFiles(all) : []), ...own])];
+}
+
+type SetupPlan = { spec: SetupSpec; files: { path: string; content: string }[]; base: { commit: string; tree: string } } | { skipped: string };
+
+/**
+ * What the in-session setup writes for this launch: the hook and the declared script's SHA-256 on the branch,
+ * on top of the settings automatic preflight leaves. Anything it cannot tell leaves the launch without it.
+ */
+function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outcome<{ snapshot: RepoSnapshot }>, forge: Forge, written: { path: string; content: string }[]): SetupPlan {
+  const without = 'the session starts without the in-session setup';
+  if (hooksBlocked(policy)) return { skipped: `the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook; ${without}` };
+  const where = `${repoSlug(profile.repo)}@${profile.revision}`;
+  const read = snapshot();
+  if (!read.ok) return { skipped: `${where} could not be read with gh (${read.error}); ${without}` };
+  const { files, unreadable, base } = read.snapshot;
+  if (!base) return { skipped: `${read.snapshot.label} has no commit to start a side branch from; ${without}` };
+  const bad = [SETTINGS_PATH, DECLARATION_PATH].find((p) => unreadable.has(p));
+  if (bad) return { skipped: `${bad} of ${where} could not be read as text; ${without}` };
+  const text = files.get(DECLARATION_PATH);
+  const needs = readNeeds(text === undefined ? { status: 'absent' } : { status: 'found', text });
+  if (needs.status !== 'declared') return { skipped: needs.status === 'none' ? `${where} has no ${DECLARATION_PATH}; ${without}` : `${DECLARATION_PATH} of ${where}: ${needs.error}; ${without}` };
+  const path = needs.declaration.setup_script;
+  if (path === null) return { skipped: `${DECLARATION_PATH} of ${where} declares no setup script, so there is nothing to run` };
+  // The same commit, so the script's SHA-256 is the one in the clone even when the branch moves meanwhile.
+  const more = forge.snapshot(profile.repo, base.commit, (all) => all.filter((p) => p === path));
+  if (!more.ok) return { skipped: `${path} of ${where} could not be read with gh (${more.error}); ${without}` };
+  const script = more.snapshot.files.get(path);
+  if (script === undefined) return { skipped: `${DECLARATION_PATH} of ${where} declares ${path}, which ${more.snapshot.unreadable.has(path) ? 'could not be read as text' : 'is not there'}; ${without}` };
+  const spec = setupSpec(needs.declaration, path, script);
+  try {
+    const settings = written.find((f) => f.path === SETTINGS_PATH)?.content ?? files.get(SETTINGS_PATH) ?? null;
+    return { spec, base, files: planSetupHook(settings, spec).flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }])) };
+  } catch (err) {
+    if (err instanceof SettingsError) return { skipped: `${err.message}; ${without}` };
+    throw err;
+  }
+}
+
+/** The line a launch prints about the in-session setup, or null when the profile has it off. */
+export function setupLine(s: Session): string | null {
+  const e = s.session_setup;
+  if (!e) return null;
+  if (e.status === 'skipped') return `environment setup: ${e.reason}.`;
+  if (e.status === 'creating') return `environment setup: the side branch ${e.branch} was not finished; the session starts on ${e.base} without the in-session setup.`;
+  return `environment setup: a hook on the side branch ${e.branch} (from ${e.base}) runs ${e.script} as the session starts, unless the environment ran that same script. ${e.base} is not changed; /kharos:close deletes the branch.`;
 }
 
 /** The line a launch prints about automatic permission preflight, or null when it was off. */

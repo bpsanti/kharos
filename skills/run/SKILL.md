@@ -42,7 +42,7 @@ Never run `kharos rearm` in any step below, even when an answer mentions a re-ar
    With `--file`, pass `--file <path>` and no text between the markers.
    If it prints "not launched", show its output to the person and stop.
    If it prints "queued", show its output to the person and stop: do not call RemoteTrigger and start no follower; kharos fires the launch by itself when a slot frees.
-   If it prints a `permission preflight:` line, show that line to the person as it is.
+   If it prints a `permission preflight:` line or an `environment setup:` line, show it to the person as it is.
    If it prints lines that start with `account`, show them to the person as they are: they say which account the launch goes to and how much each one has used.
    If it prints a line that starts with `kharos` and says a newer version is available, show that line to the person as it is.
    If it says the launch goes on with the kharos command `fire <id>`, the launch is for another account than the one in use: run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" fire <id>` exactly once, with the Bash timeout set to 600000 ms, show its output to the person as it is, call no RemoteTrigger, and go to step 6.

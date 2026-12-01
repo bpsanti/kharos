@@ -12,6 +12,9 @@ import { CommandError } from './commands.ts';
 import { applyUnblockAll, approveUnblockAll, describeUnblockAll, preview, readUnblockAll, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_UNDO, withNoOrgSettings, type Part } from './unblock-all.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
+import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
+import { SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
+import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
 import { clean } from './body.ts';
 import { DEFAULT_WATCH, isPermissionChoice, loadConfig, MAX_OPEN_CHOICES, MAX_OPEN_TRADEOFF, maxOpenChosen, normalizeRepo, otherAccount, PERMISSION_CHOICES, permissionChoice, repoSlug, saveConfig, type Config, type PermissionChoice, type Profile } from './config.ts';
@@ -129,8 +132,12 @@ export type Next =
   | { kind: 'ask-initial-commit' }
   | { kind: 'ask-adopt'; profiles: string[] }
   | { kind: 'ask-environment'; options: EnvironmentChoice[]; problem?: string }
-  /** The repository ships a setup script: does the picked environment run it? */
-  | { kind: 'ask-environment-ready'; environment: string; script: string; changed: boolean }
+  /**
+   * The repository ships a setup script, or declares what only a person sets: does the picked environment run
+   * it, and have them? `script` is null when only the second is open, `manual` empty when only the first is.
+   * `session` is there for a declared script: whether it can run inside each session instead, and why not.
+   */
+  | { kind: 'ask-environment-ready'; environment: string; script: string | null; changed: boolean; manual: string[]; session: { unavailable: string | null } | null }
   /** No environment fits: the assisted path of `kharos env-guide`. */
   | { kind: 'env-assist'; action: string }
   | {
@@ -181,6 +188,8 @@ export interface SetupInput {
   noOrgSettings?: boolean;
   /** The person said the picked environment is set up for the repository (it runs its setup script). */
   confirmed?: boolean;
+  /** Whether the declared setup script runs inside each session, the person's answer to the setup script question. */
+  sessionSetup?: boolean;
   /** How many cloud sessions may be open at once, the person's answer to the watch.max_open question. */
   maxOpen?: number;
   /** The folders every account shared, when this account has files of its own. */
@@ -391,21 +400,53 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
 
   // A repository that ships a setup script needs an environment that runs it, which only the person can say.
   let readyQuestion: Next | null = null;
-  const script = environment && !(heads.readable && (heads.empty || !heads.hasRevision)) ? deps.setupScript(url, revision) : null;
+  const readable = environment !== null && !(heads.readable && (heads.empty || !heads.hasRevision));
+  const needs: Needs = readable ? readNeeds(deps.declaration?.(url, revision) ?? { status: 'absent' }) : { status: 'none' };
+  const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
+  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : deps.setupScript(url, revision, scriptPath)) : null;
+  const managed = accountPolicy(paths, deps.managedPolicy());
+  // The in-session setup: for a declared script only, where a repository hook runs, and with a login that can push a side branch.
+  const sessionRefusal = () =>
+    needs.status !== 'declared' || script?.status !== 'found'
+      ? `${slug}@${revision} has no ${DECLARATION_PATH} that declares a setup script`
+      : hooksBlocked(managed)
+        ? "the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook"
+        : deps.repoRole(url) === 'read'
+          ? `your GitHub login cannot push to ${slug}, so kharos cannot make the side branch of a launch`
+          : null;
+  if (input.sessionSetup && readable) {
+    const refusal = sessionRefusal();
+    if (refusal) throw new SetupError(`--session-setup on is not available here: ${refusal}`);
+  }
+  const sessionSetup = input.sessionSetup ?? existing?.session_setup ?? false;
+  const inSession = sessionSetup && needs.status === 'declared' && !hooksBlocked(managed);
   const confirmedSetup = findSetup(loadSetups(paths), account, slug, revision);
-  if (environment && script?.status === 'found' && !input.confirmed) {
-    const same = confirmedSetup?.environment === environment.id;
-    const changed = same && confirmedSetup.script_sha256 !== scriptDigest(script.text);
-    if (!same || changed) {
+  if (environment && !input.confirmed) {
+    const open = openNeeds(needs, script?.status === 'found' && !inSession ? script.text : null, confirmedSetup, environment.id);
+    if (open.script || open.manual.length) {
       const label = environment.name ? `"${environment.name}"` : environment.id;
+      const since = open.changed ? ', which changed since you confirmed this environment' : '';
+      const manual = open.manual.length ? `${DECLARATION_PATH} of ${slug} declares what only you can set on claude.ai/code: ${open.manual.join('; ')}` : '';
+      const session = open.script && needs.status === 'declared' ? { unavailable: sessionRefusal() } : null;
       steps[3] = {
         title: TITLES[3],
         state: 'choose',
-        detail: `${label}; ${slug} ships ${SETUP_SCRIPT_PATH}${changed ? ', which changed since you confirmed this environment' : ''}`,
-        action: `Say whether ${label} runs it; if not, kharos env-guide prepares it to paste.`,
+        detail: `${label}; ${[...(open.script ? [`${slug} ships ${scriptPath}`] : []), ...(manual ? [manual] : [])].join('; ')}${since}`,
+        action: !open.script
+          ? `Say whether ${label} has ${open.manual.length === 1 ? 'it' : 'them'}; if not, kharos env-guide prints what goes where.`
+          : session && !session.unavailable
+            ? `Say whether ${label} runs it${manual ? ' and has the rest' : ''}, or whether each session runs it instead, with nothing pasted; otherwise kharos env-guide prepares it to paste.`
+            : `Say whether ${label} runs it${manual ? ' and has the rest' : ''}; if not, kharos env-guide prepares it to paste.`,
       };
-      readyQuestion = { kind: 'ask-environment-ready', environment: environment.name || environment.id, script: SETUP_SCRIPT_PATH, changed };
+      readyQuestion = { kind: 'ask-environment-ready', environment: environment.name || environment.id, script: open.script ? scriptPath : null, changed: open.changed, manual: open.manual, session };
     }
+  }
+  // A declaration that cannot be used settles nothing, and does not stop a launch: the doctor keeps saying it.
+  if (steps[3]?.state === 'ok' && needs.status === 'invalid') steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} of ${slug}@${revision}: ${needs.error}`, action: 'Fix the file on that branch; kharos env-check checks it in a checkout.' };
+  else if (steps[3]?.state === 'ok' && needs.status === 'declared' && scriptPath !== null && script?.status === 'absent') steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} declares ${scriptPath}, which is not on ${revision}`, action: 'Add the script, or fix the file, on that branch.' };
+  else if (steps[3]?.state === 'ok' && needs.status === 'declared') {
+    const manual = manualParts(needs.declaration);
+    steps[3] = { ...steps[3], detail: `${steps[3].detail}; ${inSession && script?.status === 'found' ? `each session runs ${scriptPath} unless the environment ran it; ` : ''}${manual.length ? `set by hand there, as you confirmed: ${manual.join('; ')}` : `${DECLARATION_PATH} asks for nothing to set by hand`}` };
   }
 
   // 5. Commit identity: kharos cannot read the environment's variables, so it says how it works.
@@ -417,7 +458,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   );
 
   // 6. Permission prompts: every mode, asked once.
-  let policy = accountPolicy(paths, deps.managedPolicy());
+  let policy = managed;
   if (input.noOrgSettings) {
     if (input.permissions !== 'unblock-all') throw new SetupError('--no-org-settings goes with --permissions unblock-all: it is a statement made in the confirmation of unblock all');
     try {
@@ -501,6 +542,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     ...(env.name ? { environment_name: env.name } : {}),
     ...(choice ? { permissions: choice } : {}),
     ...(account ? { account } : {}),
+    ...(input.sessionSetup !== undefined ? { session_setup: input.sessionSetup } : {}),
   });
   if (input.confirmed && account) {
     recordSetup(paths, {
@@ -509,7 +551,9 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
       revision,
       environment: env.id,
       confirmed_at: new Date(input.now).toISOString(),
-      script_sha256: script?.status === 'found' ? scriptDigest(script.text) : null,
+      // With the in-session setup, the confirmation is about the settings alone: it does not say the script was pasted.
+      script_sha256: script?.status === 'found' && !inSession ? scriptDigest(script.text) : null,
+      ...(needs.status === 'declared' ? { needs_sha256: needsDigest(needs.declaration) } : {}),
     });
   }
   let unblockFailed: string | null = null;
@@ -549,7 +593,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     `Commits: authored as Claude <noreply@anthropic.com> unless ${envLabel} sets GIT_AUTHOR_* and GIT_COMMITTER_* (on claude.ai/code: the environment's settings, Environment variables).`,
     `Permissions: ${choice ? CHOICE_TEXT[choice] : 'not chosen'}${choice === 'unblock-all' ? ` (now ${describeUnblockAll(readUnblockAll(paths, input.env, policy).parts).text})` : ''}; ${accountAutoNow(input.env) ? ACCOUNT_AUTO_LAUNCHES : launches}.`,
     ...(input.confirmed && script?.status === 'unreadable'
-      ? [`Setup script: ${SETUP_SCRIPT_PATH} could not be read (${clean(script.error, 120)}), so /kharos:doctor will ask you to paste it again, and to confirm once it can read it.`]
+      ? [`Setup script: ${scriptPath} could not be read (${clean(script.error, 120)}), so /kharos:doctor will ask you to paste it again, and to confirm once it can read it.`]
       : open.length
         ? [`Check: ${open.length} warning(s) in /kharos:doctor; the first: ${(open[0] as Check).name}: ${clean((open[0] as Check).detail, 160)}`]
         : []),
@@ -590,7 +634,17 @@ export function formatSetup(r: SetupResult): string {
   });
   const n = r.next;
   if (n.kind === 'ask-environment-ready') {
-    lines.push('', `Does "${n.environment}" run ${n.script}${n.changed ? ' as it is now' : ''}? Yes records it; no runs kharos env-guide to paste it.`);
+    const manual = n.manual.length ? `have ${n.manual.join('; ')}` : '';
+    const no = n.script ? 'no runs kharos env-guide to paste it' : 'no runs kharos env-guide, which prints what goes where';
+    lines.push('', `Does "${n.environment}" ${[...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ')}? Yes records it; ${no}.`);
+    if (n.session && !n.session.unavailable) {
+      lines.push(
+        'Or the in-session setup, an option of its own (--session-setup on), with nothing to paste:',
+        `      does: ${SESSION_SETUP_DOES}`,
+        `      trade-off: ${SESSION_SETUP_COST}`,
+        ...(n.manual.length ? [`      still yours to set on claude.ai/code, with either: ${n.manual.join('; ')}`] : []),
+      );
+    } else if (n.session) lines.push(`The in-session setup, which pastes nothing, is not available here: ${n.session.unavailable}.`);
   } else if (n.kind === 'env-assist') {
     lines.push('', n.action);
   } else if (n.kind === 'ask-adopt') {

@@ -60,7 +60,7 @@ It puts the permission hook with its unblock preset on a side branch of each lau
 kharos logs each of the hook's decisions in the sessions it launched and follows.
 Accepted direction, not built yet: its rules may grow from the person's own clicks on the session page: kharos proposes that exact command as a diff and adds it only after the person approves it.
 Rules stay with the repository they were approved for; kharos never offers one repository's rule to another.
-It changes a repository only with the person's explicit yes: the side branch of a launch under the unblock all they confirmed, or the initial commit an empty repository needs; it never changes a branch the person works on.
+It changes a repository only with the person's explicit yes: the side branch of a launch under the unblock all they confirmed or the in-session setup they turned on, or the initial commit an empty repository needs; it never changes a branch the person works on.
 Accepted direction, not built yet: when a session is silent or looping, kharos may send it one fixed nudge per notice (push the work, then end with a mark), says so in the event, and a profile can turn it off.
 In that same direction, and only when a profile opts in (off by default), the nudge may tell a session waiting on its own question to pick the safest option and record which one and why in its end mark; kharos still supplies no answer.
 

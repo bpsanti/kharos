@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bpsanti/kharos/schema/environment.schema.json",
+  "title": "What a repository's cloud environment needs (.kharos/environment.json)",
+  "description": "Names only: this file never holds the value of a variable.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "setup_script": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[\\w.-]+(?:/[\\w.-]+)*$",
+      "description": "The path of the Bash setup script in the repository. Pasted on claude.ai/code it runs before Claude Code starts; with the in-session setup, kharos runs it inside the session. null or absent: the environment needs none."
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "enum": [
+            "none",
+            "limited",
+            "full"
+          ],
+          "default": "limited",
+          "description": "The network access level of the environment. Only \"limited\" needs nothing set by hand."
+        },
+        "hosts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:\\*\\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]$"
+          },
+          "description": "The hosts the setup and the session reach beyond the ones Limited allows by default, to add under \"Allowed domains\". No scheme, port or path. Empty with \"none\"."
+        }
+      }
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          },
+          "required": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether the work of a session fails without it. A required variable is set by hand on claude.ai/code."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What it is for, never what it holds."
+          }
+        }
+      }
+    }
+  }
+}
