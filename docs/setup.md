@@ -120,9 +120,9 @@ An organization that turns auto mode off on that account refuses such a launch; 
 ### Usage
 
 `/kharos:list`, `/kharos:accounts` and the launch show how much of its week each declared account has used.
-It comes from `claude -p "/usage"` run on each account, which spends no tokens; a number is kept for 5 minutes, and `kharos list --no-usage` skips it.
+It comes from `claude -p "/usage"` run on each account, which spends no tokens; a number is kept for 5 minutes.
 An account with no login, or an answer kharos does not recognize, shows `unknown` with the reason, never a number.
-From 85% of the week kharos adds a warning line; `warn_at` in `accounts.json` changes that number.
+From 85% of the week kharos adds a warning line.
 The usage decides nothing.
 
 ### Sessions stay on their account

@@ -25,17 +25,13 @@ export interface Account {
 
 export interface Declared {
   accounts: Account[];
-  /** The share of the week, in percent, from which kharos warns about an account. It only warns. */
-  warnAt: number;
 }
 
 interface AccountsFile {
   version: 1;
-  warn_at?: number;
   accounts: Record<string, { config_dir: string }>;
 }
 
-export const DEFAULT_WARN_AT = 85;
 /** Starts with a letter, so a session id that carries the name (k-work-0007) can be told from one that does not. */
 const NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
 const NAME_RULE = 'up to 24 lowercase letters, digits and hyphens, starting with a letter';
@@ -44,7 +40,6 @@ function validFile(v: unknown): boolean {
   return (
     isObject(v) &&
     v.version === 1 &&
-    (v.warn_at === undefined || (typeof v.warn_at === 'number' && v.warn_at > 0 && v.warn_at <= 100)) &&
     isObject(v.accounts) &&
     Object.entries(v.accounts).every(([name, a]) => NAME_RE.test(name) && isObject(a) && typeof a.config_dir === 'string' && path.isAbsolute(a.config_dir))
   );
@@ -52,7 +47,7 @@ function validFile(v: unknown): boolean {
 
 function loadFile(env: NodeJS.ProcessEnv): AccountsFile {
   const file = accountsFile(env);
-  const shape = `a kharos accounts file (version 1; "accounts" by name, ${NAME_RULE}, each with an absolute "config_dir"; "warn_at" from 1 to 100)`;
+  const shape = `a kharos accounts file (version 1; "accounts" by name, ${NAME_RULE}, each with an absolute "config_dir")`;
   return readState<AccountsFile>(file, validFile, shape) ?? { version: 1, accounts: {} };
 }
 
@@ -63,11 +58,10 @@ function dirOf(folder: string, env: NodeJS.ProcessEnv): string | null {
 
 /** The declared accounts. With KHAROS_HOME, which keeps every account's files in one folder, none can be told apart, so there are none. */
 export function loadDeclared(env: NodeJS.ProcessEnv): Declared {
-  if (env.KHAROS_HOME) return { accounts: [], warnAt: DEFAULT_WARN_AT };
+  if (env.KHAROS_HOME) return { accounts: [] };
   const f = loadFile(env);
   return {
     accounts: Object.entries(f.accounts).map(([name, a]) => ({ name, folder: a.config_dir, dir: dirOf(a.config_dir, env) })),
-    warnAt: f.warn_at ?? DEFAULT_WARN_AT,
   };
 }
 

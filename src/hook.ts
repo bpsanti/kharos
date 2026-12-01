@@ -52,6 +52,8 @@ export interface Ctx {
   ownerType?: (repo: string) => OwnerType;
   /** Test seam: how the Stop hook starts a follower process. */
   spawner?: Spawner;
+  /** Test seam for the Slack POST of a delivery inside a hook. */
+  fetch?: typeof fetch;
 }
 
 export type HookOutput = Record<string, unknown> | null;

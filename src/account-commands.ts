@@ -26,7 +26,7 @@ export async function showAccounts(paths: Paths, env: NodeJS.ProcessEnv, now: nu
   for (const r of await withUsage(accountRows(declared, paths, env), env, now, run)) {
     const where = r.account ? `${r.account.folder}${r.account.dir === dir ? ' (in use)' : ''}` : (dir ?? 'the default folder');
     lines.push(`${accountLabel(r.account)}  ${where}  ${r.usage ? usageText(r.usage) : ''}`);
-    const warn = usageWarning(r.account, r.usage, declared.warnAt);
+    const warn = usageWarning(r.account, r.usage);
     if (warn) lines.push(`  ${warn}`);
   }
   try {
@@ -57,27 +57,20 @@ export function pinAccount(paths: Paths, env: NodeJS.ProcessEnv, name: string | 
 export interface ListOptions {
   all: boolean;
   now: number;
-  /** Only this account. */
-  account?: string | undefined;
-  /** Leave the usage unread, so the list reads only local files. */
-  noUsage?: boolean;
   run?: Run;
 }
 
 /** The sessions of each account under its usage, the account in use first; as a plain list when none is declared. */
 export async function listAccounts(paths: Paths, env: NodeJS.ProcessEnv, opts: ListOptions): Promise<string> {
   const declared = loadDeclared(env);
-  const only = opts.account === undefined ? null : accountNamed(declared, opts.account, env);
   if (declared.accounts.length === 0) return list(paths, opts);
-  const all = accountRows(declared, paths, env);
-  const picked = only ? all.filter((r) => r.account?.name === only.name) : all;
-  const rows = opts.noUsage ? picked : await withUsage(picked, env, opts.now, opts.run);
+  const rows = await withUsage(accountRows(declared, paths, env), env, opts.now, opts.run);
   const shown = new Set<string>();
   return rows
     .map((r) => {
       const inUse = r === rows[0] && r.account?.dir === configDirOf(env);
       const head = `account ${r.account?.name ?? '(in use, not declared)'}${inUse ? ' (in use)' : ''}${r.usage ? `: ${usageText(r.usage)}` : ''}`;
-      const warn = usageWarning(r.account, r.usage, declared.warnAt);
+      const warn = usageWarning(r.account, r.usage);
       const lines = [head, ...(warn ? [warn] : [])];
       if (!shown.has(r.paths.state)) lines.push(sessions(r, paths, opts));
       shown.add(r.paths.state);

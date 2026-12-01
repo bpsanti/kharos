@@ -124,16 +124,19 @@ export function accountLabel(a: Account | null): string {
   return a ? a.name : 'the account in use, not declared';
 }
 
+/** The share of the week, in percent, from which kharos warns about an account. It only warns. */
+export const WARN_AT = 85;
+
 /** A warning about an account near its limit, and nothing more: the account of a launch stays the person's choice. */
-export function usageWarning(a: Account | null, u: Usage | null, warnAt: number): string | null {
+export function usageWarning(a: Account | null, u: Usage | null): string | null {
   const used = week(u);
-  return used === null || used < warnAt ? null : `warning: ${a ? `account ${a.name}` : 'the account in use'} has used ${used}% of its week (warn_at is ${warnAt}%). kharos only says so: it never changes the account.`;
+  return used === null || used < WARN_AT ? null : `warning: ${a ? `account ${a.name}` : 'the account in use'} has used ${used}% of its week. kharos only says so: it never changes the account.`;
 }
 
 /** The lines a launch shows before it is fired: which account it goes to, why, and how much each account has used. */
-export function launchLines(rows: AccountUsage[], target: { account: Account | null; chosen: 'flag' | 'pin' | 'in-use' }, warnAt: number): string[] {
+export function launchLines(rows: AccountUsage[], target: { account: Account | null; chosen: 'flag' | 'pin' | 'in-use' }): string[] {
   const why = { flag: 'named with --account', pin: 'pinned by the profile', 'in-use': 'the account in use' }[target.chosen];
-  const warn = usageWarning(target.account, rows.find((r) => r.account?.name === target.account?.name)?.usage ?? null, warnAt);
+  const warn = usageWarning(target.account, rows.find((r) => r.account?.name === target.account?.name)?.usage ?? null);
   return [
     `account: ${target.account ? `${target.account.name} (${why})` : accountLabel(null)}`,
     ...rows.map((r) => `account usage: ${accountLabel(r.account)}: ${r.usage ? usageText(r.usage) : 'not read'}`),

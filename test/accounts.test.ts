@@ -6,9 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { main } from '../src/cli.ts';
+import { main, runHook } from '../src/cli.ts';
 import { accountEnv, configDirNote, launchTarget, loadDeclared, locate, relabel } from '../src/declared.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
+import { enqueue, readOutbox, type KharosEvent } from '../src/events.ts';
 import { fireElsewhere, readElsewhere } from '../src/fire.ts';
 import { postToolUse, preToolUse, sessionStart, stop } from '../src/hook.ts';
 import { LaunchError } from '../src/launch.ts';
@@ -299,7 +300,7 @@ test('usage: an account with no login shows unknown, never a number, though /usa
   fs.writeFileSync(path.join(m.work, 'usage.txt'), 'a new format');
   assert.match((await m.run(['accounts', 'remove', 'main'])).stdout, /no longer declared/);
   fs.rmSync(m.paths(m.work).usage, { force: true });
-  assert.match((await m.run(['list', '--account', 'work'])).stdout, /^account work: usage unknown \(\/usage did not show the week in the form kharos knows\)/);
+  assert.match((await m.run(['list'])).stdout, /^account work: usage unknown \(\/usage did not show the week in the form kharos knows\)/m);
 });
 
 test('usage: each account is read by its own claude, kept a few minutes, and read again for another login', async () => {
@@ -318,9 +319,6 @@ test('usage: each account is read by its own claude, kept a few minutes, and rea
   login(m.work, 'someone');
   assert.equal((await readUsage(paths, env, T0 + USAGE_TTL_MS + 1)).state, 'read');
   assert.equal(usageCalls().length, 3, 'a kept number is one login\'s');
-  m.clearCalls();
-  await m.run(['list', '--no-usage']);
-  assert.equal(m.calls().length, 0, 'a list without usage starts no Claude Code');
 });
 
 test('usage: it is shown before a launch, near the limit it only warns, and the account never changes', async () => {
@@ -331,7 +329,7 @@ test('usage: it is shown before a launch, near the limit it only warns, and the 
     assert.equal(r.value, 0);
     assert.match(r.stdout, /^account usage: main: week 26% used/m);
     assert.match(r.stdout, /^account usage: work: week 91% used/m);
-    assert.equal(/^account warning: account work has used 91% of its week \(warn_at is 85%\)\. kharos only says so: it never changes the account\.$/m.test(r.stdout), account === 'work');
+    assert.equal(/^account warning: account work has used 91% of its week\. kharos only says so: it never changes the account\.$/m.test(r.stdout), account === 'work');
     assert.doesNotMatch(r.stdout, /warning: account main/, 'an account far from its limit is not warned about');
     assert.equal(sessions(paths).length, n + 1, 'launched where it was asked to');
   }
@@ -345,10 +343,10 @@ test('usage: it is shown before a launch, near the limit it only warns, and the 
   assert.match(r.stdout, /^account: main \(the account in use\)$/m);
   assert.match(r.stdout, /account main has used 100% of its week/);
   assert.equal(sessions(m.paths(m.work)).length, 1);
-  // warn_at is the person's.
-  const file = accountsFile(m.env);
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), warn_at: 20 }));
-  assert.match((await m.run(['list'])).stdout, /account work has used 26% of its week \(warn_at is 20%\)/);
+  // Below 85% of the week, no warning.
+  fs.writeFileSync(path.join(m.dir, '.claude', 'usage.txt'), 'Current week (all models): 84% used');
+  fs.rmSync(m.paths().usage, { force: true });
+  assert.doesNotMatch((await m.run(['list'])).stdout, /warning: account main/);
 });
 
 test('accounts: an account that is named and cannot launch refuses, and nothing goes to another', async () => {
@@ -536,9 +534,9 @@ test('sessions: ids from before accounts were declared stay with the account in 
   assert.equal(locate(m.paths(m.work), { ...m.env, CLAUDE_CONFIG_DIR: m.work }, 'k-0001').session?.title, 'of work');
   assert.match((await m.run(['followers', 'work/k-0001'])).stdout, /The session id is work\/k-0001\./);
   assert.equal(relabel('/kharos:send k-0001 "x", kharos follow k-0001 --detach, branch kharos/k-0001, /kharos:run --resume k-0001, k-00012', work), '/kharos:send work/k-0001 "x", kharos follow work/k-0001 --detach, branch kharos/k-0001, /kharos:run --resume work/k-0001, k-00012');
-  const list = (await m.run(['list', '--no-usage'])).stdout;
-  assert.match(list, /^account main \(in use\)\nk-0001 .*of main/m);
-  assert.match(list, /^account work\nwork\/k-0001 .*of work/m);
+  const list = (await m.run(['list'])).stdout;
+  assert.match(list, /^account main \(in use\)[^\n]*\nk-0001 .*of main/m);
+  assert.match(list, /^account work[^\n]*\n(?:warning: [^\n]*\n)?work\/k-0001 .*of work/m);
   assert.throws(() => locate(m.paths(), m.env, 'nope/k-0001'), /no account "nope" is declared/);
   assert.throws(() => locate(m.paths(), m.env, 'work/k-0009'), /no session k-0009 on account work/);
   const third = path.join(m.dir, '.claude-third');
@@ -581,7 +579,7 @@ test('hooks: a session of another declared account keeps a follower of its own a
 
 test('CLAUDE_CONFIG_DIR: a launch and the doctor say which account it means', async () => {
   const m = await machine(false);
-  const none = { accounts: [], warnAt: 85 };
+  const none = { accounts: [] };
   assert.equal(configDirNote(m.env, none), null);
   const explicit = { ...m.env, CLAUDE_CONFIG_DIR: path.join(m.dir, '.claude') };
   assert.match(configDirNote(explicit, none) ?? '', /the default folder: Claude Code may then use another login than with it unset/);
@@ -594,7 +592,7 @@ test('CLAUDE_CONFIG_DIR: a launch and the doctor say which account it means', as
   const named = (env: NodeJS.ProcessEnv, declared = none as ReturnType<typeof loadDeclared>) => runDoctor(empty, { now: T0, env, declared }, deps).filter((c) => /^account /.test(c.name)).map((c) => [c.name, c.level]);
   assert.deepEqual(named(m.env), []);
   assert.deepEqual(named(explicit), [['account folder', 'warn']]);
-  const declared = { accounts: [{ name: 'main', folder: path.join(m.dir, '.claude'), dir: null }, { name: 'work', folder: m.work, dir: m.work }], warnAt: 85 };
+  const declared = { accounts: [{ name: 'main', folder: path.join(m.dir, '.claude'), dir: null }, { name: 'work', folder: m.work, dir: m.work }] };
   assert.deepEqual(named(m.env, declared), [['account main', 'ok'], ['account work', 'warn']]);
 });
 
@@ -614,4 +612,67 @@ test('KHAROS_HOME: accounts cannot be told apart in one folder, so none is decla
   assert.deepEqual(loadDeclared(env).accounts, []);
   assert.match((await m.run(['accounts', 'add', 'x', m.work], '', env)).stderr, /KHAROS_HOME is set/);
   assert.match((await m.run(['prepare', '--account', 'work'], 'Do it.', env)).stdout, /not launched:\n {2}KHAROS_HOME is set/);
+});
+
+test('outputs: the hook after a call and at a turn end delivers the other accounts\' events, with only the Slack webhook of the account in use', async () => {
+  const m = await machine();
+  const dump = path.join(m.dir, 'command-env.txt');
+  const outputs = [{ type: 'slack' }, { type: 'command', argv: ['/bin/sh', '-c', `env > "${dump}"`] }];
+  for (const p of [m.paths(), m.paths(m.work)]) fs.writeFileSync(p.config, JSON.stringify({ ...JSON.parse(fs.readFileSync(p.config, 'utf8')), outputs }));
+  const event = (session: string): KharosEvent => ({
+    schema: 'kharos.event.v1', id: `${session}:waiting_permission:1`, event: 'session.waiting_permission', class: 'needs_you', session,
+    title: `of ${session}`, state: 'waiting_permission', previous_state: 'running', since: '2026-11-25T18:40:00Z', at: '2026-11-25T18:44:10Z',
+    url: null, repo: 'example/demo', pr: null, branch: null, reason: 'a question', open_notice: null,
+  });
+  const webhook = 'https://hooks.slack.com/services/T0/B0/main';
+  const env = { ...m.env, CLAUDE_PLUGIN_OPTION_SLACK_WEBHOOK: webhook, CLAUDE_CODE_OAUTH_TOKEN: 'main-token', ANTHROPIC_API_KEY: 'main-key' };
+  const posts: string[] = [];
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    posts.push(`${url} ${JSON.parse(String(init.body)).text.split('\n')[1]}`);
+    return new Response('ok', { status: 200 });
+  }) as unknown as typeof fetch;
+  const ctx = { paths: m.paths(), now: T0, env, spawner: () => null, fetch: fakeFetch, ownerType: () => null };
+  const hook = (name: string, c = ctx) => captured(() => runHook(name, c, () => JSON.stringify({ hook_event_name: name, tool_name: 'RemoteTrigger', tool_input: { action: 'list' }, tool_response: response(200, { data: [] }) })));
+
+  // A turn end delivers the work account's events and leaves those of the account in use as before.
+  enqueue(m.paths(), [event('k-0001')]);
+  enqueue(m.paths(m.work), [event('k-work-0001')]);
+  assert.equal((await hook('stop')).value, 0);
+  assert.deepEqual(posts, [`${webhook} of k-work-0001`]);
+  assert.deepEqual(readOutbox(m.paths(m.work)), []);
+  assert.equal(readOutbox(m.paths()).length, 1);
+  const got = fs.readFileSync(dump, 'utf8');
+  assert.match(got, new RegExp(`^CLAUDE_CONFIG_DIR=${m.work}$`, 'm'));
+  assert.doesNotMatch(got, /CLAUDE_PLUGIN_OPTION_|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|main-token|main-key/);
+
+  // After a call, the account in use goes first.
+  posts.length = 0;
+  enqueue(m.paths(m.work), [event('k-work-0002')]);
+  assert.equal((await hook('post-tool-use')).value, 0);
+  assert.deepEqual(posts, [`${webhook} of k-0001`, `${webhook} of k-work-0002`]);
+
+  // An unreadable outbox of another account holds up neither the hook nor the account in use.
+  posts.length = 0;
+  enqueue(m.paths(), [event('k-0002')]);
+  fs.writeFileSync(m.paths(m.work).outbox, 'not json');
+  assert.equal((await hook('post-tool-use')).value, 0);
+  assert.deepEqual(posts, [`${webhook} of k-0002`]);
+  assert.match(fs.readFileSync(path.join(m.paths().state, 'hook-errors.log'), 'utf8'), /post-tool-use: .*outbox/s);
+  fs.rmSync(m.paths(m.work).outbox);
+
+  // An unreadable accounts file neither.
+  posts.length = 0;
+  enqueue(m.paths(), [event('k-0003')]);
+  fs.writeFileSync(accountsFile(m.env), 'not json');
+  assert.equal((await hook('post-tool-use')).value, 0);
+  assert.deepEqual(posts, [`${webhook} of k-0003`]);
+
+  // With no account declared, a turn end delivers nothing.
+  const none = await machine(false);
+  for (const p of [none.paths(), none.paths(none.work)]) fs.writeFileSync(p.config, JSON.stringify({ ...JSON.parse(fs.readFileSync(p.config, 'utf8')), outputs }));
+  enqueue(none.paths(none.work), [event('k-0001')]);
+  posts.length = 0;
+  assert.equal((await hook('stop', { ...ctx, paths: none.paths(), env: { ...none.env, CLAUDE_PLUGIN_OPTION_SLACK_WEBHOOK: webhook } })).value, 0);
+  assert.deepEqual(posts, []);
+  assert.equal(readOutbox(none.paths(none.work)).length, 1);
 });

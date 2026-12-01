@@ -177,7 +177,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
   const auth = deps.auth();
   checks.push(...accountChecks(opts, deps, auth));
   if (opts.release) checkRelease(opts.release, add);
-  const declared = opts.declared ?? { accounts: [], warnAt: 0 };
+  const declared = opts.declared ?? { accounts: [] };
   const dirNote = configDirNote(opts.env, declared);
   if (dirNote) add('warn', 'account folder', dirNote, ['Keep it when that is the account you mean; otherwise unset CLAUDE_CONFIG_DIR and start Claude Code again, or name a declared account with --account.']);
   for (const a of declared.accounts) checkAccount(a, deps.authIn?.(accountEnv(opts.env, a.dir)) ?? null, add);

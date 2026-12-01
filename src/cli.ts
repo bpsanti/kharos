@@ -35,11 +35,11 @@ import { checkTarget, DEDICATED_FOOTER } from './outputs/firstmate.ts';
 import path from 'node:path';
 import { detachFollower, followLoop, sendAndFollow, startFollowers } from './follow.ts';
 import { accountRows, launchLines, withUsage } from './usage.ts';
-import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate, relabel, removeAccount, sameLogin, type Located } from './declared.ts';
+import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate, otherAccounts, relabel, removeAccount, sameLogin, type Located } from './declared.ts';
 import { elsewhereNote, healthAll, listAccounts, pinAccount, showAccounts } from './account-commands.ts';
 import { fireElsewhere, fireHint, readElsewhere } from './fire.ts';
 import type { Session } from './registry.ts';
-import { acknowledge, wait, WAIT_DEFAULTS } from './wait.ts';
+import { acknowledge, ROLE_ENV, wait, WAIT_DEFAULTS } from './wait.ts';
 import { applyUpdate, backgroundCheck, formatRelease, readReleaseView, realClaudeRunner, realReleaseDeps, updateNotice } from './release.ts';
 
 /** The flags each command reads: the rest are refused, so none is taken for another's value or ignored. */
@@ -61,7 +61,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   resume: NO_FLAGS,
   rearm: NO_FLAGS,
   show: NO_FLAGS,
-  list: { booleans: ['all', 'no-usage'], values: ['account'] },
+  list: { booleans: ['all'], values: [] },
   log: { booleans: ['full'], values: ['session'] },
   send: NO_FLAGS,
   result: NO_FLAGS,
@@ -184,7 +184,7 @@ const USAGE = `usage: kharos <command>
           [--output firstmate --status-file <home>/state/<task>.status --firstmate-home <home> [--firstmate-mode shared|dedicated]]
   accounts | accounts add <name> <folder> | accounts remove <name> | accounts pin <name> [--profile p] | accounts unpin [--profile p]   (the Claude accounts declared on this machine, with their usage; a launch goes to the one a person names or pins, never to one kharos picks)
   fire <id>   (the create and the one run of a launch prepared for another account than the one in use, through that account's own claude)
-  resume <id> | rearm <id> | show <id> | list [--all] [--account a] [--no-usage] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
+  resume <id> | rearm <id> | show <id> | list [--all] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
   send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
@@ -247,8 +247,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           throw err;
         }
         // Which account the launch goes to, and how much each one has used, before anything is fired.
-        const accountLines = to ? launchLines(usage, to, to.declared.warnAt) : [];
-        const dirNote = configDirNote(env, to?.declared ?? { accounts: [], warnAt: 0 });
+        const accountLines = to ? launchLines(usage, to) : [];
+        const dirNote = configDirNote(env, to?.declared ?? { accounts: [] });
         if (dirNote) accountLines.push(`account note: ${dirNote}`);
         const pre = [preflightLine(s), ...accountLines].filter((l) => l !== null && l !== '').join('\n');
         if (s.step === 'queued') {
@@ -306,7 +306,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         return 0;
       }
       case 'list':
-        out(await listAccounts(paths, env, { all: args.flags.all === true, now, account: flag(args, 'account'), noUsage: args.flags['no-usage'] === true }));
+        out(await listAccounts(paths, env, { all: args.flags.all === true, now }));
         notice();
         return 0;
       case 'log': {
@@ -540,7 +540,11 @@ function currentRepo(env: NodeJS.ProcessEnv): string | null {
 const DELIVERY_BUDGET_MS: Record<string, number> = {
   'post-tool-use': 20_000,
   'post-tool-use-failure': 10_000,
+  stop: 5_000,
 };
+
+/** The hooks that deliver the events of the account in use; every hook above delivers those of the other declared accounts. */
+const DELIVERS_IN_USE: ReadonlySet<string> = new Set(['post-tool-use', 'post-tool-use-failure']);
 
 const HOOKS: Record<string, (ctx: Ctx, input: HookInput) => Record<string, unknown> | null> = {
   'pre-tool-use': preToolUse,
@@ -580,18 +584,49 @@ export async function runHook(event: string, ctx: Ctx, stdin: () => string = rea
     }
     // Events go out right away from the hook, where the plugin's sensitive options are set.
     const budget = DELIVERY_BUDGET_MS[event];
-    if (budget !== undefined && readOutbox(ctx.paths).length) {
-      await deliver({ paths: ctx.paths, env: ctx.env, now: ctx.now, platform: process.platform, inHook: true, deadline: Date.now() + (ctx.deliveryBudgetMs ?? budget) });
+    if (budget !== undefined) {
+      const deadline = Date.now() + (ctx.deliveryBudgetMs ?? budget);
+      if (DELIVERS_IN_USE.has(event) && readOutbox(ctx.paths).length) {
+        await deliver({ paths: ctx.paths, env: ctx.env, now: ctx.now, platform: process.platform, inHook: true, deadline, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+      }
+      await deliverOthers(ctx, event, deadline);
     }
     if (KICKS_QUEUE.has(event)) kick(ctx);
   } catch (err) {
-    try {
-      appendLine(`${ctx.paths.state}/hook-errors.log`, `${new Date(ctx.now).toISOString()} ${event}: ${(err as Error).stack ?? String(err)}`);
-    } catch {
-      // nothing else to do: the session must go on
-    }
+    logHookError(ctx, event, err);
   }
   return 0;
+}
+
+function logHookError(ctx: Ctx, event: string, err: unknown): void {
+  try {
+    appendLine(`${ctx.paths.state}/hook-errors.log`, `${new Date(ctx.now).toISOString()} ${event}: ${(err as Error).stack ?? String(err)}`);
+  } catch {
+    // nothing else to do: the session must go on
+  }
+}
+
+/**
+ * The events of each other declared account, with that account's files, configuration and environment, after
+ * those of the account in use and within the same deadline. Only the Slack output looks for its webhook in this
+ * hook's environment. An account that cannot be read is logged and holds up no other.
+ */
+async function deliverOthers(ctx: Ctx, event: string, deadline: number): Promise<void> {
+  if (ctx.env[ROLE_ENV]) return;
+  let others: ReturnType<typeof otherAccounts> = [];
+  try {
+    others = otherAccounts(ctx.env, ctx.paths);
+  } catch (err) {
+    logHookError(ctx, event, err);
+  }
+  for (const o of others) {
+    if (Date.now() >= deadline) return;
+    try {
+      if (readOutbox(o.paths).length) await deliver({ paths: o.paths, env: o.env, webhooks: ctx.env, now: ctx.now, platform: process.platform, inHook: true, deadline, ...(ctx.fetch ? { fetch: ctx.fetch } : {}) });
+    } catch (err) {
+      logHookError(ctx, event, err);
+    }
+  }
 }
 
 /** The outputs given to one launch on the command line: today, the firstmate adapter. */
