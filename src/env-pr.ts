@@ -212,7 +212,7 @@ function readText(file: string): string | null {
 }
 
 /** The mode a drafted file takes on the new branch, or null when it is not a regular file (a link is never copied). */
-function fileMode(file: string): TreeFile['mode'] | null {
+function fileMode(file: string): NonNullable<TreeFile['mode']> | null {
   try {
     const st = fs.lstatSync(file);
     if (!st.isFile()) return null;

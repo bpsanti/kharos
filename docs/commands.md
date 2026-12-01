@@ -73,6 +73,7 @@ A profile's `session_setup`, which setup writes when you pick it, is the [in-ses
 | `~/.local/state/kharos/org-confirmations.json` | Your confirmation of the unblock preset, with the fingerprint of the managed settings it holds for |
 | `~/.local/state/kharos/release.json` | The latest kharos release, as the last daily read found it, and when its notice was last shown |
 | `~/.local/state/kharos/usage.json` | The account's usage percentages as last read, kept 5 minutes; only while accounts are declared |
+| `~/.local/state/kharos/drafts/` | The environment declarations `/kharos:setup` drafts: a folder and a record (`.json`) per repository and launch branch, with the pull request it opened; shared by every account ([setup.md](setup.md#drafting-it-from-setup)) |
 | `~/.local/state/kharos/npm.json` | The version of a `kharos` installed globally from npm, as npm last answered, so the doctor asks npm at most once a day while it is current |
 
 The state folder also holds kharos's own bookkeeping (`repos.json`, `environments.json`, `intents.json`, `outbox.json`, `login.json`, `account-mode.json`, `unblock-all.json`, `dispatch.json`, `migration.json`, `hook-errors.log`).
