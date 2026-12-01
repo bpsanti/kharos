@@ -11,7 +11,8 @@ import path from 'node:path';
 import { migrate } from './accounts.ts';
 import { ACCOUNT_AUTO_CAVEAT, ACCOUNT_AUTO_EFFECT, readAccountMode } from './account-mode.ts';
 import { CommandError } from './commands.ts';
-import { applyUnblockAll, approveUnblockAll, describeUnblockAll, preview, readUnblockAll, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_UNDO, withNoOrgSettings, type Part } from './unblock-all.ts';
+import { applyUnblockAll, approveUnblockAll, describeUnblockAll, NO_ORG_SETTINGS_STATEMENT, preview, readUnblockAll, UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_DOES, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_TRADEOFF, withNoOrgSettings, type Part } from './unblock-all.ts';
+import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
@@ -233,9 +234,14 @@ export function rankEnvironments(envs: Environment[], slug: string, config: Conf
   return envs.map((e, i) => ({ e, i })).sort((a, b) => score(a.e) - score(b.e) || a.i - b.i).map((x) => x.e);
 }
 
-/** The permission modes, unblock all marked unavailable with the reason when this account or organization rules it out. */
+/**
+ * The permission modes, unblock all first: it is the recommended one, the answer that makes kharos easier to use,
+ * whenever it is available. It is marked unavailable with the reason when this account or organization rules it out.
+ * The order is only how the question presents them: nothing is picked or turned on until the person answers.
+ */
 export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSettings = false): PermissionOption[] {
   return [
+    unblockAllOption(unblockAll, noOrgSettings),
     {
       id: 'as-is',
       title: 'Leave the rules as they are',
@@ -243,7 +249,6 @@ export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSetti
       tradeoff: 'a session stops at every ask rule and after repeated classifier blocks, until you answer on its page',
       unavailable: null,
     },
-    unblockAllOption(unblockAll, noOrgSettings),
   ];
 }
 
@@ -252,13 +257,20 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
   const out = parts?.filter((p) => p.unavailable && !p.on) ?? [];
   if (noOrgSettings) {
     const option = unblockAllOption(parts, false);
-    return { ...option, unavailable: null, note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it` };
+    // Without the statement it would change nothing here: the plain option is not offered, only the option with the statement is.
+    if (option.unavailable) {
+      return {
+        ...option,
+        unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === 'already in place' ? 'what it can turn on without that statement is on' : option.unavailable})`,
+      };
+    }
+    return { ...option, note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it` };
   }
   const option: PermissionOption = {
     id: 'unblock-all',
     title: 'Unblock all (opt-in, for the whole account)',
-    does: "one confirmation frees every prompt kharos can free: the unblock preset, confirmed for the organization's settings, goes on a side branch of each launch (no checkout changes), and this account's sessions start in auto mode, so launches need no approval prompt",
-    tradeoff: `${UNBLOCK_RISK}, at every launch, while your confirmation matches the organization's settings; and ${ACCOUNT_AUTO_EFFECT}; \`${UNBLOCK_ALL_UNDO}\` takes back what it turned on`,
+    does: UNBLOCK_ALL_DOES,
+    tradeoff: UNBLOCK_ALL_TRADEOFF,
     unavailable: !parts
       ? null
       : out.length === parts.length
@@ -280,7 +292,7 @@ function permissionAction(choice: PermissionChoice, unblockAllOn: boolean): stri
   return choice === 'unblock-all' && !unblockAllOn ? UNBLOCK_ALL_SKILL : null;
 }
 
-/** The modes to offer in the one question, as-is (recommended) first. */
+/** The modes to offer in the one question, the recommended one first: unblock all whenever it is available, otherwise as-is alone. */
 function offer(options: PermissionOption[]): PermissionChoice[] {
   return options.filter((o) => o.unavailable === null).map((o) => o.id);
 }
@@ -533,7 +545,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     const ask = choice ? 'whether to free all of what unblock all lists below, with one confirmation' : 'the mode for this repository';
     add('choose', `${options.filter((o) => o.unavailable === null).length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
     const unblockAll =
-      (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
+      (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || ua.noOrgSettings !== null || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
     permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offer(options), approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll };
   }
 
@@ -655,6 +667,46 @@ function maxOpenQuestion(q: MaxOpenQuestion, also: boolean): string {
   );
 }
 
+/**
+ * The permission question as the skill asks it. A terminal that draws previews shows no option's description, and
+ * does not draw a long preview at all, so each option's preview holds only what it does, costs, leaves out and
+ * confirms, and the whole text of what unblock all frees is paged over questions before it, in the same call.
+ */
+function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo: string): string[] {
+  const ua = n.unblockAll;
+  const confirmOnly = n.offer.length === 0;
+  const unblock = n.options.find((o) => o.id === 'unblock-all') as PermissionOption;
+  const plainOffered = ua?.token != null && (confirmOnly || n.offer.includes('unblock-all'));
+  const options: QuestionOption[] = [];
+  const ids = confirmOnly ? (plainOffered ? ['unblock-all'] : []) : n.offer;
+  for (const id of ids) {
+    const o = n.options.find((x) => x.id === id) as PermissionOption;
+    if (id === 'unblock-all') {
+      options.push({
+        label: confirmOnly ? 'Yes, unblock all' : 'Unblock all',
+        runs: `step 3 with --permissions unblock-all --unblock-expect ${ua?.token ?? ''}`,
+        preview: [confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, UNBLOCK_ALL_CONFIRMS, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`, ...(unblock.note ? [`note: ${unblock.note}`] : [])],
+      });
+    } else {
+      options.push({ label: 'As-is', runs: 'step 3 with --permissions as-is', preview: [o.title, `does: ${o.does}`, `trade-off: ${o.tradeoff}`] });
+    }
+  }
+  if (ua?.noOrgSettings) {
+    options.push({
+      label: 'Unblock all, no org settings',
+      runs: `step 3 with --permissions unblock-all --no-org-settings --unblock-expect ${ua.noOrgSettings}`,
+      preview: ['Unblock all, with the statement "this account has no organization settings"', UNBLOCK_ALL_CONFIRMS, ...NO_ORG_SETTINGS_STATEMENT, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`],
+    });
+  }
+  if (ua) options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'] });
+  options.forEach((o, i) => (o.recommended = i === 0));
+  const question = confirmOnly ? `Unblock all for this account, with everything the pages before show, for ${repo}?` : `How should kharos handle permission prompts for ${repo}?`;
+  const out = confirmCall(question, options, ua ? ua.text : null, 'what unblock all frees');
+  if (ua && !plainOffered) out.push('Unblock all without the statement has nothing to change here, so it is not offered, and as-is is the recommended mode.');
+  if (ua?.noOrgSettings) out.push('The option with the statement comes after the other modes and is never the recommended one, since kharos cannot check that statement.');
+  return out;
+}
+
 const LABEL: Record<StepState, string> = { ok: 'ok', missing: 'missing', choose: 'choose', check: 'check', note: 'note', waiting: 'waiting' };
 
 /** The report: the whole list up front while something is left, the short summary once it is ready. */
@@ -670,52 +722,72 @@ export function formatSetup(r: SetupResult): string {
   if (n.kind === 'ask-environment-ready') {
     const manual = n.manual.length ? `have ${n.manual.join('; ')}` : '';
     const no = n.script ? 'no runs kharos env-guide to paste it' : 'no runs kharos env-guide, which prints what goes where';
+    const offered = !!n.session && !n.session.unavailable;
     lines.push('', `Does "${n.environment}" ${[...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ')}? Yes records it; ${no}.`);
-    if (n.session && !n.session.unavailable) {
+    lines.push(
+      offered
+        ? 'Offer the in-session setup first, as the recommended option: it needs nothing pasted; then yes and no, which say what the environment has, which only you know.'
+        : 'Yes and no say what the environment has, which only you know, so neither is the recommended one.',
+    );
+    if (offered) {
       lines.push(
-        'Or the in-session setup, an option of its own (--session-setup on), with nothing to paste:',
+        'The in-session setup (recommended), an option of its own (--session-setup on), with nothing to paste:',
         `      does: ${SESSION_SETUP_DOES}`,
         `      trade-off: ${SESSION_SETUP_COST}`,
         ...(n.manual.length ? [`      still yours to set on claude.ai/code, with either: ${n.manual.join('; ')}`] : []),
       );
+      // Its options draw previews, and a terminal that draws previews shows no description: each option has one.
+      const label = `"${n.environment}"`;
+      const ask = [...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ');
+      const what = [...(n.script ? [`runs ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual.replace(/^have /, 'has ')] : [])].join(', and ');
+      const opts: Array<[string, string, string[]]> = [
+        ['In-session setup', '--session-setup on', [
+          `Picking it turns the in-session setup on for this profile: each session runs ${n.script ?? 'the declared setup script'} as it starts, with nothing pasted.`,
+          `does: ${SESSION_SETUP_DOES}`,
+          `trade-off: ${SESSION_SETUP_COST}`,
+          ...(n.manual.length ? [`still yours to set on claude.ai/code: ${n.manual.join('; ')}`] : []),
+        ]],
+        ['Yes', '--confirmed', [`Yes: ${label} ${what}; setup records it, and the setup script is not run in the sessions.`]],
+        ['No', 'none: kharos env-guide, as above', [`No: kharos env-guide prepares what to paste into ${label}, or into a new environment.`]],
+        ['Read all of it first', 'none: end the turn with that text, and ask again', ['Not an answer: the whole text of these options comes as the last message of this turn, and this question is asked again once you answer.']],
+      ];
+      lines.push('', `The question, its own text: "Does ${label} ${ask}, or should each session run the script instead? ${CUT_NOTICE}"`, 'Its options, in this order, each with its preview between its markers, exactly as printed (a terminal that draws previews shows no description, so a description may repeat its preview, never hold anything alone):');
+      opts.forEach(([l, flags, preview], i) => lines.push(`--- option ${i + 1}: "${l}"${i === 0 ? ' (recommended)' : ''}; it runs step 3 with ${flags} ---`, ...preview, `--- end of option ${i + 1} ---`));
     } else if (n.session) lines.push(`The in-session setup, which pastes nothing, is not available here: ${n.session.unavailable}.`);
   } else if (n.kind === 'ask-env-draft') {
     lines.push(
       '',
       `Draft the environment declaration (first of two questions; the second asks whether to open the pull request, once you saw the files): ${n.question}`,
       ...(n.session ? [`With it, ${n.session}.`] : []),
+      `Offer Yes (recommended) first, then No: a drafted declaration is what lets setup and each launch know what the sessions need; nothing leaves this machine before the second question.`,
       `Yes runs: ${n.command}`,
       'No: run step 3 again with --env-draft off.',
     );
   } else if (n.kind === 'env-assist') {
     lines.push('', n.action);
   } else if (n.kind === 'ask-adopt') {
-    lines.push('', 'Profiles of unknown account in the shared files:', ...n.profiles.map((p) => `  ${p}`));
+    lines.push('', 'Profiles of unknown account in the shared files:', ...n.profiles.map((p) => `  ${p}`), 'Which ones you made on this account is yours to say: no answer is the recommended one.');
+  } else if (n.kind === 'ask-initial-commit') {
+    lines.push(
+      '',
+      `Create an initial commit with a README.md in ${r.repo}? A cloud session cannot start from an empty repository. Offer Yes (recommended) first, then No.`,
+      `Only an explicit yes writes it: yes runs kharos repo-init ${r.repo}; no stops setup here.`,
+    );
   } else if (n.kind === 'ask-environment') {
     lines.push('', `Environments, best fit first${n.problem ? ` (${n.problem})` : ''}:`, ...n.options.map((o) => `  "${o.name}"${o.recommended ? ' (recommended)' : ''}`));
   } else if (n.kind === 'ask-permissions') {
-    lines.push('', 'Permission modes (each with what it does and its trade-off):');
-    for (const o of n.options) {
-      lines.push(`  ${o.id}: ${o.title}${o.unavailable ? ` [not available: ${o.unavailable}]` : ''}`);
+    lines.push('', 'Permission modes (each with what it does and its trade-off), the recommended one first:');
+    // The modes the question offers, in its order, then the ones it does not, with why.
+    const listed = [...n.offer.map((id) => n.options.find((o) => o.id === id) as PermissionOption), ...n.options.filter((o) => !n.offer.includes(o.id))];
+    for (const o of listed) {
+      const recommended = o.id === n.offer[0] ? ' (recommended)' : '';
+      lines.push(`  ${o.id}: ${o.title}${recommended}${o.unavailable ? ` [not available: ${o.unavailable}]` : ''}`);
       lines.push(`      does: ${o.does}`, `      trade-off: ${o.tradeoff}`);
       if (o.note && !o.unavailable) lines.push(`      note: ${o.note}`);
     }
     lines.push(`Launch approval: ${n.approval}.`);
     if (n.offer.length) lines.push(`To offer in the question, recommended first: ${n.offer.join(', ')}.`);
-    if (n.unblockAll) {
-      const { token, noOrgSettings } = n.unblockAll;
-      lines.push(
-        '',
-        `Unblock all, everything it frees, for the one confirmation (${token ? `token ${token}` : 'nothing to change without the statement below'}); picking it confirms all of this, so it is the preview of that option${n.offer.length ? '' : ', and the question itself'}:`,
-        n.unblockAll.text,
-      );
-      if (noOrgSettings) {
-        lines.push(
-          '',
-          `Unblock all with the statement "this account has no organization settings" is an option of its own (token ${noOrgSettings}), with the same text as its preview: picking it confirms all of it, that statement included; then step 3 runs with --permissions unblock-all --no-org-settings --unblock-expect ${noOrgSettings}.`,
-        );
-      }
-    }
+    lines.push('', ...permissionQuestion(n, r.repo));
   }
   // Asked in the same AskUserQuestion call as the question of this step, or alone once it is the last one.
   if (r.maxOpen && n.kind.startsWith('ask-')) lines.push('', maxOpenQuestion(r.maxOpen, n.kind !== 'ask-max-open'));

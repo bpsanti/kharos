@@ -18,7 +18,8 @@ import type { RemoteSettings } from '../src/permissions.ts';
 import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
-import { captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
+import { captured, frontmatter, HEADS_OK, optionsOf, sandbox, T0, type Sandbox } from './helpers.ts';
+import { PREVIEW_MAX_CHARS } from '../src/preview.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = '#!/bin/bash\nset -e\necho setup\n';
@@ -179,8 +180,18 @@ test('setup: the in-session setup is offered for a declared script, and picking 
   assert.deepEqual(asked.next, { kind: 'ask-environment-ready', environment: 'Default', script: 'tools/cloud/setup.sh', changed: false, manual: [], session: { unavailable: null } });
   const text = formatSetup(asked);
   assert.match(text, /Does "Default" run tools\/cloud\/setup\.sh\? Yes records it/);
-  assert.match(text, /Or the in-session setup, an option of its own \(--session-setup on\)/);
+  assert.match(text, /The in-session setup \(recommended\), an option of its own \(--session-setup on\)/);
+  assert.match(text, /Offer the in-session setup first, as the recommended option/);
   assert.match(text, /trade-off: the script runs at every session start without the platform cache/);
+  // Its options draw previews, so what each one does and turns on is in its preview, and the cut notice in the question.
+  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that shows "N lines hidden", or "can't show the full preview" in place of its text, did not show all of it/);
+  for (const o of optionsOf(text)) assert.ok(o.preview.join('\\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\\n').length}`);
+  const opts = optionsOf(text);
+  assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['In-session setup', true], ['Yes', false], ['No', false], ['Read all of it first', false]]);
+  assert.match(opts[0]?.preview[0] ?? '', /^Picking it turns the in-session setup on for this profile: each session runs tools\/cloud\/setup\.sh as it starts/);
+  assert.match(opts[0]?.preview[1] ?? '', /^does: kharos puts a SessionStart hook/);
+  assert.match(opts[0]?.preview[2] ?? '', /^trade-off: the script runs at every session start/);
+  for (const o of opts) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
   assert.equal(loadConfig(sb.paths).exists, false);
 
   assert.equal(setup(sb, d, { sessionSetup: true }).next.kind, 'ready');
@@ -251,7 +262,7 @@ test('setup: the in-session setup is refused where it cannot work, with the reas
   }
   // Without a declaration the question is the one it always was.
   const sb = sandbox();
-  assert.match(formatSetup(setup(sb, deps({ 'tools/cloud/bootstrap.sh': SCRIPT }))), /\nDoes "Default" run tools\/cloud\/bootstrap\.sh\? Yes records it; no runs kharos env-guide to paste it\.\nnext: ask-environment-ready$/);
+  assert.match(formatSetup(setup(sb, deps({ 'tools/cloud/bootstrap.sh': SCRIPT }))), /\nDoes "Default" run tools\/cloud\/bootstrap\.sh\? Yes records it; no runs kharos env-guide to paste it\.\nYes and no say what the environment has, which only you know, so neither is the recommended one\.\nnext: ask-environment-ready$/);
 });
 
 test('setup and doctor: a declaration that cannot be used is said, and does not stop a launch', () => {
@@ -277,8 +288,35 @@ test('doctor: session_setup without a declaration, or where no repository hook r
   assert.match(check(sb, deps({}), 'in-session setup')?.detail ?? '', /has no \.kharos\/environment\.json/);
   assert.match(check(sb, deps(branch({ ...LIGHT, setup_script: null })), 'in-session setup')?.detail ?? '', /declares no setup script/);
   assert.match(check(sb, deps(branch(LIGHT), { managedPolicy: () => HOOKS_OFF }), 'in-session setup')?.detail ?? '', /allowManagedHooksOnly/);
-  assert.equal(check(sb, deps(branch(LIGHT)), 'in-session setup'), undefined);
+  assert.equal(check(sb, deps(branch(LIGHT)), 'in-session setup')?.level, 'info', 'with a declared script it runs, only the tip remains');
   assert.throws(() => parseConfig({ version: 1, profiles: { a: { repo: 'a/b', environment: 'env_1', session_setup: 'yes' } } }), /session_setup must be true or false/);
+});
+
+test('doctor: with the in-session setup on, a tip says to paste the same script into the environment, unless it is known to run it', () => {
+  const sb = sandbox();
+  const d = deps(branch(LIGHT));
+  setup(sb, d, { sessionSetup: true });
+  const tip = check(sb, d, 'in-session setup');
+  assert.equal(tip?.level, 'info', 'a tip, never a warning: nothing waits on it');
+  assert.match(tip?.detail ?? '', /^tip, for faster session starts: paste the same script, tools\/cloud\/setup\.sh, as the setup script of "Default"/);
+  assert.match(tip?.detail ?? '', /1\. run kharos env-guide --profile demo --copy, which copies tools\/cloud\/setup\.sh with one line more/);
+  assert.match(tip?.detail ?? '', /https:\/\/claude\.ai\/code .*paste it under Setup script/);
+  assert.match(tip?.detail ?? '', /kharos never pastes it/);
+  // Setup's next line does not change: the tip is not a step.
+  assert.equal(setup(sb, d).next.kind, 'ready');
+
+  // Off, there is no hook to skip it: no tip.
+  const off = sandbox();
+  setup(off, d, { confirmed: true });
+  assert.equal(check(off, d, 'in-session setup'), undefined);
+
+  // The environment is known to run that same script (confirmed before the in-session setup was turned on): no tip.
+  setup(off, d, { sessionSetup: true });
+  assert.equal(off && loadConfig(off.paths).config.profiles.demo?.session_setup, true);
+  assert.equal(check(off, d, 'in-session setup'), undefined);
+  // Once the script changes, the environment no longer runs that same script: the tip is back.
+  const changed = deps(branch(LIGHT, { 'tools/cloud/setup.sh': 'echo other\n' }));
+  assert.equal(check(off, changed, 'in-session setup')?.level, 'info');
 });
 
 // --- env-check and the drafting skill ------------------------------------------------------------

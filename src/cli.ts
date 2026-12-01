@@ -72,7 +72,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   dispatch: NO_FLAGS,
   environments: { booleans: [], values: ['session', 'repo'] },
   'env-check': NO_FLAGS,
-  'env-draft': { booleans: [], values: ['repo', 'revision', 'expect'] },
+  'env-draft': { booleans: ['from-reading'], values: ['repo', 'revision', 'expect'] },
   'env-guide': { booleans: ['copy', 'open'], values: ['repo', 'revision', 'profile'] },
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
@@ -199,7 +199,7 @@ const USAGE = `usage: kharos <command>
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
   env-check [folder]   (the .kharos/environment.json and the setup script of a checkout, checked; nothing is run or written)
-  env-draft prepare --repo owner/name --revision r --expect token | env-draft show --repo owner/name --revision r | env-draft open --repo owner/name --revision r --expect token
+  env-draft prepare --repo owner/name --revision r --expect token | env-draft show --repo owner/name --revision r [--from-reading (its Could not determine lines, on stdin)] | env-draft open --repo owner/name --revision r --expect token
         (used by /kharos:setup: a copy of the branch to draft the declaration in, the drafted files, and the pull request with them, each after the person's yes)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
         [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
@@ -447,7 +447,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         }
         if (sub === 'show') {
           if (flag(args, 'expect') !== undefined) throw new cmd.CommandError('env-draft show takes no --expect');
-          const r = showDraft(paths, { repo, revision }, realGh(env));
+          // The Could not determine lines of the reading, on stdin, for the pages of the previews: shown, never followed.
+          const notes = args.flags['from-reading'] === true ? stdin().split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() !== '') : undefined;
+          const r = showDraft(paths, { repo, revision, ...(notes ? { notes } : {}) }, realGh(env));
           out(r.text);
           return r.ok ? 0 : 1;
         }

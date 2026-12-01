@@ -146,3 +146,35 @@ export function frontmatter(text: string): Record<string, string> {
   }
   return out;
 }
+
+/** The options of a question as setup prints them: label, recommended or not, and the preview between the markers. */
+export function optionsOf(text: string): Array<{ label: string; recommended: boolean; preview: string[] }> {
+  return [...text.matchAll(/^--- option (\d+): "([^"]+)"( \(recommended\))?; [^\n]* ---\n([\s\S]*?)\n--- end of option \1 ---$/gm)].map((m) => ({
+    label: m[2] as string,
+    recommended: !!m[3],
+    preview: (m[4] as string).split('\n'),
+  }));
+}
+
+/** The pages printed between `--- page i of n ---` markers, in order. */
+export function pagesOf(text: string): string[] {
+  return [...text.matchAll(/^--- page (\d+) of \d+ ---\n([\s\S]*?)\n--- end of page \1 ---$/gm)].map((m) => m[2] as string);
+}
+
+/**
+ * The text a set of confirm pages holds, each page's title and fences taken off: what the pages put back together.
+ * Each page must be its title, then one fence, the text, and the same fence, longer than any run of backticks in it.
+ */
+export function confirmTextOf(pages: readonly string[]): string {
+  return pages
+    .flatMap((p) => {
+      const lines = p.split('\n');
+      const fence = lines[1] as string;
+      if (!/^`{3,}$/.test(fence) || lines.at(-1) !== fence) throw new Error(`a confirm page is not fenced:\n${p}`);
+      const inside = lines.slice(2, -1);
+      const longest = Math.max(0, ...inside.flatMap((l) => [...l.matchAll(/`+/g)].map((m) => m[0].length)));
+      if (fence.length <= longest) throw new Error(`the fence of a confirm page is not longer than a run of backticks in it:\n${p}`);
+      return inside;
+    })
+    .join('\n');
+}

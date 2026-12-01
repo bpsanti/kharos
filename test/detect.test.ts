@@ -85,10 +85,10 @@ test('detect: folders are found by what they hold, at the top of the home direct
   assert.deepEqual(h.asked().sort(), ['unset', work].sort(), 'the default folder is asked with CLAUDE_CONFIG_DIR unset');
   for (const f of [empty, noConfig]) assert.deepEqual(fs.readdirSync(f).sort(), f === empty ? [] : ['projects', 'settings.json'], `${f} was not touched`);
   assert.ok(!fs.existsSync(path.join(deep, 'backups')));
-  assert.match(r.stdout, /new account me: me@example\.com, organization me@example\.com's Organization, plan max; folder ~\/\.claude\n/);
-  assert.match(r.stdout, /new account acme-corp: me@acme\.test, organization Acme Corp, plan team; folder ~\/work-claude\n/);
+  assert.match(r.stdout, /new account me \(recommended\): me@example\.com, organization me@example\.com's Organization, plan max; folder ~\/\.claude\n/);
+  assert.match(r.stdout, /new account acme-corp \(recommended\): me@acme\.test, organization Acme Corp, plan team; folder ~\/work-claude\n/);
   assert.match(r.stdout, /folders outside the home directory, are not found: declare them with their folder, kharos accounts add <name> <folder>/);
-  assert.match(r.stdout, /kharos accounts detect --declare me=\S*\/\.claude acme-corp=\S*\/work-claude\nnext: ask-accounts\n$/);
+  assert.match(r.stdout, /kharos accounts detect --declare me=\S*\/\.claude acme-corp=\S*\/work-claude\nThe question says: [^\n]*\nIts options: [^\n]*\nnext: ask-accounts\n$/);
   assert.ok(!fs.existsSync(accountsFile(h.env)), 'nothing is written without the confirmation');
 });
 
@@ -149,6 +149,14 @@ test('detect: only what the person confirmed is declared, all or none, with the 
   const alt = folder(h, '.claude-alt', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
   folder(h, '.claude-side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
 
+  // Every new account is labeled recommended, "None of these" is last and unlabeled, and the question says what declaring does and costs.
+  const shown = await h.run(['accounts', 'detect']);
+  assert.equal(shown.stdout.match(/^ {2}new account [a-z0-9-]+ \(recommended\): /gm)?.length, 3, 'each detected account is labeled recommended');
+  assert.match(shown.stdout, /The question says: Declare which of these accounts\? Declaring stores only its name and folder: kharos can then launch on it when you name it, and shows its usage; it never picks an account for you\. It costs: each launch on it spends that account's plan usage, and kharos cannot tell whose account a folder holds, so only you know whether an account is yours to use for this work\./);
+  assert.match(shown.stdout, /Its options: each new account, in the order listed and labeled \(recommended\), then "None of these", last and unlabeled\. The label only says that declaring it is the easier answer: nothing is preselected, and an account is declared only when the person picks it\./);
+  assert.doesNotMatch(shown.stdout, /None of these" \(recommended\)|"None of these", (first|labeled)/);
+  assert.ok(!fs.existsSync(accountsFile(h.env)), 'showing them, recommended, declares none');
+
   const bad = await h.run(['accounts', 'detect', '--declare', 'job=~/.claude-alt', 'Bad=~/.claude-side']);
   assert.equal(bad.value, 1);
   assert.match(bad.stderr, /"Bad" is not an account name/);
@@ -162,6 +170,7 @@ test('detect: only what the person confirmed is declared, all or none, with the 
   assert.equal(ok.value, 0, ok.stderr);
   assert.match(ok.stdout, /^declared account job: .*\/\.claude-alt, me@acme\.test, organization Acme, plan max\n$/);
   assert.deepEqual(loadDeclared(h.env).accounts.map((a) => [a.name, a.folder]), [['job', alt]], 'another folder of the same account can be the one declared');
+  assert.ok(!loadDeclared(h.env).accounts.some((a) => a.folder.endsWith('.claude-side') || a.folder.endsWith('/.claude')), 'a recommended account the person did not pick is not declared');
   const stored = fs.readFileSync(accountsFile(h.env), 'utf8');
   assert.doesNotMatch(stored, /example|acme\.test|org-|Acme/, 'only names and folders are kept');
 });
@@ -199,8 +208,8 @@ test('detect: an existing declaration is never replaced; only what is new is off
   // A new account next to declared ones: only it is offered, under a name no declared account has.
   folder(h, '.claude-new', { email: 'new@acme.test', org: 'org-acme', orgName: 'Acme' });
   const more = await h.run(['accounts', 'detect']);
-  assert.match(more.stdout, /new account acme-new: new@acme\.test/);
-  assert.match(more.stdout, /--declare acme-new=.*\/\.claude-new\nnext: ask-accounts\n$/);
+  assert.match(more.stdout, /new account acme-new \(recommended\): new@acme\.test/);
+  assert.match(more.stdout, /--declare acme-new=.*\/\.claude-new\nThe question says: [^\n]*\nIts options: [^\n]*\nnext: ask-accounts\n$/);
   const taken = await h.run(['accounts', 'detect', '--declare', 'acme=~/.claude-new']);
   assert.match(taken.stderr, /an account "acme" is declared already .*a declaration is never replaced/);
   assert.equal(fs.readFileSync(accountsFile(h.env), 'utf8'), before);
@@ -270,7 +279,7 @@ test('detect: a declared folder that cannot be checked holds back every account 
   folder(h, 'q', null);
   const out = await h.run(['accounts', 'detect']);
   assert.match(out.stdout, /declared already as q: logged out now/);
-  assert.match(out.stdout, /new account q-corp: q@acme\.test.*folder ~\/q2/);
+  assert.match(out.stdout, /new account q-corp \(recommended\): q@acme\.test.*folder ~\/q2/);
   assert.match(out.stdout, /next: ask-accounts\n$/);
 });
 

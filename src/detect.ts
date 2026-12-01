@@ -212,6 +212,10 @@ function who(auth: AuthStatus | null): string {
   return `${auth?.email ?? 'no email shown'}${org}, plan ${auth?.subscriptionType ?? 'unknown'}`;
 }
 
+/** What the question about declaring says: what declaring does and costs, and that only the person knows whether an account is theirs. */
+export const DECLARE_QUESTION =
+  'Declare which of these accounts? Declaring stores only its name and folder: kharos can then launch on it when you name it, and shows its usage; it never picks an account for you. It costs: each launch on it spends that account\'s plan usage, and kharos cannot tell whose account a folder holds, so only you know whether an account is yours to use for this work.';
+
 /** What setup shows and asks: each account found, what is new, and how to declare it once the person confirmed it. */
 export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
   const t = (p: string) => tilde(p, d.home);
@@ -219,7 +223,7 @@ export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
   const lines = [`Claude Code folders in ${d.home} (its direct children, found by what they hold):`];
   if (d.entries.length === 0) lines.push('  none');
   for (const e of d.entries) {
-    if (e.state === 'new') lines.push(`  new account ${e.name}: ${who(e.auth)}; folder ${t(e.folder)}${also(e)}`);
+    if (e.state === 'new') lines.push(`  new account ${e.name} (recommended): ${who(e.auth)}; folder ${t(e.folder)}${also(e)}`);
     else if (e.state === 'held') lines.push(`  not offered: ${who(e.auth)}; folder ${t(e.folder)}${also(e)}; it may be a declared account that could not be checked (below)`);
     else if (e.state === 'unchecked') lines.push(`  ${t(e.folder)}: could not be checked (claude auth status gave no answer); not declared`);
     else if (e.state === 'declared') lines.push(`  declared already as ${e.name}: ${!e.auth ? 'could not be checked now' : e.auth.loggedIn ? who(e.auth) : 'logged out now'}; folder ${t(e.folder)}${also(e)}`);
@@ -242,6 +246,8 @@ export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
   lines.push(
     `Nothing is declared until the person confirms. Each name is a suggestion (${NAME_RULE}); the folder can be any of the folders listed for that account. Declared in ${accountsFile(env)}, which keeps only names and folders.`,
     `To declare what the person confirmed, one <name>=<folder> argument each, shell-quoted: kharos accounts detect --declare ${fresh.map((e) => shellQuote(`${e.name}=${e.folder}`)).join(' ')}`,
+    `The question says: ${DECLARE_QUESTION}`,
+    'Its options: each new account, in the order listed and labeled (recommended), then "None of these", last and unlabeled. The label only says that declaring it is the easier answer: nothing is preselected, and an account is declared only when the person picks it.',
     'next: ask-accounts',
   );
   return lines.join('\n');
