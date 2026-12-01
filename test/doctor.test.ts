@@ -209,19 +209,22 @@ test('plugin: /kharos is the short form of every action, with the same instructi
   assert.match((await run(['nope'])).stdout, /there is no action "nope"/);
 });
 
-test('plugin: setup pre-approves listing the accounts, never declaring one', () => {
-  const skill = (dir: string) => frontmatter(fs.readFileSync(path.join(ROOT, 'skills', dir, 'SKILL.md'), 'utf8'))['allowed-tools'] ?? '';
+test('plugin: no skill pre-approves a change of the declared accounts, only listing them', () => {
   // A rule that ends in :* covers every command it is the start of; any other covers only that command.
-  const covers = (command: string) =>
-    skill('setup').split(', ').some((rule) => {
+  const covers = (dir: string, command: string) =>
+    (frontmatter(fs.readFileSync(path.join(ROOT, 'skills', dir, 'SKILL.md'), 'utf8'))['allowed-tools'] ?? '').split(', ').some((rule) => {
       const pattern = /^Bash\((.*)\)$/.exec(rule)?.[1] ?? '';
       return pattern.endsWith(':*') ? command.startsWith(pattern.slice(0, -2)) : command === pattern;
     });
   const accounts = '/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" accounts';
-  assert.ok(covers(`${accounts} detect`), 'the listing runs without a prompt');
-  for (const write of ['detect --declare work=/home/me/.claude-work', "detect --declare 'work=/home/me/a b'", 'detect --declare=work=/home/me/w', 'add work /home/me/w', 'remove work']) {
-    assert.ok(!covers(`${accounts} ${write}`), `accounts ${write} asks the person`);
+  for (const dir of ['setup', 'accounts', 'dispatch']) assert.ok(covers(dir, `${accounts} detect`), `${dir} lists without a prompt`);
+  for (const dir of ['accounts', 'dispatch']) assert.ok(covers(dir, accounts), `${dir} shows the accounts without a prompt`);
+  const writes = ['detect --declare work=/home/me/.claude-work', "detect --declare 'work=/home/me/a b'", 'detect --declare=work=/home/me/w', '--declare detect work=/home/me/w', 'add work /home/me/w', 'remove work', 'pin work', 'unpin'];
+  for (const dir of fs.readdirSync(path.join(ROOT, 'skills'))) {
+    for (const write of writes) assert.ok(!covers(dir, `${accounts} ${write}`), `${dir}: accounts ${write} asks the person`);
   }
+  // A !-block runs before any question can be asked, so it may not carry the arguments to a command that changes accounts.
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'skills', 'accounts', 'SKILL.md'), 'utf8'), /```!/);
 });
 
 test('plugin: skills call commands the CLI knows, and the manifest matches the package', async () => {
