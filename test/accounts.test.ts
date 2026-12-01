@@ -628,7 +628,7 @@ test('outputs: the hook after a call and at a turn end delivers the other accoun
     url: null, repo: 'example/demo', pr: null, branch: null, reason: 'a question', open_notice: null,
   });
   const webhook = 'https://hooks.slack.com/services/T0/B0/main';
-  const env = { ...m.env, CLAUDE_PLUGIN_OPTION_SLACK_WEBHOOK: webhook, CLAUDE_CODE_OAUTH_TOKEN: 'main-token', ANTHROPIC_API_KEY: 'main-key' };
+  const env: NodeJS.ProcessEnv = { ...m.env, CLAUDE_PLUGIN_OPTION_SLACK_WEBHOOK: webhook, CLAUDE_CODE_OAUTH_TOKEN: 'main-token', ANTHROPIC_API_KEY: 'main-key' };
   const posts: string[] = [];
   const fakeFetch = (async (url: string, init: RequestInit) => {
     posts.push(`${url} ${JSON.parse(String(init.body)).text.split('\n')[1]}`);
