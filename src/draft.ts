@@ -38,7 +38,7 @@ function checkScript(root: string, d: Declaration, rel: string): { problems: str
   // A clone on another machine follows no link out of the repository.
   if (path.relative(fs.realpathSync(root), fs.realpathSync(full)).startsWith('..')) return { problems: [`${rel} leads outside the repository`], notes };
   const { text } = found;
-  if (!/^#!.*\b(?:ba|da|k|z)?sh\b/.test(text)) problems.push(`${rel} must start with a shell line such as "#!/bin/bash": it runs with Bash, pasted or in the session`);
+  if (!/^#!.*\b(?:ba)?sh\b/.test(text)) problems.push(`${rel} must start with a shell line such as "#!/bin/bash": it runs with Bash, pasted or in the session`);
   const size = Buffer.byteLength(stampedScript(text));
   if (size > MAX_SCRIPT_BYTES) problems.push(`${rel} is ${size} bytes to paste; a setup script holds up to ${MAX_SCRIPT_BYTES}`);
   if (text.includes('\r')) problems.push(`${rel} has carriage returns, which Bash does not read as line ends`);

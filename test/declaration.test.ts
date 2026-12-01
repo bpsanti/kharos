@@ -317,6 +317,7 @@ test('env-check: what it refuses, without running the script or showing a secret
     [branch(LIGHT, { 'tools/cloud/setup.sh': `#!/bin/bash\ntouch ${witness}\nif\n` }), /does not parse/],
     [branch(LIGHT, { 'tools/cloud/setup.sh': 'echo x\n' }), /must start with a shell line/],
     [branch(LIGHT, { 'tools/cloud/setup.sh': '#!/usr/bin/env python3\n' }), /must start with a shell line/],
+    [branch(LIGHT, { 'tools/cloud/setup.sh': '#!/bin/zsh\necho x\n' }), /must start with a shell line/],
     [branch(LIGHT, { 'tools/cloud/setup.sh': `#!/bin/bash\n: ${'x'.repeat(64 * 1024)}\n` }), /a setup script holds up to 65536/],
     [branch(LIGHT, { 'tools/cloud/setup.sh': '#!/bin/bash\nT=ghp_0123456789donotshow00\n' }), /looks like a credential/],
     [branch(LIGHT, { 'tools/cloud/setup.sh': '#!/bin/bash\r\necho x\r\n' }), /carriage returns/],
