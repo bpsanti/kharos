@@ -31,7 +31,7 @@ The person wants this done once, with as few questions as possible: never ask wh
      Only on an explicit yes, run `kharos repo-init <owner/repo>`, show its output, and run step 3 again; on no, stop. Never write to the repository without that yes.
    - `next: ask-environment`: ask one AskUserQuestion with the listed environments by name, the recommended one first, plus "A new environment"; then run step 3 again with `--environment "<the name>"`, or `--environment new`.
      Never show or ask for an `env_...` id.
-   - `next: ask-env-draft`: the launch branch has no `.kharos/environment.json`; setup offers to draft it, with two questions and no more.
+   - `next: ask-env-draft`: the launch branch has no `.kharos/environment.json`; setup offers to draft it, shows both files, and on one yes after that opens a pull request with them: two questions and no more.
      First question, with AskUserQuestion: the question the output prints after "Draft the environment declaration", as it is, with Yes and No.
      On no, run step 3 again with `--env-draft off`, and keep that flag from then on.
      On yes, run the command the output prints after "Yes runs:", exactly as printed; it copies the launch branch into a folder of kharos's own, never the person's checkout, and prints that folder.

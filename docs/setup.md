@@ -34,7 +34,7 @@ Its bundled `/schedule` skill lists the account's cloud environments (with their
 Claude Code checks only the repository of the current folder, so for another repository the first launch is the access check (below), and the summary says so.
 
 The permission mode is recorded in the profile, so setup does not ask it again.
-kharos never changes the repository's own files: unblock all works on a side branch of each launch, and a drafted declaration reaches the repository only through a pull request you said yes to.
+kharos never changes the repository's own files: unblock all works on a side branch of each launch, and a drafted declaration reaches the repository only through a pull request that setup opens after it showed you both files and you said yes.
 A profile that an earlier kharos wrote with a mode that is gone (`standard`, `hook`, `standard+hook`, `auto-preflight` or `unblock`) still loads, and reads as `as-is`; the configuration switches that answer led to stay as they are.
 `--permissions default` is accepted as `as-is`, and `auto-unblock` as `unblock-all`.
 
@@ -229,17 +229,22 @@ It never commits, launches or runs the script: you review both files and commit 
 When the branch a profile launches from has no `.kharos/environment.json`, `/kharos:setup` offers to draft it, so one command does what `/kharos:env-draft`, a review, a commit and a second setup did.
 It asks two questions, and no more:
 
-1. Whether to draft it. On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own, `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
+1. Whether to draft it (the offer). On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own, `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
-2. Whether to open a pull request with them, once setup showed both files whole with the result of `kharos env-check`.
-   On yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.
-   It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists.
-   Setup then turns the in-session setup on for the profile (`session_setup`), once: a later `--session-setup off` stands.
+2. Whether to open a pull request with them, asked once setup showed both files whole with the result of `kharos env-check`.
+   On that one yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.
+   It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists: when a branch of an earlier draft has that name, the new one is `kharos/environment-<id>-2`, and so on.
+   Setup then turns the in-session setup on (`session_setup`) for each profile of that repository and launch branch as it runs, once per account and profile: a later `--session-setup off` on one profile stands for that profile.
 
 Each yes is a token: setup prints it with the question, and `kharos env-draft prepare` and `kharos env-draft open` refuse to act without the one that matches.
 The second token is a digest of the two files shown, so a file changed after you saw it opens nothing until it is shown again.
 A no at either question (`--env-draft off`) leaves setup exactly as without the offer; so does a branch that has a declaration already, a tag, or a GitHub login that cannot push to the repository.
 Like `/kharos:env-draft`, the reading never opens a file that holds values, and writes names of variables only.
+
+Setup and `kharos env-draft` read the pull request's state with your `gh`.
+While it is open, setup offers no new draft.
+Closed without merging, or merged while the launch branch still has no declaration, it no longer counts: setup offers a new draft, and a new pull request.
+When `gh` cannot read its state, it counts as open, setup and `/kharos:doctor` say it could not be checked, and kharos opens no second pull request.
 
 The declaration is on the pull request's branch until it is merged, and a launch reads the branch it starts from: launches use it once `kharos/environment-<id>` is the launch revision (`--revision` on `/kharos:run`, or on `/kharos:setup`), or the launch branch once the pull request is merged.
 Setup and `/kharos:doctor` say so until then.
