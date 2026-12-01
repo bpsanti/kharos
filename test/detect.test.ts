@@ -35,6 +35,7 @@ function home(): Home {
       `printf '%s\\n' "\${CLAUDE_CONFIG_DIR:-unset}" >> "${log}"`,
       'folder="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"',
       'if [ "$1" = auth ] && [ "$2" = status ]; then',
+      '  if [ -f "$folder/test-broken" ]; then echo "boom" >&2; exit 2; fi',
       '  if [ -f "$folder/test-login.json" ]; then cat "$folder/test-login.json"; grep -q \'"loggedIn":true\' "$folder/test-login.json"; exit $?; fi',
       '  mkdir -p "$folder/backups"; [ -f "$folder/.claude.json" ] || echo "{}" > "$folder/.claude.json"; : > "$folder/.claude.json.lock"',
       `  printf '%s\\n' '{"loggedIn":false,"authMethod":"none"}'; exit 1`,
@@ -87,7 +88,7 @@ test('detect: folders are found by what they hold, at the top of the home direct
   assert.match(r.stdout, /new account me: me@example\.com, organization me@example\.com's Organization, plan max; folder ~\/\.claude\n/);
   assert.match(r.stdout, /new account acme-corp: me@acme\.test, organization Acme Corp, plan team; folder ~\/work-claude\n/);
   assert.match(r.stdout, /folders outside the home directory, are not found: declare them with their folder, kharos accounts add <name> <folder>/);
-  assert.match(r.stdout, /kharos accounts detect --declare 'me=.*\/\.claude,acme-corp=.*\/work-claude'\nnext: ask-accounts\n$/);
+  assert.match(r.stdout, /kharos accounts detect --declare me=\S*\/\.claude acme-corp=\S*\/work-claude\nnext: ask-accounts\n$/);
   assert.ok(!fs.existsSync(accountsFile(h.env)), 'nothing is written without the confirmation');
 });
 
@@ -148,10 +149,10 @@ test('detect: only what the person confirmed is declared, all or none, with the 
   const alt = folder(h, '.claude-alt', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
   folder(h, '.claude-side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
 
-  const bad = await h.run(['accounts', 'detect', '--declare', `job=~/.claude-alt,Bad=~/.claude-side`]);
+  const bad = await h.run(['accounts', 'detect', '--declare', 'job=~/.claude-alt', 'Bad=~/.claude-side']);
   assert.equal(bad.value, 1);
   assert.match(bad.stderr, /"Bad" is not an account name/);
-  const twice = await h.run(['accounts', 'detect', '--declare', `job=${work},job2=${alt}`]);
+  const twice = await h.run(['accounts', 'detect', '--declare', `job=${work}`, `job2=${alt}`]);
   assert.match(twice.stderr, /same account as another folder of the list/);
   const elsewhere = await h.run(['accounts', 'detect', '--declare', 'x=/somewhere/else']);
   assert.match(elsewhere.stderr, /not a Claude Code folder found in .*kharos accounts add <name> <folder>/);
@@ -199,51 +200,12 @@ test('detect: an existing declaration is never replaced; only what is new is off
   folder(h, '.claude-new', { email: 'new@acme.test', org: 'org-acme', orgName: 'Acme' });
   const more = await h.run(['accounts', 'detect']);
   assert.match(more.stdout, /new account acme-new: new@acme\.test/);
-  assert.match(more.stdout, /--declare 'acme-new=.*\/\.claude-new'\nnext: ask-accounts\n$/);
+  assert.match(more.stdout, /--declare acme-new=.*\/\.claude-new\nnext: ask-accounts\n$/);
   const taken = await h.run(['accounts', 'detect', '--declare', 'acme=~/.claude-new']);
   assert.match(taken.stderr, /an account "acme" is declared already .*a declaration is never replaced/);
   assert.equal(fs.readFileSync(accountsFile(h.env), 'utf8'), before);
   assert.equal((await h.run(['accounts', 'detect', '--declare', 'acme-new=~/.claude-new'])).value, 0);
   assert.deepEqual(loadDeclared(h.env).accounts.map((a) => a.name), ['acme', 'personal', 'side', 'acme-new']);
-});
-
-test('detect: the printed --declare line declares a folder with a space as it is, and a folder with a comma is sent to accounts add', async () => {
-  const h = home();
-  const spaced = folder(h, 'Claude Work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
-  const comma = folder(h, 'claude,side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
-  const r = await h.run(['accounts', 'detect']);
-  assert.equal(r.value, 0, r.stderr);
-  assert.match(r.stdout, /new account side: .*; its folder name has a comma, which --declare cannot take: declare it with kharos accounts add side '.*\/claude,side'\n/);
-  const line = /^To declare what the person confirmed: kharos accounts detect --declare '([^']*)'$/m.exec(r.stdout);
-  assert.ok(line, r.stdout);
-  assert.equal(line[1], `acme=${spaced}`, 'the comma folder is left out of the line');
-  const ok = await h.run(['accounts', 'detect', '--declare', line[1] as string]);
-  assert.equal(ok.value, 0, ok.stderr);
-  assert.deepEqual(loadDeclared(h.env).accounts.map((a) => [a.name, a.folder]), [['acme', spaced]]);
-  const refused = await h.run(['accounts', 'detect', '--declare', `side=${comma}`]);
-  assert.equal(refused.value, 1);
-  assert.match(refused.stderr, /"side" is not one, and nothing was declared\. A folder whose name has a comma is declared with kharos accounts add <name> <folder>/);
-  assert.equal(loadDeclared(h.env).accounts.length, 1);
-});
-
-test('detect: an account with a comma folder is offered under its other folder, and one with only comma folders is not offered to --declare', async () => {
-  const h = home();
-  folder(h, 'a,work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
-  const plain = folder(h, 'b-work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
-  const r = await h.run(['accounts', 'detect']);
-  assert.equal(r.value, 0, r.stderr);
-  assert.match(r.stdout, /new account acme: .*; folder ~\/b-work; also logged in: ~\/a,work\n/);
-  assert.match(r.stdout, /--declare 'acme=.*\/b-work'\nnext: ask-accounts\n$/);
-  assert.equal((await h.run(['accounts', 'detect', '--declare', `acme=${plain}`])).value, 0);
-  assert.deepEqual(loadDeclared(h.env).accounts.map((a) => [a.name, a.folder]), [['acme', plain]]);
-
-  const only = home();
-  folder(only, 'c,side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
-  const o = await only.run(['accounts', 'detect']);
-  assert.equal(o.value, 0, o.stderr);
-  assert.match(o.stdout, /new account side: .*declare it with kharos accounts add side '.*\/c,side'\n/);
-  assert.match(o.stdout, /No new account can be declared with --declare: declare the ones above with kharos accounts add, as shown\.\nnext: none\n$/);
-  assert.doesNotMatch(o.stdout, /No new account to declare\./);
 });
 
 test('detect: with KHAROS_HOME set, accounts are shown and none is declared', async () => {
@@ -259,5 +221,71 @@ test('detect: --declare goes only with detect', async () => {
   const h = home();
   const r = await h.run(['accounts', 'add', 'x', '~/.claude', '--declare', 'x=~/.claude']);
   assert.equal(r.value, 1);
+  assert.equal((await h.run(['accounts', 'detect', 'x=~/.claude'])).value, 1, 'pairs go only with --declare');
   assert.match(r.stderr, /--declare goes only with detect/);
+});
+
+/** A folder whose `claude auth status` fails with no answer, as when the binary or its keychain errs. */
+function broken(f: string): void {
+  fs.writeFileSync(path.join(f, 'test-broken'), '');
+}
+
+test('detect: a probe that gives no answer is "could not be checked", never logged out, and is not declared', async () => {
+  const h = home();
+  const f = folder(h, '.claude-flaky', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
+  broken(f);
+  folder(h, '.claude-old', null);
+  const r = await h.run(['accounts', 'detect']);
+  assert.match(r.stdout, /~\/\.claude-flaky: could not be checked \(claude auth status gave no answer\); not declared/);
+  assert.doesNotMatch(r.stdout, /claude-flaky: logged out/);
+  assert.match(r.stdout, /~\/\.claude-old: logged out/, 'logged out only when the answer says loggedIn false');
+  assert.match(r.stdout, /next: none\n$/);
+  const refused = await h.run(['accounts', 'detect', '--declare', `acme=${f}`]);
+  assert.match(refused.stderr, /could not be checked \(claude auth status gave no answer\); nothing was declared/);
+  assert.ok(!fs.existsSync(accountsFile(h.env)));
+});
+
+test('detect: a declared folder that cannot be checked holds back every account that may be it; a logged-out one does not', async () => {
+  const h = home();
+  const q = folder(h, 'q', { email: 'q@acme.test', org: 'org-q', orgName: 'Q Corp' });
+  const q2 = folder(h, 'q2', { email: 'q@acme.test', org: 'org-q', orgName: 'Q Corp' });
+  assert.equal((await h.run(['accounts', 'add', 'q', q])).value, 0);
+  broken(q);
+  const r = await h.run(['accounts', 'detect']);
+  assert.match(r.stdout, /declared already as q: could not be checked now; folder ~\/q/);
+  assert.match(r.stdout, /not offered: q@acme\.test.*folder ~\/q2; it may be a declared account that could not be checked/);
+  assert.match(r.stdout, /Declared account q could not be checked \(~\/q: claude auth status gave no answer there\), so nothing new is offered until it can be/);
+  assert.doesNotMatch(r.stdout, /new account/);
+  assert.match(r.stdout, /No account is offered\.\nnext: none\n$/);
+  const before = fs.readFileSync(accountsFile(h.env), 'utf8');
+  const refused = await h.run(['accounts', 'detect', '--declare', `q-two=${q2}`]);
+  assert.match(refused.stderr, /declared account q could not be checked.*nothing was declared/);
+  assert.equal(fs.readFileSync(accountsFile(h.env), 'utf8'), before);
+
+  // A declared folder that is gone cannot be asked either.
+  fs.rmSync(q, { recursive: true });
+  assert.match((await h.run(['accounts', 'detect'])).stdout, /Declared account q could not be checked \(~\/q: it holds no Claude Code configuration/);
+
+  // Declared and logged out: it answered, so it is not that account, and the offer goes on.
+  folder(h, 'q', null);
+  const out = await h.run(['accounts', 'detect']);
+  assert.match(out.stdout, /declared already as q: logged out now/);
+  assert.match(out.stdout, /new account q-corp: q@acme\.test.*folder ~\/q2/);
+  assert.match(out.stdout, /next: ask-accounts\n$/);
+});
+
+test('detect: each account is one shell-quoted <name>=<folder> argument, so any folder name works and none runs', async () => {
+  const h = home();
+  const spaced = folder(h, 'a b, c', { email: 'one@acme.test', org: 'org-one', orgName: 'One' });
+  const nasty = folder(h, "x'$(touch pwned)`id`;", { email: 'two@acme.test', org: 'org-two', orgName: 'Two' });
+  const r = await h.run(['accounts', 'detect']);
+  const line = /--declare (.*)\n/.exec(r.stdout)?.[1] ?? assert.fail(r.stdout);
+  // The shell reads the printed arguments back unchanged, and runs nothing.
+  const { execFileSync } = await import('node:child_process');
+  const echoed = execFileSync('/bin/sh', ['-c', `cd "${h.dir}" && printf '%s\\n' ${line}`], { encoding: 'utf8' }).split('\n').filter(Boolean);
+  assert.deepEqual(echoed, [`one=${spaced}`, `two=${nasty}`]);
+  assert.ok(!fs.existsSync(path.join(h.dir, 'pwned')));
+  const ok = await h.run(['accounts', 'detect', '--declare', ...echoed]);
+  assert.equal(ok.value, 0, ok.stderr);
+  assert.deepEqual(loadDeclared(h.env).accounts.map((a) => [a.name, a.folder]), [['one', spaced], ['two', nasty]]);
 });

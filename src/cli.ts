@@ -57,7 +57,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
     values: ['account', 'profile', 'model', 'revision', 'title', 'file', 'session', 'output', 'status-file', 'firstmate-home', 'firstmate-mode'],
   },
   fire: NO_FLAGS,
-  accounts: { booleans: [], values: ['profile', 'declare'] },
+  accounts: { booleans: ['declare'], values: ['profile'] },
   action: { booleans: [], values: ['session'] },
   resume: NO_FLAGS,
   rearm: NO_FLAGS,
@@ -183,7 +183,7 @@ function need(args: Args, i: number, what: string): string {
 const USAGE = `usage: kharos <command>
   prepare [--account a] [--profile p] [--model m] [--revision r] [--title t] [--file f] [--no-push] [--queue] [--session id]   (instruction on stdin)
           [--output firstmate --status-file <home>/state/<task>.status --firstmate-home <home> [--firstmate-mode shared|dedicated]]
-  accounts | accounts detect [--declare <name>=<folder>,...] | accounts add <name> <folder> | accounts remove <name> | accounts pin <name> [--profile p] | accounts unpin [--profile p]   (the Claude accounts declared on this machine, with their usage; a launch goes to the one a person names or pins, never to one kharos picks)
+  accounts | accounts detect [--declare <name>=<folder>...] | accounts add <name> <folder> | accounts remove <name> | accounts pin <name> [--profile p] | accounts unpin [--profile p]   (the Claude accounts declared on this machine, with their usage; a launch goes to the one a person names or pins, never to one kharos picks)
   fire <id>   (the create and the one run of a launch prepared for another account than the one in use, through that account's own claude)
   resume <id> | rearm <id> | show <id> | list [--all] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
   send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
@@ -297,16 +297,17 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       case 'accounts': {
         const [what, name, folder, more] = args.positional;
         const profile = flag(args, 'profile');
-        const declare = flag(args, 'declare');
+        const declare = args.flags.declare === true;
         if (profile !== undefined && what !== 'pin' && what !== 'unpin') throw new cmd.CommandError('--profile goes only with pin and unpin');
-        if (declare !== undefined && what !== 'detect') throw new cmd.CommandError('--declare goes only with detect');
+        if (declare && what !== 'detect') throw new cmd.CommandError('--declare goes only with detect');
         if (what === undefined) out(await showAccounts(paths, env, now));
-        else if (what === 'detect' && name === undefined) out(declare === undefined ? formatDetection(detectAccounts(env), env) : declareDetected(env, declare));
+        else if (what === 'detect' && !declare && name === undefined) out(formatDetection(detectAccounts(env), env));
+        else if (what === 'detect' && declare && name !== undefined) out(declareDetected(env, args.positional.slice(1)));
         else if (what === 'add' && name && folder && more === undefined) out(addAccount(env, name, folder));
         else if (what === 'remove' && name && folder === undefined) out(removeAccount(env, name));
         else if (what === 'pin' && name && folder === undefined) out(pinAccount(paths, env, name, profile));
         else if (what === 'unpin' && name === undefined) out(pinAccount(paths, env, null, profile));
-        else throw new cmd.CommandError('accounts takes detect [--declare <name>=<folder>,...], add <name> <folder>, remove <name>, pin <name> [--profile p] or unpin [--profile p]; alone, it shows them');
+        else throw new cmd.CommandError('accounts takes detect [--declare <name>=<folder>...], add <name> <folder>, remove <name>, pin <name> [--profile p] or unpin [--profile p]; alone, it shows them');
         return 0;
       }
       case 'list':
