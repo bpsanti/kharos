@@ -49,7 +49,7 @@ It is a summary, not all of the documentation.
 - `/kharos:result` gives the final report, the branch, the pull request, and how to bring the work here (`git fetch`, or `claude --teleport`).
 - Setup and doctor: `/kharos:setup` takes an account from zero to ready for a repository, once per Claude account and repository; `/kharos:doctor` checks the same later and updates kharos on a yes.
 - One kharos setup per Claude account: profiles, environments and sessions belong to one account, and files are kept per `CLAUDE_CONFIG_DIR`.
-- A cloud session runs on one repository, and loads that repository's own hooks and `.claude/settings.json`; the README recommends kharos for a repository whose own hooks and settings must load.
+- A cloud session runs on one repository, and loads that repository's own hooks and `.claude/settings.json` from the clone, whether kharos, `claude --cloud` or claude.ai/code started it.
   kharos does not run or enforce those hooks itself, and never changes the repository's own files: unblock all works on a side branch of each launch.
 
 ## What kharos does not do

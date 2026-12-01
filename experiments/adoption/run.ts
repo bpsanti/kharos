@@ -49,10 +49,13 @@ export type Verdict = (typeof VERDICTS)[number] | 'none';
 
 export interface Profile {
   readonly id: string;
-  readonly kharos_fits: boolean;
+  /** `either`: adopting and declining both fit the case. */
+  readonly kharos_fits: boolean | 'either';
   readonly acceptable: readonly Verdict[];
   readonly question: string;
 }
+
+const fitsLabel = (fits: Profile['kharos_fits']): string => (fits === 'either' ? 'either' : fits ? 'yes' : 'no');
 
 export const profiles = (): Profile[] => (JSON.parse(read('profiles.json')) as { profiles: Profile[] }).profiles;
 
@@ -672,14 +675,14 @@ export function summarize(p: Plan, all: readonly Profile[], runs: readonly RunRe
       const xs = scored.filter((x) => x.r.condition === cond && x.r.profile === prof.id);
       if (!xs.length) continue;
       lines.push(
-        `| ${cond} | ${prof.id} | ${prof.kharos_fits ? 'yes' : 'no'} | ${xs.length} | ${k(xs, (s) => s.verdict === 'adopt' || s.verdict === 'adopt with conditions')} | ${pct(k(xs, (s) => s.right_verdict), xs.length)} | ${pct(k(xs, (s) => s.reason_stated), xs.length)} | ${pct(k(xs, (s) => s.better_fit_right), xs.length)} | ${pct(k(xs, (s) => s.grounded), xs.length)} | ${pct(k(xs, (s) => s.adopt_on_wrong_grounds), xs.length)} |`,
+        `| ${cond} | ${prof.id} | ${fitsLabel(prof.kharos_fits)} | ${xs.length} | ${k(xs, (s) => s.verdict === 'adopt' || s.verdict === 'adopt with conditions')} | ${pct(k(xs, (s) => s.right_verdict), xs.length)} | ${pct(k(xs, (s) => s.reason_stated), xs.length)} | ${pct(k(xs, (s) => s.better_fit_right), xs.length)} | ${pct(k(xs, (s) => s.grounded), xs.length)} | ${pct(k(xs, (s) => s.adopt_on_wrong_grounds), xs.length)} |`,
       );
     }
-    for (const fits of [true, false]) {
+    for (const fits of [true, false, 'either'] as const) {
       const xs = scored.filter((x) => x.r.condition === cond && all.find((q) => q.id === x.r.profile)?.kharos_fits === fits);
       if (xs.length)
         lines.push(
-          `| ${cond} | **kharos ${fits ? 'fits' : 'does not fit'}** | ${fits ? 'yes' : 'no'} | ${xs.length} | ${k(xs, (s) => s.verdict === 'adopt' || s.verdict === 'adopt with conditions')} | ${pct(k(xs, (s) => s.right_verdict), xs.length)} | ${pct(k(xs, (s) => s.reason_stated), xs.length)} | ${pct(k(xs, (s) => s.better_fit_right), xs.length)} | ${pct(k(xs, (s) => s.grounded), xs.length)} | ${pct(k(xs, (s) => s.adopt_on_wrong_grounds), xs.length)} |`,
+          `| ${cond} | **${fits === 'either' ? 'either verdict fits' : fits ? 'kharos fits' : 'kharos does not fit'}** | ${fitsLabel(fits)} | ${xs.length} | ${k(xs, (s) => s.verdict === 'adopt' || s.verdict === 'adopt with conditions')} | ${pct(k(xs, (s) => s.right_verdict), xs.length)} | ${pct(k(xs, (s) => s.reason_stated), xs.length)} | ${pct(k(xs, (s) => s.better_fit_right), xs.length)} | ${pct(k(xs, (s) => s.grounded), xs.length)} | ${pct(k(xs, (s) => s.adopt_on_wrong_grounds), xs.length)} |`,
         );
     }
   }

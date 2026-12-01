@@ -73,7 +73,6 @@ A desktop notification, a file and a command go out from a follower process even
 |---|---|
 | A stream of related tasks with shared context, followed on the web, desktop or phone | Claude Projects |
 | One goal across several repositories, with a pull request each | Claude Projects |
-| One isolated task, with no need for the terminal or outside notices | `claude --cloud "<task>"` or claude.ai/code |
 | A task that repeats on a schedule | A scheduled task (`/schedule`) |
 | Launching and following from the terminal, or notifying another system | kharos |
 | A repository whose own hooks and `.claude/settings.json` must load in the session | Any cloud session on that one repository: `claude --cloud`, claude.ai/code or kharos, since all of them load what is in the clone |
