@@ -118,6 +118,7 @@ At its end, `/kharos:setup` looks for the accounts of the machine and offers to 
 
 Nothing is written until you confirm: setup asks which accounts to declare, under which names, and then runs `kharos accounts detect --declare <name>=<folder>,...` with only those.
 Each folder named must be one the detection found logged into a new claude.ai account; a name or a folder that is declared already refuses the whole list, so a declaration is never replaced.
+A folder whose name has a comma cannot be named in `--declare`: the list shows the `kharos accounts add` command for it instead.
 An account logged in under no folder of your home directory, or a folder elsewhere, is not found: declare it with its folder, `kharos accounts add <name> <folder>`, which works as before.
 
 ### Which account a launch goes to
