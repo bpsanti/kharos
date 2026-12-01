@@ -227,9 +227,10 @@ It never commits, launches or runs the script: you review both files and commit 
 ### Drafting it from setup
 
 When the branch a profile launches from has no `.kharos/environment.json`, `/kharos:setup` offers to draft it, so one command does what `/kharos:env-draft`, a review, a commit and a second setup did.
+It offers this for a launch branch whose name has only letters, digits, `_`, `.`, `-` and `/`, which its commands pass as one word; for any other name, `/kharos:env-draft` in a checkout drafts the files.
 It asks two questions, and no more:
 
-1. Whether to draft it (the offer). On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own, `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
+1. Whether to draft it (the offer). On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
 2. Whether to open a pull request with them, asked once setup showed both files whole with the result of `kharos env-check`.
    On that one yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.

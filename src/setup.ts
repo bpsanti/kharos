@@ -16,7 +16,7 @@ import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
 import { SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
-import { liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
+import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
 import { clean } from './body.ts';
@@ -436,7 +436,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const sessionSetup = input.sessionSetup ?? (sessionFromDraft ? true : existing?.session_setup) ?? false;
   // No declaration on a branch the person's login can push to: setup offers to draft one, unless they said no.
   let draftQuestion: Next | null = null;
-  if (environment && readable && needs.status === 'none' && !drafted && input.envDraft !== false && heads.branch === true) {
+  if (environment && readable && needs.status === 'none' && !drafted && input.envDraft !== false && heads.branch === true && isDraftRevision(revision)) {
     const role = deps.repoRole(url);
     if (role === 'admin' || role === 'write') {
       const label = environment.name ? `"${environment.name}"` : environment.id;
@@ -577,7 +577,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     ...(input.sessionSetup !== undefined ? { session_setup: input.sessionSetup } : sessionFromDraft ? { session_setup: true } : {}),
   });
   // Whatever turned it on or off for this profile while the draft is live, setup turned on, or the person answered: it stands.
-  if (drafted && (sessionFromDraft || input.sessionSetup !== undefined)) markSessionSetupApplied(paths, url, who);
+  if (drafted && (sessionFromDraft || input.sessionSetup !== undefined)) markSessionSetupApplied(paths, url, revision, who);
   if (input.confirmed && account) {
     recordSetup(paths, {
       account,

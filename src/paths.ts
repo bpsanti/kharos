@@ -48,9 +48,9 @@ export interface Paths {
   /** This account's plan usage, as it was last read; kept a few minutes. */
   usage: string;
   /**
-   * The environment declarations /kharos:setup drafts, one folder and one record per repository. It is the
-   * same for every account, since a draft is about a repository, and its default place is the one the setup
-   * skill pre-approves for reading and writing.
+   * The environment declarations /kharos:setup drafts, one folder and one record per repository and launch
+   * branch. It is the same for every account, since a draft is about a repository, and its default place is
+   * the one the setup skill pre-approves for reading and writing.
    */
   drafts: string;
 }
