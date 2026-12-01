@@ -44,15 +44,27 @@ test('setup skill: the initial commit, the draft and the in-session setup put th
   assert.match(item(s, 'ask-accounts'), /Never declare an account the person did not pick, never pick one for them/);
 });
 
-test('setup skill: the pull request of the draft is a choice, yes first, with the files whole where the person sees them, and only a pick of yes counts', () => {
+test('setup skill: the pull request of the draft is a choice with no typed answer, the files paged over the previews, yes first, and only a pick of yes counts', () => {
   const t = item(skill('setup'), 'ask-env-draft');
-  assert.match(t, /Second question, when its last line is `next: ask-env-pr`: one AskUserQuestion, single-select, asked as `show` says, with the options in this order: "Yes, open the pull request" \(recommended\), "Show the files whole first", "No"\./);
-  assert.match(t, /the preview of the yes option holds each file `show` printed, whole and unchanged \(its name, then its content in a code block, with a fence longer than any in the file\), then the `Could not determine` lines of the reading and the `result:` line/);
-  assert.match(t, /names the folder of the files and says that a preview cut short did not show everything; never shorten a file to fit the preview/);
-  assert.match(t, /When `show` says the files are longer than the preview is counted on to show, first end your turn with one message, with no tool call after it, that holds the same files, lines and question/);
-  assert.match(t, /Only a pick of the yes option is the yes\. Other, a note, a change the person asks for, a dismissed question, or an answer given by itself because the question timed out is not one/);
+  assert.match(t, /run `kharos env-draft show --repo <owner\/repo> --revision <the branch> --from-reading`, with the `Could not determine` lines of the reading on stdin/);
+  assert.match(t, /Second question, when its last line is `next: ask-env-pr`: one AskUserQuestion call laid out exactly as `show` prints it, so the person chooses with no typed answer and sees the files whole when choosing\./);
+  assert.match(t, /`show` pages the files over the options of up to three questions \(each page is the preview of its option, exactly as printed between its markers\), and the last question is the yes or no: "Yes, open the pull request" \(recommended\), "Show the files whole first", "No"/);
+  assert.match(t, /Before the call, in the same message, write each file whole, .* a second way to read them, never the only one/);
+  assert.match(t, /Never shorten a file or a page\./);
+  assert.match(t, /When `show` says the files do not fit the previews, first end your turn with one message/);
+  assert.match(t, /Only a pick of the yes option is the yes\. A page, Other, a note, a change the person asks for, a dismissed question, or an answer given by itself because the question timed out is not one/);
   assert.match(t, /On yes, run the command it prints after "Yes runs:", exactly as printed/);
   assert.doesNotMatch(t, /do not use AskUserQuestion here/);
+});
+
+test('setup skill: text to confirm is written before the question, each option that carries it says a cut preview did not show all of it, and reading it first is not a yes', () => {
+  const s = skill('setup');
+  const perm = item(s, 'ask-permissions');
+  assert.match(perm, /gives its note, when the output prints one, word for word \(the parts it leaves out here\)/);
+  assert.match(perm, /When the output does not offer `unblock-all` \(it has nothing to change without the statement below\), do not offer it: offer as-is, recommended, and the option with the statement\./);
+  assert.match(perm, /write it whole before the question too, say in the description of each option that carries it that a preview cut short did not show all of it, and offer "Read all of it first" as an option of its own; that option is not a yes/);
+  assert.match(item(s, 'ask-environment-ready'), /and written before the question too; its description says that picking it turns it on for this profile, and that a preview cut short did not show all of it/);
+  assert.match(skill('permissions'), /offer "Read all of it first" as an option of its own, which is not a yes/);
 });
 
 test('permissions skill: the yes of on comes first, labeled recommended; the statement and off get no recommendation', () => {

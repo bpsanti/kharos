@@ -9,7 +9,7 @@ import { CommandError } from '../src/commands.ts';
 import { loadConfig } from '../src/config.ts';
 import { DECLARATION_PATH } from '../src/declaration.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
-import { draftFolder, offerToken, openDraft, prepareDraft, previewLines, PREVIEW_LINES, readDraft, showDraft, type Clone } from '../src/env-pr.ts';
+import { draftFolder, offerToken, openDraft, prepareDraft, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewPages, previewRows, readDraft, showDraft, type Clone } from '../src/env-pr.ts';
 import { ghForge, openPullRequest, pullRequestRestReader, type Gh, type GhResult, type PullRequestReader, type PullRequestState } from '../src/forge.ts';
 import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
@@ -108,6 +108,21 @@ function prepare(paths: Paths, opts: Parameters<typeof prepareDraft>[1], clone: 
 
 function show(paths: Paths, opts: Parameters<typeof showDraft>[1], gh: Gh = fakeGh().gh): ReturnType<typeof showDraft> {
   return showDraft(paths, opts, gh);
+}
+
+/** Every page fits its rows, and the pages put back together hold each file whole, the notes and the result line. */
+function assertPagesHold(pages: readonly string[], files: ReadonlyArray<{ path: string; content: string }>, notes: readonly string[], result: string): void {
+  for (const page of pages) {
+    const rows = page.split('\n').reduce((n, l) => n + previewRows(l), 0);
+    assert.ok(rows <= PREVIEW_ROWS, `a page takes ${rows} rows:\n${page}`);
+  }
+  for (const f of files) {
+    const pieces = pages.filter((p) => p.startsWith(`${f.path}, lines `)).map((p) => p.split('\n').slice(2, -1).join('\n'));
+    assert.equal(pieces.join('\n'), f.content.replace(/\n$/, ''), `${f.path} is whole over its pages`);
+  }
+  const all = pages.join('\n');
+  for (const n of notes) assert.ok(all.includes(n), n);
+  assert.ok(all.includes(result));
 }
 
 /** Calls that change something on GitHub: a POST, PATCH, PUT or DELETE. */
@@ -220,21 +235,28 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     assert.ok(copied.includes(dir));
     assert.ok(dir.startsWith(sb.paths.drafts) && !dir.startsWith(checkout.dir));
     draft(sb);
-    const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
+    const shown = show(sb.paths, { repo: 'example/demo', revision: 'main', notes: ['the region of the queue: no file says it'] });
     assert.equal(shown.ok, true, shown.text);
     assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files are shown whole');
     assert.match(shown.text, /result: ready to review and commit/);
     assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? Yes \(recommended\) makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
     assert.match(shown.text, /next: ask-env-pr$/);
-    // A choice, yes first and recommended, with the files whole where the person sees them when choosing.
-    const told = shown.text.indexOf('Ask it as one AskUserQuestion choice, single-select, with these options in this order: "Yes, open the pull request" (recommended), "Show the files whole first", "No".');
-    assert.ok(told > shown.text.indexOf(SCRIPT.trim()) && told < shown.text.indexOf('Yes runs:'), 'show says how to ask, after the files and before the command of the yes');
-    assert.match(shown.text, /The preview of the yes option holds each file above, whole and unchanged, under its name, in a code block with a fence longer than any in the file, then the Could not determine lines of the reading and the result: line; the question names the folder the files are in, \S+, and says that a preview cut short/);
-    assert.ok(shown.text.includes(`names the folder the files are in, ${dir},`), 'the folder the person can open');
-    assert.equal(shown.previewLines, previewLines(shown.files ?? []));
-    assert.ok((shown.previewLines ?? 0) <= PREVIEW_LINES);
-    assert.match(shown.text, new RegExp(`The files take ${shown.previewLines} lines of the preview, within the ${PREVIEW_LINES} kharos counts on it showing whole \\(an assumption: Claude Code documents no preview height\\)\\.`));
-    assert.match(shown.text, /Only a pick of the yes option is a yes\. Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not/);
+    // A choice with no typed answer: the files paged over the previews, then the yes or no, yes first and recommended.
+    const pages = shown.pages ?? [];
+    assert.ok(pages.length > 0 && pages.length <= PREVIEW_PAGES);
+    assertPagesHold(pages, shown.files ?? [], ['the region of the queue: no file says it'], 'result: ready to review and commit');
+    const groups = Math.ceil(pages.length / 4);
+    assert.match(shown.text, new RegExp(`Ask one AskUserQuestion call with ${groups + 1} questions, each single-select, in this order`));
+    assert.match(shown.text, new RegExp(`Question 1 \\(header "Files 1"\\): "Read the drafted files, pages 1 to ${Math.min(4, pages.length)} of ${pages.length}: each option shows one page, and picking one answers nothing\\."`));
+    for (let i = 1; i <= pages.length; i++) assert.ok(shown.text.includes(`--- page ${i} of ${pages.length} ---\n${pages[i - 1]}\n--- end of page ${i} ---`), `page ${i} is printed whole between its markers`);
+    const yes = shown.text.indexOf('  "Yes, open the pull request" (recommended): description "Opens it with exactly the files of the pages before, which the token checks; a preview cut short ("N lines hidden") did not show all of its page');
+    const show2 = shown.text.indexOf('  "Show the files whole first": description "Not an answer');
+    const no = shown.text.indexOf('  "No": description "Keeps the setup as it is."');
+    assert.ok(yes > 0 && yes < show2 && show2 < no, 'the yes first, recommended, then the files whole first, then no');
+    assert.ok(shown.text.includes(`or open ${dir}`), 'the folder the person can open');
+    assert.match(shown.text, /Before the AskUserQuestion call, in the same message, write each file above whole/);
+    assert.match(shown.text, /Only a pick of the yes option is a yes\. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not/);
+    assert.ok(shown.text.indexOf('Ask one AskUserQuestion call') < shown.text.indexOf('Yes runs:'));
     opened = openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
   } finally {
     process.chdir(cwd);
@@ -561,18 +583,48 @@ test('env draft: setup offers a draft only for a branch name its commands pass a
   }
 });
 
-test('env draft: files longer than the preview is counted on to show go whole in the last message of a turn first, and the choice comes next', () => {
+test('env draft: an ordinary draft fits the pages; one that does not, or a line too long for a page, falls back to the typed path and says so', () => {
   const sb = sandbox();
-  const long = `#!/bin/bash\nset -euo pipefail\n${Array.from({ length: PREVIEW_LINES }, (_, i) => `echo step ${i}`).join('\n')}\n`;
   const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
   prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, []), readerOf());
+  // A minimal draft: a 6-line declaration and a 22-line script with lines that wrap.
+  const decl = '{\n  "setup_script": "tools/cloud/bootstrap.sh",\n  "network": { "access": "limited", "hosts": [] },\n  "variables": []\n}\n';
+  const script = `#!/bin/bash\nset -euo pipefail\n${Array.from({ length: 20 }, (_, i) => `npm ci --prefix packages/package-number-${i} --no-audit`).join('\n')}\n`;
+  draft(sb, { [DECLARATION_PATH]: decl, 'tools/cloud/bootstrap.sh': script });
+  const ok = show(sb.paths, { repo: 'example/demo', revision: 'main', notes: ['whether Postgres is needed'] });
+  assert.equal(ok.ok, true, ok.text);
+  assert.ok(ok.pages && ok.pages.length <= PREVIEW_PAGES, 'an ordinary draft is a choice, with no typed answer');
+  assertPagesHold(ok.pages ?? [], ok.files ?? [], ['whether Postgres is needed'], 'result: ready to review and commit');
+  assert.doesNotMatch(ok.text, /do not fit the previews/);
+
+  // More than the pages hold.
+  const long = `#!/bin/bash\nset -euo pipefail\n${Array.from({ length: PREVIEW_PAGES * PREVIEW_ROWS }, (_, i) => `echo step ${i}`).join('\n')}\n`;
   draft(sb, { [DECLARATION_PATH]: DECLARATION, 'tools/cloud/bootstrap.sh': long });
-  const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
-  assert.equal(shown.ok, true, shown.text);
-  assert.ok((shown.previewLines ?? 0) > PREVIEW_LINES);
-  assert.ok(shown.text.includes(long.trim()), 'the file is still shown whole');
-  assert.match(shown.text, new RegExp(`The files take ${shown.previewLines} lines of the preview, more than the ${PREVIEW_LINES} kharos counts on it showing whole, so show them first: end this turn with one message that holds each file, whole`));
-  assert.match(shown.text, /Ask it as one AskUserQuestion choice/, 'the choice still comes, in the next turn');
-  assert.match(shown.text, /next: ask-env-pr$/);
-  assert.equal(previewLines([{ path: 'a', content: 'x\ny\n', mode: '100644' }]), 5, 'name, two fences and two lines');
+  const over = show(sb.paths, { repo: 'example/demo', revision: 'main' });
+  assert.equal(over.ok, true, over.text);
+  assert.equal(over.pages, null);
+  assert.ok(over.text.includes(long.trim()), 'the file is still shown whole');
+  assert.match(over.text, new RegExp(`The files do not fit the previews: one line is longer than a page of ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, or they take more than ${PREVIEW_PAGES} pages\\. So end this turn first .*once the person answers \\(they type something then\\), ask only the last question below\\.`));
+  assert.match(over.text, /"Yes, open the pull request" \(recommended\)/, 'the choice still comes, in the next turn, yes first');
+  assert.match(over.text, /next: ask-env-pr$/);
+
+  // One line longer than a page.
+  assert.equal(previewPages([{ path: 'a.sh', content: `${'x'.repeat(PREVIEW_COLUMNS * PREVIEW_ROWS)}\n`, mode: '100644' }], [], ['result: ready']), null);
+  // Every row counts: the name, both fences and a line that wraps.
+  assert.equal(previewRows('x'.repeat(PREVIEW_COLUMNS)), 1);
+  assert.equal(previewRows('x'.repeat(PREVIEW_COLUMNS + 1)), 2);
+  assert.equal(previewRows(''), 1);
+  // A file with a fence of its own gets a longer one.
+  const fenced = previewPages([{ path: 'README.md', content: '````\ncode\n````\n', mode: '100644' }], [], ['result: ready']) ?? [];
+  assert.equal(fenced[0], 'README.md, lines 1 to 3 of 3:\n`````\n````\ncode\n````\n`````');
+});
+
+test('env draft: show asks for the reading\'s lines when it was not given them', () => {
+  const sb = sandbox();
+  const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
+  prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, []), readerOf());
+  draft(sb);
+  const r = show(sb.paths, { repo: 'example/demo', revision: 'main' });
+  assert.match(r.text, /The Could not determine lines were not given: run this again with --from-reading and those lines on stdin, so a page holds them\./);
+  assert.ok((r.pages ?? []).some((p) => p.includes('(none given to kharos env-draft show)')));
 });
