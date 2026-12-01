@@ -11,14 +11,15 @@ For a first session, follow the [quickstart](../README.md#quickstart).
 |---|---|---|
 | `/kharos:setup [owner/repo]` | `--profile <name>`, `--revision <branch>` | Takes this Claude account from zero to ready for a repository, once, then writes its launch profile ([setup.md](setup.md)) |
 | `/kharos:doctor` | `--profile <name>`, `--verbose` | Checks login, plan, configuration, repository, Claude access, environment and permission rules, with the action for each gap, and shows a newer kharos release ([Updating](#updating)); `--verbose` adds limits and policy counts |
-| `/kharos:run "<instruction>"` | `--profile <name>`, `--revision <branch>`, `--model <model>`, `--title <title>`, `--file <path>`, `--no-push`, `--queue`, `--output firstmate`, `--status-file <file>`, `--firstmate-home <home>`, `--firstmate-mode <mode>` | Launches one cloud session, records it, and starts its follower. `--file` reads the instruction from a file; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the request to push work in progress; `--queue` waits for a slot instead of being refused when every one is taken; the last four are the firstmate adapter ([outputs.md](outputs.md#the-firstmate-adapter)) |
+| `/kharos:run "<instruction>"` | `--account <name>`, `--profile <name>`, `--revision <branch>`, `--model <model>`, `--title <title>`, `--file <path>`, `--no-push`, `--queue`, `--output firstmate`, `--status-file <file>`, `--firstmate-home <home>`, `--firstmate-mode <mode>` | Launches one cloud session, records it, and starts its follower. `--account` names the declared account it goes to ([setup.md](setup.md#several-accounts-on-one-machine)); `--file` reads the instruction from a file; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the request to push work in progress; `--queue` waits for a slot instead of being refused when every one is taken; the last four are the firstmate adapter ([outputs.md](outputs.md#the-firstmate-adapter)) |
 | `/kharos:run --resume <id>` | | Finishes a launch that stopped midway, without firing twice ([launch.md](launch.md#when-an-answer-is-lost)) |
 | `/kharos:run --rearm <id>` | | Lets a fire that never produced a session be fired again, within 10 minutes of an empty `list_runs` |
-| `/kharos:list` | `--all` | Lists the open sessions, the ones waiting on you first, with their followers and the slots in use; `--all` adds closed and refused ones |
+| `/kharos:list` | `--all` | Lists the open sessions, the ones waiting on you first, with their followers and the slots in use; `--all` adds closed and refused ones. With several accounts declared, it lists those of each one under its weekly usage |
 | `/kharos:log <id> [lines]` | | Shows the last lines of a session's log |
 | `/kharos:send <id> "<text>"` | | Sends a message into the session; the reply shows on the next read. A session that stopped or ended runs again, but one that waits on a permission prompt does not: answer that on its page. It holds a slot while it runs, without a check of `watch.max_open` |
 | `/kharos:result <id>` | | Shows the end mark, pull request and branch, the final report kharos collected, and how to bring the work here |
 | `/kharos:close <id>` | `--ask-stop` | Ends a session for kharos at once and frees its slot, and names its routine's page; `--ask-stop` first sends the session a request to stop. Cancels a queued launch. Deletes the launch's side branch, only while its tip is still the commit kharos made |
+| `/kharos:accounts [add\|remove\|pin\|unpin]` | `--profile <name>` | Shows the Claude accounts declared on this machine with their usage; `add <name> <folder>` and `remove <name>` declare them, `pin <name>` and `unpin` set the account a profile launches on ([setup.md](setup.md#several-accounts-on-one-machine)) |
 | `/kharos:permissions [on\|off\|state]` | | Unblock all: frees every permission prompt kharos can free for this account, after one confirmation; `off` takes back what it turned on; `state` shows where it stands. It never changes a repository's own files ([permissions.md](permissions.md#unblock-all)) |
 
 These commands are typed by you; the model cannot start them by itself.
@@ -54,6 +55,7 @@ The rest is yours to edit, such as the `model`, `allowed_tools` and `connectors`
 | Path | Content |
 |---|---|
 | `~/.config/kharos/config.json` | Profiles, thresholds and outputs ([schema](../schema/config.schema.json)) |
+| `~/.config/kharos/accounts.json` | The accounts you declared on this machine: each one's name and folder |
 | `~/.local/state/kharos/sessions.json` | The registry, mode 0600, written atomically under a lock |
 | `~/.local/state/kharos/events.jsonl` | The journal: every event, with its `delivered` and `acknowledged` marks |
 | `~/.local/state/kharos/logs/<id>.jsonl` | The events read from each session, deleted 14 days after it is closed |
@@ -68,13 +70,14 @@ The rest is yours to edit, such as the `model`, `allowed_tools` and `connectors`
 | `~/.local/state/kharos/preflight.jsonl` | What automatic preflight applied at each launch: session, side branch, commit, rules |
 | `~/.local/state/kharos/org-confirmations.json` | Your confirmation of the unblock preset, with the fingerprint of the managed settings it holds for |
 | `~/.local/state/kharos/release.json` | The latest kharos release, as the last daily read found it, and when its notice was last shown |
+| `~/.local/state/kharos/usage.json` | The account's usage percentages as last read, kept 5 minutes; only while accounts are declared |
 | `~/.local/state/kharos/npm.json` | The version of a `kharos` installed globally from npm, as npm last answered, so the doctor asks npm at most once a day while it is current |
 
 The state folder also holds kharos's own bookkeeping (`repos.json`, `environments.json`, `intents.json`, `outbox.json`, `login.json`, `account-mode.json`, `unblock-all.json`, `dispatch.json`, `migration.json`, `hook-errors.log`).
 `KHAROS_NODE` names the Node.js to run kharos with, and `KHAROS_CLAUDE_BIN` the `claude` binary.
 
 Each Claude account has its own files: with a `CLAUDE_CONFIG_DIR` other than `~/.claude`, they are under `accounts/<folder>-<hash>/` of both folders, and the first `/kharos:setup` there moves that account's profiles and sessions out of the files every account shared before.
-`KHAROS_HOME` puts everything under one folder of your choice instead.
+`KHAROS_HOME` puts everything under one folder of your choice instead, and declared accounts are not used then.
 
 ## Limits to know
 

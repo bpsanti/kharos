@@ -6,6 +6,7 @@ import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
 import { StateError } from './fsutil.ts';
 import type { Paths } from './paths.ts';
+import { accountEnv, claudeOn, configDirNote, type Account, type Declared } from './declared.ts';
 import { assess, parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
 import { hooksBlocked, noCopyText, readManagedPolicy, staleMirror, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, loadConfirmation } from './org-confirmations.ts';
@@ -64,6 +65,8 @@ export interface DoctorDeps {
   setupScript: (repo: string, revision: string) => RemoteSettings;
   /** What the person's own GitHub login may do on the repository; null when gh cannot tell. */
   repoRole: (repo: string) => RepoRole;
+  /** The login of another declared account, in its own environment; `claude auth status` by default. */
+  authIn?: (env: NodeJS.ProcessEnv) => AuthStatus | null;
 }
 
 export function realDeps(env: NodeJS.ProcessEnv): DoctorDeps {
@@ -80,6 +83,7 @@ export function realDeps(env: NodeJS.ProcessEnv): DoctorDeps {
     managedPolicy: () => readManagedPolicy(env),
     setupScript: (repo, rev) => readRemoteFile(repo, rev, SETUP_SCRIPT_PATH, env),
     repoRole: (repo) => readRepoRole(repo, env),
+    authIn: (other) => readAuthStatus(other),
   };
 }
 
@@ -101,6 +105,8 @@ export interface DoctorOptions {
   noRemoteTool?: boolean;
   /** kharos's own version against its latest release, read before the checks; absent, it is not checked. */
   release?: ReleaseView;
+  /** The accounts declared on this machine, checked too when given. */
+  declared?: Declared;
   now: number;
   env: NodeJS.ProcessEnv;
 }
@@ -110,6 +116,12 @@ type Add = (level: Level, name: string, detail: string, fix?: string[]) => void;
 function collector(): { checks: Check[]; add: Add } {
   const checks: Check[] = [];
   return { checks, add: (level, name, detail, fix) => checks.push(fix ? { level, name, detail, fix } : { level, name, detail }) };
+}
+
+/** A declared account whose folder holds no claude.ai login cannot launch, be followed or show its usage. */
+function checkAccount(a: Account, auth: AuthStatus | null, add: Add): void {
+  if (auth?.loggedIn && auth.authMethod === 'claude.ai') add('ok', `account ${a.name}`, `${a.folder}${auth.email ? `, ${auth.email}` : ''}, ${auth.subscriptionType ?? 'plan unknown'}`);
+  else add('warn', `account ${a.name}`, `${a.folder} has no claude.ai login, so a launch on it is refused and its usage is unknown`, [`Log in there with \`${claudeOn(a.dir)} auth login\`, or take it out with /kharos:accounts remove ${a.name}.`]);
 }
 
 /** The installed kharos against its latest release on GitHub. */
@@ -165,6 +177,10 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
   const auth = deps.auth();
   checks.push(...accountChecks(opts, deps, auth));
   if (opts.release) checkRelease(opts.release, add);
+  const declared = opts.declared ?? { accounts: [] };
+  const dirNote = configDirNote(opts.env, declared);
+  if (dirNote) add('warn', 'account folder', dirNote, ['Keep it when that is the account you mean; otherwise unset CLAUDE_CONFIG_DIR and start Claude Code again, or name a declared account with --account.']);
+  for (const a of declared.accounts) checkAccount(a, deps.authIn?.(accountEnv(opts.env, a.dir)) ?? null, add);
 
   let config: Config | null = null;
   try {
@@ -200,6 +216,10 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
     add('warn', 'config', `${retired.join(', ')} ${retired.length === 1 ? 'is' : 'are'} ignored: kharos no longer ends a session at a time, only on a declaration (its KHAROS-DONE, /kharos:close, its pull requests ending, or the platform archiving or removing it)`, [
       `Remove ${retired.length === 1 ? 'it' : 'them'} from ${paths.config}; the next change kharos writes there drops ${retired.length === 1 ? 'it' : 'them'} too.`,
     ]);
+  }
+  for (const [name, p] of Object.entries(config.profiles)) {
+    if (p.launch_account === undefined || !opts.declared || declared.accounts.some((a) => a.name === p.launch_account)) continue;
+    add('fail', `profile ${name}`, `pins account "${p.launch_account}", which is not declared on this machine, so its launches are refused`, [`/kharos:accounts add ${p.launch_account} <folder> declares it; /kharos:accounts unpin --profile ${name} takes the pin off.`]);
   }
   const policy = accountPolicy(paths, deps.managedPolicy());
   if (policy.status === 'found' && policy.noCopy) {

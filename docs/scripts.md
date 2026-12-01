@@ -29,6 +29,9 @@ claude -p --permission-mode auto '/kharos:run "Fix the failing test in src/a.ts 
 - The launch prints the session id, such as `k-0001`, and `claude -p` ends.
   kharos follows the session with a process of its own, `kharos follow <id>` ([headless launches](follow.md#headless-launches)).
 
+With [several accounts declared](setup.md#several-accounts-on-one-machine), add `--account <name>` to the `/kharos:run`.
+When that is not the account the script runs with, the launch is fired by the one Bash command `kharos fire <id>`, which the same auto mode reviews.
+
 Each launch spends plan usage, and kharos never fires one twice: when an answer is lost, `/kharos:run --resume <id>` reads instead of firing again ([when an answer is lost](launch.md#when-an-answer-is-lost)).
 
 ## Follow
@@ -62,4 +65,4 @@ A permission prompt is answered on the session page, never from a script.
 ## firstmate
 
 `kharos prepare` takes `--output firstmate --status-file <file> --firstmate-home <home>` for the firstmate adapter ([outputs.md](outputs.md#the-firstmate-adapter)); `/kharos:run` takes the same.
-`kharos prepare` only prepares: the launch needs the two `RemoteTrigger` calls of a Claude Code session ([launch.md](launch.md#the-steps)).
+`kharos prepare` only prepares: the launch needs the two `RemoteTrigger` calls of a Claude Code session ([launch.md](launch.md#the-steps)), or `kharos fire <id>` when it is for another declared account than the one in use.

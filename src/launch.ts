@@ -36,6 +36,8 @@ export interface PrepareOptions {
   no_push?: boolean;
   /** When every watch.max_open slot is taken, queue the launch: kharos fires it by itself when a slot frees. */
   queue?: boolean;
+  /** With accounts declared: the one this launch goes to. Absent, none is declared. */
+  account?: { name: string | null; config_dir: string | null; elsewhere: boolean };
   claude_session: string | null;
   now: number;
   env?: NodeJS.ProcessEnv;
@@ -81,6 +83,13 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   const override = opts.revision?.trim();
   if (override !== undefined && gitBranch(override) === null) throw new LaunchError([`--revision "${clean(override, 100)}" is not a branch or tag name.`]);
   const profile = override === undefined ? picked.profile : { ...picked.profile, revision: override };
+
+  if (picked.profile.launch_account !== undefined && !opts.account) {
+    throw new LaunchError([
+      `Profile "${profileName}" pins account "${picked.profile.launch_account}", which is not declared on this machine, and kharos never launches on another account instead.`,
+      `Declare it with /kharos:accounts add ${picked.profile.launch_account} <folder> (with KHAROS_HOME unset), or take the pin off with /kharos:accounts unpin --profile ${profileName}.`,
+    ]);
+  }
 
   const instruction = opts.instruction.trim();
   if (instruction === '') throw new LaunchError(['The instruction is empty.']);
@@ -137,7 +146,11 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   const repoAsk = recentRepoRules(paths, profile.repo, profile.revision, opts.now);
 
   // A queued launch is fired later from a headless Claude Code in auto mode, where Claude Code's classifier approves the fire.
-  const autoOff = opts.queue ? autoModeRefusal(readAccountPolicy(paths, env)) : null;
+  // So is a launch for another account than the one in use, whose own Claude Code fires it.
+  const autoOff = opts.queue || opts.account?.elsewhere ? autoModeRefusal(readAccountPolicy(paths, env)) : null;
+  if (autoOff && opts.account?.elsewhere) {
+    throw new LaunchError([`${autoOff[0]?.toUpperCase()}${autoOff.slice(1)}: a launch for another account is fired by a headless Claude Code of that account in auto mode, so it could not be approved.`, 'Launch it from a Claude Code of that account.']);
+  }
   const prepared = updateRegistry(paths, (reg) => {
     // Each launch also deletes what sessions closed more than 14 days ago left on disk.
     collectGarbage(paths, reg, opts.now);
@@ -157,7 +170,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
         'Launch it later, once a slot is free.',
       ]);
     }
-    const id = formatId(reg.next_seq);
+    const id = formatId(reg.next_seq, opts.account?.name);
     reg.next_seq++;
     const body = buildCreateBody({ id, title, instruction, profile, model, footerLines: opts.footer_lines ?? [], push: !opts.no_push, now: opts.now });
     writeJsonAtomic(bodyPath(paths, id), body);
@@ -166,6 +179,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
       title,
       profile: profileName,
       account: auth.account as string,
+      ...(opts.account ? { config_dir: opts.account.config_dir, ...(opts.account.name ? { account_name: opts.account.name } : {}) } : {}),
       repo: profile.repo,
       revision: profile.revision,
       model,

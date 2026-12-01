@@ -265,7 +265,7 @@ test('schema: the JSON Schema names the same fields the validator accepts', asyn
   const deprecated = (props: Record<string, { deprecated?: boolean }>) => Object.keys(props).filter((k) => props[k]?.deprecated === true).sort();
   assert.deepEqual(current(schema.$defs.watch.properties), Object.keys(DEFAULT_WATCH).sort());
   assert.deepEqual(deprecated(schema.$defs.watch.properties), [...RETIRED_WATCH_KEYS].filter((k) => k !== 'interval_min').sort());
-  assert.deepEqual(current(schema.$defs.profile.properties), ['repo', 'environment', 'environment_name', 'permissions', 'account', ...Object.keys(DEFAULT_PROFILE_FIELDS)].sort());
+  assert.deepEqual(current(schema.$defs.profile.properties), ['repo', 'environment', 'environment_name', 'permissions', 'account', 'launch_account', ...Object.keys(DEFAULT_PROFILE_FIELDS)].sort());
   assert.deepEqual(deprecated(schema.$defs.profile.properties), [...RETIRED_PROFILE_KEYS].sort());
   for (const [k, v] of Object.entries(DEFAULT_WATCH)) assert.equal(schema.$defs.watch.properties[k].default, v, `watch.${k}`);
 });

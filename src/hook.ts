@@ -26,7 +26,8 @@ import { recordAccess, readOwnerType, refusalFix, type OwnerType } from './repo.
 import { loadSetups, saveEnvironments, setupsFor, takeIntent } from './state.ts';
 import { buildEvent, enqueue } from './events.ts';
 import { applyRead, failedRead, settle } from './track.ts';
-import { health, rearmFollowers, type Spawner } from './follow.ts';
+import { rearmFollowers, type Spawner } from './follow.ts';
+import { healthAll, rearmOthers } from './account-commands.ts';
 import { READER_ROLE, ROLE_ENV } from './wait.ts';
 import { kickQueue } from './queue.ts';
 import { nextCall } from './commands.ts';
@@ -51,11 +52,13 @@ export interface Ctx {
   ownerType?: (repo: string) => OwnerType;
   /** Test seam: how the Stop hook starts a follower process. */
   spawner?: Spawner;
+  /** Test seam for the Slack POST of a delivery inside a hook. */
+  fetch?: typeof fetch;
 }
 
 export type HookOutput = Record<string, unknown> | null;
 
-const LAUNCH_NAME_RE = /^kharos (k-\d{4,}): /;
+const LAUNCH_NAME_RE = /^kharos (k-(?:[a-z][a-z0-9-]*-)?\d{4,}): /;
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
@@ -441,10 +444,10 @@ function logView(ctx: Ctx, s: Session, lines: number): string {
   return storedLogView(logPath(ctx.paths, s.id), `${s.id} (${s.url ?? 'no link yet'})`, lines);
 }
 
-/** At the start of any session: one line when an open session has no live follower. */
+/** At the start of any session: one line when an open session has no live follower, and one per declared account with such a session. */
 export function sessionStart(ctx: Ctx, input: HookInput): HookOutput {
   void input;
-  const h = health(ctx.paths, ctx.now);
+  const h = healthAll(ctx.paths, ctx.env, ctx.now);
   return h.ok ? null : { systemMessage: h.line };
 }
 
@@ -452,13 +455,15 @@ export function sessionStart(ctx: Ctx, input: HookInput): HookOutput {
  * At every turn end: an open session that no follower reads gets a follower process of its own, which
  * goes on after this Claude Code exits. Nothing happens in kharos's own sessions (a reader, a follower
  * process, a queued launch's fire), and nothing reaches the network unless a follower is
- * missing; the hook never holds the turn.
+ * missing; the hook never holds the turn. The sessions of the other declared accounts are kept followed
+ * the same way, each by its own account.
  */
 export function stop(ctx: Ctx, input: HookInput): HookOutput {
   void input;
   if (ctx.env[ROLE_ENV]) return null;
   const r = rearmFollowers(ctx.paths, ctx.now, ctx.env, ctx.spawner);
-  return r.lines.length ? { systemMessage: r.lines.join('\n') } : null;
+  const lines = [...r.lines, ...rearmOthers(ctx.paths, ctx.now, ctx.env, ctx.spawner)];
+  return lines.length ? { systemMessage: lines.join('\n') } : null;
 }
 
 /** The hooks after which a queued launch may fit in a slot that just freed: a read, and a turn end. */

@@ -79,6 +79,67 @@ Until then, a launch, the permission preflight and `/kharos:doctor` on that acco
 While a follower reads an open session of the account from the shared files (a kharos from before accounts had files of their own, say), setup moves nothing and says which sessions; it moves them once they end or that follower stops, so no follower loses the session it reads.
 Each profile also records a hash of the account that wrote it, so a launch or `/kharos:doctor` on another account says so plainly instead of firing at an environment that account cannot use.
 
+## Several accounts on one machine
+
+Claude Code keeps several accounts signed in by giving each a configuration folder of its own ([authentication](https://code.claude.com/docs/en/authentication)).
+kharos can use them from one Claude Code, once you declare them.
+With none declared, everything goes to the account in use, as before.
+
+### Declaring them
+
+Each account must already be logged in under its own folder; `add` checks that, and stores only the name and the folder:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
+kharos accounts add work ~/.claude-work
+kharos accounts add personal ~/.claude
+```
+
+`/kharos:accounts` does the same inside Claude Code; alone, it shows the accounts with their usage.
+A name has up to 24 lowercase letters, digits and hyphens, and starts with a letter.
+`~/.claude` is the default account, the one Claude Code uses with `CLAUDE_CONFIG_DIR` unset.
+Declare only accounts that are yours to use for this work: kharos sees a folder and a login, and cannot tell whose account it is.
+`kharos accounts remove <name>` takes one out, once its open sessions are closed; its folder, its login and its kharos files stay.
+
+Then run `/kharos:setup` once on each account, in a Claude Code of that account, since profiles and environments belong to one account.
+
+### Which account a launch goes to
+
+1. The one you name: `--account <name>` on `/kharos:run` (or `kharos prepare`), or its name in a request in plain words.
+2. Otherwise the one the profile pins: `kharos accounts pin <name> --profile <profile>` (`unpin` takes it off; it is the `launch_account` field of the profile).
+3. Otherwise the account in use.
+
+kharos never picks the account, and never switches it by itself, not even near the limit.
+A named or pinned account that is not declared, is not logged in or has no profile for the repository refuses the launch; it never goes to another account instead.
+On another account, the launch uses that account's own profile for the same repository.
+
+`RemoteTrigger` acts with the login of the Claude Code that calls it, so a launch for another account than the one in use is fired with `kharos fire <id>`: a headless Claude Code of that account, in auto mode, creates the routine and runs it, once, and Claude Code's classifier there reviews each call.
+Outside auto mode, Claude Code asks you to approve that one command, in place of the two `RemoteTrigger` calls.
+An organization that turns auto mode off on that account refuses such a launch; make it from a Claude Code of that account.
+
+### Usage
+
+`/kharos:list`, `/kharos:accounts` and the launch show how much of its week each declared account has used.
+It comes from `claude -p "/usage"` run on each account, which spends no tokens; a number is kept for 5 minutes.
+An account with no login, or an answer kharos does not recognize, shows `unknown` with the reason, never a number.
+From 85% of the week kharos adds a warning line.
+The usage decides nothing.
+
+### Sessions stay on their account
+
+A session records the account that launched it, and `follow`, `send`, `log`, `result` and `close` use that account from any Claude Code of the machine.
+Its id carries the account's name (`k-work-0007`), so one id names one session on the whole machine.
+Sessions from before you declared accounts keep their short id; when two accounts have the same one, the account in use comes first, and `work/k-0007` names the other.
+If the folder was logged in with another account since, kharos refuses to send through it, and the session shows as `invisible`.
+At every turn end, a session of any declared account that no follower reads gets a follower process of its own account.
+
+### CLAUDE_CONFIG_DIR set explicitly
+
+When `CLAUDE_CONFIG_DIR` is set, each launch and `/kharos:doctor` say which folder's account it means.
+Set to `~/.claude` itself it is not the same as unset: on macOS Claude Code then looks for another login, so unset it to use the default account.
+
+`KHAROS_HOME` keeps the files of every account in one folder, where accounts cannot be told apart, so declared accounts are not used while it is set.
+
 ## Creating a cloud environment
 
 A cloud environment holds the network access level, the setup script, the environment variables and the network secrets of your cloud sessions ([cloud environments](https://code.claude.com/docs/en/cloud-environments)).
@@ -119,6 +180,9 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 | `remote tool` | the session has no `RemoteTrigger` tool | update Claude Code; on Team or Enterprise, an owner allows cloud sessions and scheduled tasks |
 | `config` | no file, or the file cannot be read, is not valid JSON, or has a wrong field | no file: `/kharos:setup`; otherwise fix or move the file the message names, then run `/kharos:setup` |
 | `repos`, `environments`, `setups`, `registry` | a kharos state file exists but cannot be read, is not valid JSON, or has the wrong shape | repair or move the file the message names |
+| `account folder` | `CLAUDE_CONFIG_DIR` is set explicitly (warning): which account this Claude Code and its launches use | keep it, or unset it; see [Several accounts](#claude_config_dir-set-explicitly) |
+| `account <name>` | a declared account's folder has no claude.ai login (warning) | log in there, or `kharos accounts remove <name>` |
+| `profile <name>` | the profile pins an account that is not declared | `kharos accounts add`, or `kharos accounts unpin --profile <name>` |
 | `repo` | the repository has no commit (fail), or this machine's git cannot read it (warning only: the cloud does not use local credentials) | an initial commit, which setup offers |
 | `revision` | the branch or tag of the profile does not exist | set `revision` to an existing branch |
 | `claude access` | the service answered `repo_access_denied` | see below |

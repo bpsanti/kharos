@@ -48,6 +48,8 @@ export interface SendCtx {
   platform: NodeJS.Platform;
   /** Delivery runs inside a hook, where the plugin's sensitive options are in the environment. */
   inHook: boolean;
+  /** Where the Slack output alone looks for its webhook, when not in `env`: the hook's own environment, for another account's events. */
+  webhooks?: NodeJS.ProcessEnv;
   /** When set (epoch ms), delivery stops starting outputs at this time and cuts each one short of it. */
   deadline?: number;
   /** Test seam for the Slack POST. */
@@ -94,9 +96,10 @@ function slackEscape(text: string): string {
 }
 
 async function slack(o: Extract<OutputConfig, { type: 'slack' }>, ev: KharosEvent, ctx: SendCtx): Promise<void> {
-  const url = ctx.env[o.webhook_env];
+  const url = (ctx.webhooks ?? ctx.env)[o.webhook_env];
   if (!url) {
     if (!ctx.inHook) throw new Deferred(`${o.webhook_env} is only set in hooks`);
+    if (ctx.webhooks) throw new Deferred(`${o.webhook_env} is not set in this account's hooks; the account's own hook may have it`);
     throw new Error(`${o.webhook_env} is not set`);
   }
   if (!/^https:\/\/hooks\.slack\.com\//.test(url)) throw new Error(`${o.webhook_env} is not a Slack incoming webhook URL`);

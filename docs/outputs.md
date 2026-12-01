@@ -27,7 +27,8 @@ Any other destination is a `command`: nothing in the plugin needs to change.
 - Events go out right away from the hook that saw the change; what is left goes out at the next delivery, from the next hook or a follower process.
 - Delivery is at least once: the event `id` lets a receiver drop a repeat.
 - An output that fails is tried again on the next delivery, five times at most; after that the event is set aside and `/kharos:list` says so.
-- Inside a hook, delivery has a time budget well inside the hook timeout (20 s after a call, 10 s after a failed call): each output is cut short at the end of the budget, and the outputs left over wait for the next delivery, without counting a failed try.
+- With accounts declared ([setup.md](setup.md#several-accounts-on-one-machine)), the hooks after a call and at each turn end also deliver the events of the other declared accounts, each with that account's own configuration and files, after those of the account in use.
+- Inside a hook, delivery has a time budget well inside the hook timeout (20 s after a call, 10 s after a failed call, 5 s at a turn end), which the other accounts share after the account in use: each output is cut short at the end of the budget, and the outputs left over wait for the next delivery, without counting a failed try.
 - While the configuration cannot be read, every event stays queued and the delivery report names the error.
 - No program kharos starts (a `command`, the notifier, the firstmate ledger script) receives the plugin's options (`CLAUDE_PLUGIN_OPTION_*`) in its environment.
 
@@ -38,6 +39,10 @@ By default the `slack` output reads the plugin's `slack_webhook` option, which C
 That option reaches hooks only, so a Slack message goes out from the hook that saw the change; a delivery outside a hook leaves it for the next hook, without counting a failed try.
 So with the default option, a Slack message needs a Claude Code session with kharos loaded: a follower process running with no Claude Code open sends the desktop notification, the `file` line and the `command`, and leaves the Slack message for the next hook.
 `webhook_env` can name another environment variable instead.
+
+With accounts declared, the Slack message of another account's session goes out through the webhook of the Claude Code whose hook delivers it, the account you work in: its `slack_webhook` option, or the variable that account's `webhook_env` names, as set there.
+That webhook goes to the Slack output only; nothing else of the account in use reaches the other account's outputs, and no login, token or other `CLAUDE*` or `ANTHROPIC*` variable crosses accounts.
+When the account you work in has no such webhook, the message waits for a hook that has one, such as that account's own, without counting a failed try.
 
 ## The firstmate adapter
 

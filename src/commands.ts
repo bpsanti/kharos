@@ -133,7 +133,7 @@ export function list(paths: Paths, opts: { all: boolean; now: number }): string 
 export function show(paths: Paths, ref: string): string {
   const s = need(paths, ref);
   const lines = [
-    `${s.id} ${stateLabel(s)}  ${s.profile} (${repoSlug(s.repo)}@${s.revision})  ${s.model}${s.no_push ? '  no push asked' : ''}`,
+    `${s.id} ${stateLabel(s)}  ${s.profile} (${repoSlug(s.repo)}@${s.revision})  ${s.model}${s.account_name ? `  account ${s.account_name}` : ''}${s.no_push ? '  no push asked' : ''}`,
     s.url ?? (s.trigger_id ? routineUrl(s.trigger_id) : 'no link yet'),
   ];
   if (s.error) lines.push(`error: ${s.error}`);
@@ -352,7 +352,8 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
   return lines.join('\n');
 }
 
-export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv): string {
+/** `claude` is how the person starts Claude Code on the session's account. */
+export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv, claude = 'claude'): string {
   const s = need(paths, ref);
   const lines: string[] = [];
   const r = s.result;
@@ -390,7 +391,7 @@ export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv): strin
     // The result line repeats the last message and is cut sooner, so the message itself decides when there is one.
     if (said?.truncated) lines.push(`the session's last message is cut in the log the tool returns, which keeps about 2000 characters of a message; the whole text is on the session page${s.url ? `: ${s.url}` : ''}`);
   }
-  if (s.session_id && (r.branch || r.pr)) lines.push(`or continue it locally: claude --teleport ${s.session_id} (needs a clean git tree, the same account, and a pushed branch)`);
+  if (s.session_id && (r.branch || r.pr)) lines.push(`or continue it locally: ${claude} --teleport ${s.session_id} (needs a clean git tree, the same account, and a pushed branch)`);
   if (s.url) lines.push(`session: ${s.url}`);
   return lines.join('\n');
 }

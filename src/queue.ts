@@ -36,7 +36,7 @@ import { PLUGIN_ROOT, ROLE_ENV } from './wait.ts';
 /** The wait before a queued launch whose fire did not go through is tried again. */
 export const RETRY_AFTER_MS = 10 * 60_000;
 /** How long one headless fire may run: a create, a run, and a list_runs at most. */
-const FIRE_TIMEOUT_MS = 5 * 60_000;
+export const FIRE_TIMEOUT_MS = 5 * 60_000;
 /** A dispatcher whose mark is older than this is gone, even when its pid was reused; a waiting one renews it. */
 const DISPATCH_STALE_MS = 30 * 60_000;
 /** How often a dispatcher that waits for a retry reads the registry: local files only. */
@@ -155,7 +155,7 @@ function deniedCalls(v: unknown): string[] {
 }
 
 /** Why a fire made no progress: what failed, what refused the call, or what the model said instead. */
-function whyNotFired(run: FireRun, s: Session): string {
+export function whyNotFired(run: FireRun, s: Session): string {
   if (run.error) return run.error;
   if (s.error?.startsWith(CLASSIFIER_REFUSED)) return s.error;
   const said = run.said ? `; it answered: "${run.said}"` : '';

@@ -25,6 +25,8 @@ export interface Profile {
    * The file is shared by every account on the machine, and an environment belongs to one account.
    */
   account?: string;
+  /** The declared account this profile's launches go to, by its name; the person's choice, and absent by default. */
+  launch_account?: string;
 }
 
 /**
@@ -257,7 +259,7 @@ function strList(v: unknown, where: string): string[] {
   return v as string[];
 }
 
-const KNOWN_PROFILE_KEYS = new Set(['repo', 'revision', 'environment', 'model', 'allowed_tools', 'connectors', 'environment_name', 'permissions', 'account']);
+const KNOWN_PROFILE_KEYS = new Set(['repo', 'revision', 'environment', 'model', 'allowed_tools', 'connectors', 'environment_name', 'permissions', 'account', 'launch_account']);
 
 export function parseProfile(v: unknown, where: string): Profile {
   const o = obj(v, where);
@@ -280,6 +282,7 @@ export function parseProfile(v: unknown, where: string): Profile {
   if (o.environment_name !== undefined) profile.environment_name = str(o.environment_name, `${where}.environment_name`);
   if (permissions !== undefined) profile.permissions = permissions;
   if (o.account !== undefined) profile.account = str(o.account, `${where}.account`);
+  if (o.launch_account !== undefined) profile.launch_account = str(o.launch_account, `${where}.launch_account`);
   return profile;
 }
 

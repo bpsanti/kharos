@@ -133,6 +133,10 @@
         "account": {
           "type": "string",
           "description": "A hash of the Claude account that set up the profile, never the login itself; an environment belongs to one account, and this file is shared by every account on the machine."
+        },
+        "launch_account": {
+          "type": "string",
+          "description": "The declared account this profile's launches go to, by its name (kharos accounts pin); absent, the account in use. A name that is not declared refuses the launch. See docs/setup.md#several-accounts-on-one-machine."
         }
       }
     },
