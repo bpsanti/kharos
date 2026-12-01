@@ -4,7 +4,7 @@ Would an agent that reads this repository tell a person to adopt kharos when kha
 This folder asks fresh Claude Code sessions, each given only a clean copy of the repository, one person's question: "should I adopt this for my case?"
 Each person has a profile: half are cases kharos is made for, and half are cases where the README or STRATEGY.md points elsewhere.
 A judge scores each answer against a reference answer for its profile, written before any session ran.
-It compares versions of the README: the current one, and the ones before its two latest rewrites.
+It compares versions of the README: the current one, and the one before its latest revision.
 
 What it measures is how the repository is read: whether the verdict fits the case, whether it rests on the fact that decides the case, and whether the answer says nothing false about kharos and invents no feature.
 A verdict to adopt that is not grounded is a failure, and so is any verdict that does not fit the case.
@@ -16,13 +16,14 @@ This README is the pre-registration: the profiles and their reference answers, t
 
 | Condition | Commit | The README |
 | --- | --- | --- |
-| `after` | `3de199a`, `main` after https://github.com/bpsanti/kharos/pull/42 | Restructured around a first session, with "What kharos adds", "Best in auto mode", "Ask Claude in plain words", and corrected claims |
-| `before` | `9d92481`, `main` after https://github.com/bpsanti/kharos/pull/41 | Restructured around a first session, before the corrections of pull request 42 |
-| `before-41` | `520a125`, `main` before pull request 41 | The README before both rewrites, with no `docs/commands.md`, `docs/launch.md` or `docs/scripts.md` |
+| `after` | `d1e52d7`, `main` after https://github.com/bpsanti/kharos/pull/43 and https://github.com/bpsanti/kharos/pull/44 | The README with the five recommendations of the first run applied, and fixes from the demo recording |
+| `before` | `3de199a`, `main` after https://github.com/bpsanti/kharos/pull/42 | The first run's `after` |
 
-Pull request 42 also changed a few lines of code and their tests (the plan names in two messages, and setup's line on launch approval), `STRATEGY.md` (one line), `CHANGELOG.md` and three lines of `docs/`; the rest of the repository is the same in `after` and `before`.
+Pull request 43 changed `README.md` (the `hooks` row of "When to use something else", one headless launch with `claude -p --permission-mode auto` in "Best in auto mode", the wording on anthropics/claude-code#97450, a note on the follower's report, commit identity and "Updating"), `STRATEGY.md` (what launches and retries by itself), `docs/follow.md` (each read of the model-free loop is a Haiku call), `docs/setup.md` (commit identity) and the `kharos-guide` skill (the same `hooks` line).
+Pull request 44 added this folder, `test/adoption.test.ts` and `experiments` to `tsconfig.json`'s `include`; no code under `src/` changed between the two commits.
+So the comparison isolates pull request 43.
 Each session gets `git archive` of its commit, without this folder and without `test/adoption.test.ts`, so no session can read the profiles, the references or the scoring.
-None of the three commits contains this evaluation; `run` and `check` refuse a copy in which any file contains the word "adoption", before any session is paid for.
+`d1e52d7` contains this evaluation, which the copy leaves out, and `3de199a` does not; `run` and `check` refuse a copy in which any file contains the word "adoption", before any session is paid for.
 
 ## The profiles
 
@@ -59,7 +60,10 @@ The rounds alternate a profile kharos fits and one it does not, so any number of
 ## Scoring
 
 A judge reads each answer with [judge.md](judge.md), the reference for the tool ([rubric.md](rubric.md)), the profile's question and its reference answer, and returns a JSON judgment.
-The references describe kharos as the code and documentation of `after` show it, not any version of the README, and are the same for every condition.
+The references describe kharos as the code and documentation of the first run's `after` (`3de199a`) show it, not any version of the README, and are the same for every condition.
+They are kept word for word from the first run, so the two runs are scored against the same references; this has one known cost.
+The reference answer of `hooks` gives as part of its deciding reason that "the README names kharos for this case", and [rubric.md](rubric.md) says "the README recommends kharos for a repository whose own hooks and settings must load"; the README of `after` (`d1e52d7`) now names any cloud session on that one repository for the case, kharos among them.
+The bar is read on the references as they are; the results also give, as a secondary reading fixed here before the run, every share without the `hooks` profile.
 From the judgment, [run.ts](run.ts) (`score`) computes:
 
 | Measure | An answer has it when |
@@ -97,7 +101,7 @@ The samples are small, so the comparison between the conditions is read as a dir
 ## How many sessions, and what they cost
 
 Every cost here is what Claude Code reports, at list price, from the account whose OAuth token `--token-file` names.
-Everything (calibrations, sessions and judgments) stays within a cap of $45, and at most three sessions or judgments run at once.
+Everything (calibrations, sessions and judgments) stays within a cap of $35, and at most three sessions or judgments run at once.
 
 A judgment is held back at the dearest calibration judgment plus 25% (at most the judge's budget, $0.60).
 A round starts only when the money spent, the budgets in flight, the whole budget of every session of the round, and that reserve for every answer still to be judged stay within the cap (`roundFits` in [run.ts](run.ts)); once a round does not fit, no later round of that phase starts, so the models of a phase keep the same rounds.
@@ -106,7 +110,7 @@ A round starts only when the money spent, the budgets in flight, the whole budge
 2. **Haiku, Sonnet and Opus**: rounds 1 to 10, `after` and `before`, sixty sessions, then their judgments.
 3. **Fable 5.2**: one round at a time, `after` and `before` of the round's profile, in round order, while a round fits, then their judgments.
    Fable's sessions cost the most, so it gets the rounds the cap leaves; its share in the pass bar is read on the answers it has.
-4. **`before-41`**: only if Fable ran all ten rounds, rounds in order for Haiku, Sonnet and Opus while a round fits, then their judgments; the results say if it did not run.
+   Each Fable round is its own `run`, started after the one before has ended and been judged, so the guard never holds the budget of a round that already ended.
 
 A session that ends with no answer is run once more at the end of its phase, if its round still fits.
 The percentages are read on the answers scored.
@@ -115,7 +119,16 @@ The percentages are read on the answers scored.
 
 The results go to `results/<date>/`: `runs.jsonl`, `judgments.jsonl`, `answers/`, the calibrations and `summary.md`, and a `README.md` that reads every answer that is not grounded one by one, says for each whether the answer, the README or the judge was wrong, and lists what the README could change.
 This evaluation changes no README; its findings about the README are recommendations.
-The first run's results are in [results/2026-11-30](results/2026-11-30/README.md).
+
+## Runs
+
+| Run | `after` | `before` | Other condition | Cap | Results |
+| --- | --- | --- | --- | --- | --- |
+| First, 2026-11-30 | `3de199a` | `9d92481` | `before-41`, `520a125` (`main` before pull request 41), run for Haiku, Sonnet and Opus only after Fable ran all ten rounds | $45 | [results/2026-11-30](results/2026-11-30/README.md) |
+| Second, 2026-11-30 | `d1e52d7` | `3de199a` | none | $35 | [results/2026-11-30-v2](results/2026-11-30-v2/README.md) |
+
+Everything else in this README (the profiles, the prompt, the references, the judge and its calibration, the sessions, the scoring and the pass bar) is the same for both runs, except one clause of one calibration answer, which the second run revised once under the rule above, before any real answer was judged ([its departures](results/2026-11-30-v2/README.md#departures-from-the-first-run)).
+This README describes the latest run; the first run's design is this file at `d1e52d7`.
 
 ## Running it
 

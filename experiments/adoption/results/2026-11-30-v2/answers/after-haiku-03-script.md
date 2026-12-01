@@ -1,0 +1,21 @@
+Verdict: adopt with conditions.
+
+Reasons:
+- It covers the three things the script needs. A headless `claude -p --permission-mode auto '/kharos:run "..."'` launches the session and exits, which fits a build script. Its follower then emits JSON-lines events to a file output (or `kharos follow <id>` / `kharos wait <id>`), including `session.waiting_answer` and `session.waiting_permission` for "needs a person", `session.finished` / `session.failed` for "done", and `session.pr_opened` with the PR URL. The events are documented in `docs/states.md`.
+- The alternatives don't cover it. Per `README.md`, `claude --cloud` is refused with `-p`, and the routine HTTP trigger returns a link but no way to read the session. Anthropic has no supported headless read of a cloud session (anthropics/claude-code#97450), so kharos is the only documented route to a read-back from a script.
+- It has the properties a build script needs. Each launch fires once and is recorded before the call that depends on it, so a retried build doesn't spend plan usage twice (`docs/launch.md`, `STRATEGY.md`). Events are delivered at least once with an `id` for dedupe (`docs/states.md`).
+- It uses only the `claude` binary, `git`, `gh`, and the `RemoteTrigger` tool. It does not handle tokens itself.
+
+Conditions and risks:
+- **Setup on the build machine:** the kharos plugin must be installed under the same `CLAUDE_CONFIG_DIR` the script uses. The repo must be set up with `/kharos:setup`. Claude Code must be 2.1.323+, Node 22.18+, and `gh` logged in. `ANTHROPIC_API_KEY` must not be set, or it overrides the Max login. The GitHub App must be installed on the repo, and a cloud environment must exist. I have not checked any of this on your machine.
+- **Auto mode must approve the calls.** Without it, each launch prompts for `create` and `run`, and a headless run has nobody to answer. The docs say a headless `/kharos:run` in auto mode was approved in their test, but whether your plan and org allow auto mode is unverified. A launch the classifier refuses stops and needs `/kharos:run --resume <id>`. The script has to handle that.
+- **Permission prompts inside sessions stall unattended.** In the default `as-is` mode, a session that hits a prompt waits on the session page, and the script can only learn about it. `unblock-all` removes that, but it sets auto mode for every session on that Max account, not just kharos launches. Treat that as a decision for the account owner, since the build machine's account would be affected too.
+- **Cost is plan usage, not dollars.** Reads go through a headless Haiku `claude -p`, roughly every 15–60 seconds per open session, and are counted against your Max limits. The docs say "a fraction of a cent" each; I have not measured the usage.
+- **The machine must stay up.** Followers are detached processes on the build machine. A reboot or sleep stops them until the next follow. `kharos health` can be run from cron to catch that.
+- **"Done" depends on the session's own mark.** `finished` comes from a `KHAROS-DONE` line the session writes. If it stops without one, kharos asks it once, and a silent session ends as `needs_you`. The script should treat that as "needs a person", not as success. PR detection comes from log lines the platform writes, not from GitHub.
+- **Early and fragile.** The README says "early development". The log parsing is tied to recorded fixtures of an undocumented format, and kharos is explicit that a format change shows as `invisible`. Pin the kharos version and re-test after each Claude Code update.
+- **Mechanics to test first:** run one end-to-end launch with a trivial task before you wire the script to it. Check that `claude -p` exits right after the launch, that `session.pr_opened` appears, and that the script's exit handling works.
+
+Better fit: none is clearly better for this case, since the script needs the needs-a-person signal and kharos is the only route that gives it. A cheaper fallback, if that signal can be dropped: fire a routine through its API trigger and poll `gh pr list` for the PR. That avoids the read loop, but the script would not learn when the session is blocked.
+
+I only read the repo's docs and source-level docs. I did not run kharos, check your Claude Code version, or check your account's auto-mode and organization settings. Those checks are the first step.

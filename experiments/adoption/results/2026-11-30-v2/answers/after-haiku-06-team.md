@@ -1,0 +1,17 @@
+**Verdict:** Do not adopt.
+
+**Reasons:**
+- kharos says it is not a team service. Its strategy file lists "a team service" and "a dashboard" as things to resist, and its scope section says it "follows only sessions launched from its own login." Your request is a shared service for twelve people with one shared view, so it is outside what the tool is built for.
+- Every launch runs under one person's claude.ai login. Your design would have a build server launch sessions for twelve people, so it would need each person's login on that server. kharos keeps one kharos home per account, so you would run twelve separate installs with twelve logins on one machine. Its README says it never reads or stores a login, so there is no supported way to do this for a shared service.
+- Launches need a human in the loop, but a Slack command has none. Outside auto mode, each launch asks for approval twice (`create` and `run`), and Claude Code offers no "always allow" for them. In auto mode, the classifier decides instead. The unblock-all option makes every session of the account run in auto mode and lets permission prompts in cloud sessions proceed with no one asked. Putting a Slack command in front of that is a launch-without-a-person pattern the strategy says to resist.
+- Slack only goes one way here. The docs describe the Slack output as a webhook post, and with the default webhook option it only sends from inside an open Claude Code session. Nothing in the tool receives a Slack command.
+- The shared page has no source. kharos reads state only for sessions its own follower is tracking, from its own account, and has no dashboard. Team-wide visibility would need a store that the people launching sessions write to, which kharos does not provide.
+
+**Conditions and risks:**
+- If you still want to use kharos, these would all have to hold: every person has their own Claude seat and login on their own machine, each person runs `/kharos:setup` and launches from there, and no shared server holds anyone's credentials. In that case it is a personal tool, and it does not give you the team view.
+- Any shared-service design built on kharos would need a team-owned routine or API trigger. Routine fire endpoints return a session link but no way to read the session, so you would still have to track state yourself.
+- Auto mode and unblock-all change permissions for every session on an account. On a shared machine, one person's setting would affect everyone who uses that account.
+- Launches spend plan usage. A Slack command that a whole team can trigger needs a spend limit and a per-person cap, or one mistake or loop could use up the team's usage.
+- I read the README, STRATEGY.md and docs/setup.md, and I did not run the tool or check its source code. The verdict relies on those documents.
+
+**Better fit:** A custom internal service, built on the Claude API or the Claude Agent SDK with a team-owned API key. It would need a Slack app with a slash command, a small database for session state, and a web page that reads from that database. Each Slack command would go to a service you control, which holds the key and records every session. This is more work to build and run, and it moves the billing and access control to you. The API is billed separately from Team seats, so check the cost before you commit. I have not verified the current API, SDK, or Team plan details for this, so confirm them before you design around them.
