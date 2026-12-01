@@ -47,6 +47,12 @@ export interface Paths {
   npm: string;
   /** This account's plan usage, as it was last read; kept a few minutes. */
   usage: string;
+  /**
+   * The environment declarations /kharos:setup drafts, one folder and one record per repository and launch
+   * branch. It is the same for every account, since a draft is about a repository, and its default place is
+   * the one the setup skill pre-approves for reading and writing.
+   */
+  drafts: string;
 }
 
 function expand(p: string, home: string): string {
@@ -73,7 +79,7 @@ export function accountKey(env: NodeJS.ProcessEnv): string | null {
   return `${name}-${createHash('sha256').update(abs).digest('hex').slice(0, 8)}`;
 }
 
-function layout(home: string, account: string | null, configDir: string, state: string): Paths {
+function layout(home: string, account: string | null, configDir: string, state: string, drafts: string): Paths {
   return {
     home,
     account,
@@ -99,6 +105,7 @@ function layout(home: string, account: string | null, configDir: string, state: 
     release: path.join(state, 'release.json'),
     npm: path.join(state, 'npm.json'),
     usage: path.join(state, 'usage.json'),
+    drafts,
   };
 }
 
@@ -111,11 +118,12 @@ function bases(env: NodeJS.ProcessEnv, home: string): { configDir: string; state
 
 export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
   const home = env.HOME || os.homedir();
-  if (env.KHAROS_HOME) return layout(home, null, env.KHAROS_HOME, path.join(env.KHAROS_HOME, 'state'));
+  if (env.KHAROS_HOME) return layout(home, null, env.KHAROS_HOME, path.join(env.KHAROS_HOME, 'state'), path.join(env.KHAROS_HOME, 'state', 'drafts'));
   const b = bases(env, home);
   const account = accountKey(env);
-  if (!account) return layout(home, null, b.configDir, b.state);
-  return layout(home, account, path.join(b.configDir, 'accounts', account), path.join(b.state, 'accounts', account));
+  const drafts = path.join(b.state, 'drafts');
+  if (!account) return layout(home, null, b.configDir, b.state, drafts);
+  return layout(home, account, path.join(b.configDir, 'accounts', account), path.join(b.state, 'accounts', account), drafts);
 }
 
 /**
@@ -126,5 +134,5 @@ export function sharedPaths(env: NodeJS.ProcessEnv = process.env): Paths | null 
   const home = env.HOME || os.homedir();
   if (env.KHAROS_HOME || !accountKey(env)) return null;
   const b = bases(env, home);
-  return layout(home, null, b.configDir, b.state);
+  return layout(home, null, b.configDir, b.state, path.join(b.state, 'drafts'));
 }

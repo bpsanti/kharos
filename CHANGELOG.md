@@ -9,6 +9,7 @@
 - With a declaration, the script `kharos env-guide` gives you to paste has one line more, which says on the machine which version of it ran.
 - New command `/kharos:env-draft`: it drafts the declaration and the setup script from the repository's build files, toolchains, services, CI and dev scripts, says what it could not determine, and never commits, launches or runs the script. `kharos env-check` checks both files in a checkout.
 - `/kharos:doctor` has the lines `environment needs` and `in-session setup`, and asks for a new confirmation when what the declaration leaves to you changes.
+- `/kharos:setup` drafts the declaration itself when the launch branch has none, with one command: it offers to draft it with the env-draft reading, on a copy of that branch in a folder of kharos (your checkout is not touched), shows both files, and on one yes after that opens a pull request with them from a new branch `kharos/environment-<id>`, with your own `gh`. Then it turns the in-session setup on for each profile of that repository and branch, once per profile. Each yes is a token the command checks, so the pull request holds exactly the files you saw. A no at either question, or a declaration already there, leaves setup as it was. A pull request closed without merging, or merged while the branch still has no declaration, no longer counts, and setup offers a new draft; one whose state `gh` cannot read counts as open.
 
 ### Several accounts on one machine
 

@@ -37,6 +37,8 @@ export interface RemoteHeads {
   empty: boolean;
   defaultBranch: string | null;
   hasRevision: boolean;
+  /** Whether the revision is a branch, which a pull request can go into; absent when not read. */
+  branch?: boolean;
   error: string | null;
 }
 
@@ -44,6 +46,7 @@ export interface RemoteHeads {
 export function parseLsRemote(out: string, revision: string): Omit<RemoteHeads, 'readable' | 'error'> {
   let defaultBranch: string | null = null;
   let hasRevision = false;
+  let branch = false;
   let any = false;
   for (const line of out.split('\n')) {
     const sym = line.match(/^ref: refs\/heads\/(\S+)\tHEAD$/);
@@ -56,9 +59,10 @@ export function parseLsRemote(out: string, revision: string): Omit<RemoteHeads, 
     any = true;
     const name = ref[1] as string;
     if (name === `refs/heads/${revision}` || name === `refs/tags/${revision}`) hasRevision = true;
+    if (name === `refs/heads/${revision}`) branch = true;
   }
   if (/^[0-9a-f]{7,40}$/.test(revision)) hasRevision = any; // a commit id cannot be listed; trust a non-empty remote
-  return { empty: !any, defaultBranch, hasRevision };
+  return { empty: !any, defaultBranch, hasRevision, branch };
 }
 
 export function readRemoteHeads(repoUrl: string, revision: string, env: NodeJS.ProcessEnv = process.env): RemoteHeads {

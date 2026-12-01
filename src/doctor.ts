@@ -3,6 +3,8 @@
 import { spawnSync } from 'node:child_process';
 import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStatus } from './account.ts';
 import { SETUP_SCRIPT_PATH } from './environment.ts';
+import { liveDraft, whenLaunchesUse } from './env-pr.ts';
+import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
 import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
 import { StateError } from './fsutil.ts';
@@ -70,6 +72,8 @@ export interface DoctorDeps {
   repoRole: (repo: string) => RepoRole;
   /** The login of another declared account, in its own environment; `claude auth status` by default. */
   authIn?: (env: NodeJS.ProcessEnv) => AuthStatus | null;
+  /** Where a pull request stands, through the person's gh; without this, its state counts as not checked. */
+  pullRequest?: PullRequestReader;
 }
 
 export function realDeps(env: NodeJS.ProcessEnv): DoctorDeps {
@@ -88,6 +92,7 @@ export function realDeps(env: NodeJS.ProcessEnv): DoctorDeps {
     declaration: (repo, rev) => readRemoteFile(repo, rev, DECLARATION_PATH, env),
     repoRole: (repo) => readRepoRole(repo, env),
     authIn: (other) => readAuthStatus(other),
+    pullRequest: pullRequestRestReader(realGh(env)),
   };
 }
 
@@ -268,7 +273,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
       continue;
     }
     checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy);
-    checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision));
+    checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision), paths);
   }
   checkAccountMode(opts.env, policy, add);
   add('info', 'commits', COMMIT_IDENTITY, ['Set them on the environment at claude.ai/code: open the environment selector, the settings of the environment, and add one NAME=value line each under Environment variables.']);
@@ -339,6 +344,7 @@ function checkEnvironment(
   noHooks: boolean,
   envs: EnvironmentBook | null,
   confirmed: EnvironmentSetup | null,
+  paths: Paths,
 ): void {
   const label = `${name}: environment`;
   const slug = repoSlug(p.repo);
@@ -378,7 +384,14 @@ function checkEnvironment(
   } else if (needs.status === 'invalid') {
     add('warn', `${name}: environment needs`, `${DECLARATION_PATH} of ${slug}@${p.revision}: ${needs.error}`, ['Fix the file on that branch; `kharos env-check` checks it in a checkout.']);
   } else if (p.session_setup && needs.status === 'none') {
-    add('warn', `${name}: in-session setup`, `session_setup is on, but ${slug}@${p.revision} has no ${DECLARATION_PATH}, so there is no declared script to run`, ['/kharos:env-draft drafts the file and the script, or set session_setup to false in the profile.']);
+    const live = liveDraft(paths, p.repo, p.revision, deps.pullRequest);
+    const drafted = live?.pr;
+    add(
+      'warn',
+      `${name}: in-session setup`,
+      `session_setup is on, but ${slug}@${p.revision} has no ${DECLARATION_PATH}, so there is no declared script to run${drafted ? `; ${whenLaunchesUse(drafted, p.revision)}${live.checked ? '' : ' (its pull request could not be checked)'}` : ''}`,
+      [drafted ? `Merge ${drafted.url}, or launch with --revision ${drafted.branch}.` : '/kharos:setup drafts the file and the script (or /kharos:env-draft in a checkout), or set session_setup to false in the profile.'],
+    );
   }
   if (confirmed?.environment === p.environment) {
     const script = shipped();
