@@ -94,7 +94,8 @@ When a part fails, the parts after it are not touched, and the error says which 
 `/kharos:permissions off` (`kharos permissions unblock-all show off`, then `off --expect <token>`) takes back what `on` turned on: it forgets the confirmation, puts `permission_hook`, `preflight_auto` and `permission_unblock` back as they were before, and sets the account's mode back to what it had.
 A part that was on before `on`, such as an account already in auto mode, is left as it is.
 `/kharos:permissions state` shows where it stands, and `/kharos:doctor` shows one `unblock all` line: on, partly on with what is missing, or off.
-`/kharos:setup` offers it as the `unblock-all` permission mode, first and labeled recommended whenever it is available, with the same list and token; the label changes only the order, and nothing is turned on until you pick it with that token.
+`/kharos:setup` offers it as the `unblock-all` permission mode, first and labeled recommended whenever it has something to change of its own, with the same list and token; the label changes only the order, and nothing is turned on until you pick it with that token.
+When it would change nothing without the statement below, setup does not offer it, and offers as-is and the option with the statement.
 
 ### No copy of the organization's settings
 

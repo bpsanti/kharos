@@ -637,3 +637,60 @@ test('setup: the initial commit question puts yes first, as the recommended answ
   assert.match(text, /next: ask-initial-commit$/);
   assert.equal(loadConfig(sb.paths).exists, false);
 });
+
+test('setup: with no copy of the managed settings, plain unblock all is recommended only when it has a change of its own, and its note says what stays off', () => {
+  const absentFor = (conf: string): ManagedPolicy => ({ status: 'absent', file: path.join(conf, 'remote-settings.json') });
+  const account = (mode: string) => {
+    const sb = sandbox();
+    const conf = path.join(sb.dir, 'claude-config');
+    fs.mkdirSync(conf);
+    const settingsFile = path.join(conf, 'settings.json');
+    fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { defaultMode: mode } }, null, 2) + '\n');
+    const env = { ...sb.env, CLAUDE_CONFIG_DIR: conf };
+    const ask = (over: Partial<SetupInput> = {}) => runSetup(sb.paths, { ...input(sb), env, environment: 'demo', ...over }, deps({ managedPolicy: () => absentFor(conf) }));
+    return { sb, settingsFile, ask };
+  };
+
+  // acceptEdits: plain unblock all turns auto mode on for the account, so it is recommended, and says the rest stays off.
+  const edits = account('acceptEdits');
+  const e = edits.ask();
+  if (e.next.kind !== 'ask-permissions' || !e.next.unblockAll) return assert.fail('the permission question');
+  assert.ok(e.next.unblockAll.token, 'plain unblock all has a change of its own');
+  assert.deepEqual(e.next.offer, ['unblock-all', 'as-is']);
+  const note = e.next.options.find((o) => o.id === 'unblock-all')?.note ?? '';
+  assert.match(note, /^here it leaves out: the unblock preset, .* \(there is no copy of the organization's settings for this account, .*\); automatic unblock: .* \(there is no copy .*\); with the statement that this account has no organization settings, it frees all of it$/);
+  const eText = formatSetup(e);
+  assert.match(eText, /^ {2}unblock-all: Unblock all \(opt-in, for the whole account\) \(recommended\)$/m);
+  assert.match(eText, /^ {6}note: here it leaves out: the unblock preset/m, 'the parts it leaves out are said with the option');
+  assert.match(eText, new RegExp(`for the one confirmation \\(token ${e.next.unblockAll.token}\\)`));
+
+  // auto: without the statement there is nothing to change, so plain unblock all is neither offered nor recommended.
+  const auto = account('auto');
+  const before = fs.readFileSync(auto.settingsFile, 'utf8');
+  const a = auto.ask();
+  if (a.next.kind !== 'ask-permissions' || !a.next.unblockAll?.noOrgSettings) return assert.fail('the statement option is still offered');
+  assert.equal(a.next.unblockAll.token, null);
+  assert.deepEqual(a.next.offer, ['as-is'], 'only as-is, the recommended mode; the statement option comes after it');
+  assert.match(a.next.options.find((o) => o.id === 'unblock-all')?.unavailable ?? '', /^without the statement that this account has no organization settings, it has nothing to change here/);
+  const aText = formatSetup(a);
+  assert.match(aText, /^ {2}as-is: Leave the rules as they are \(recommended\)$/m);
+  assert.doesNotMatch(aText, /unblock-all: Unblock all \(opt-in, for the whole account\) \(recommended\)/);
+  assert.match(aText, /To offer in the question, recommended first: as-is\./);
+  assert.match(aText, /unblock all without that statement has nothing to change here, so it is not offered, and as-is is the recommended mode:/);
+  assert.match(aText, /is an option of its own \(token [0-9a-f]+\), with the same text as its preview, after the other options and never the recommended one/);
+  // Picking plain unblock all there is refused: it would write the mode with nothing turned on.
+  assert.throws(() => auto.ask({ permissions: 'unblock-all' }), /Unblock all \(opt-in, for the whole account\) is not available here: without the statement/);
+  assert.deepEqual(loadConfig(auto.sb.paths).config.profiles, {});
+  assert.equal(fs.readFileSync(auto.settingsFile, 'utf8'), before);
+  // The statement, picked with its token, still turns all of it on.
+  assert.equal(auto.ask({ permissions: 'unblock-all', noOrgSettings: true, unblockExpect: a.next.unblockAll.noOrgSettings }).next.kind, 'ready');
+  assert.equal(loadConfig(auto.sb.paths).config.profiles.demo?.permissions, 'unblock-all');
+  assert.equal(loadConfig(auto.sb.paths).config.permission_hook, true);
+});
+
+test('setup: the text unblock all frees is to be read whole before the question, with an option that reads it and is not a yes', () => {
+  const sb = sandbox();
+  const r = runSetup(sb.paths, input(sb, { environment: 'demo' }), deps());
+  if (r.next.kind !== 'ask-permissions' || !r.next.unblockAll) return assert.fail('the permission question');
+  assert.match(formatSetup(r), /A preview shows only the rows of the terminal less the question around it, with no scroll, so this text may be cut \("N lines hidden"\): write it whole before the question too, say in the description of each option that carries it that a preview cut short did not show all of it, and offer "Read all of it first" as an option of its own\. That option is not a yes/);
+});

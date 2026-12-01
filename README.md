@@ -139,7 +139,7 @@ On a public repository, the pull request a cloud session opens can publish the s
 |---|---|---|
 | Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | Yes, the recommended one |
 | Cloud environment | Only when the account has more than one: the environment the sessions run in, picked by name | The recommended one |
-| Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([docs/permissions.md](docs/permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it is available; it stays off until you pick and confirm it |
+| Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([docs/permissions.md](docs/permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it has something to change; it stays off until you pick and confirm it |
 | Sessions open at once | A cap of kharos's own (`watch.max_open`), asked once per account | 10, the default |
 
 Each question puts first, labeled recommended, the answer that makes kharos easier to use, when one does; the label never answers for you, and nothing is turned on until you pick it ([recommended answers](docs/setup.md#recommended-answers)).

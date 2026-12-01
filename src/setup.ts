@@ -256,7 +256,14 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
   const out = parts?.filter((p) => p.unavailable && !p.on) ?? [];
   if (noOrgSettings) {
     const option = unblockAllOption(parts, false);
-    return { ...option, unavailable: null, note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it` };
+    // Without the statement it would change nothing here: the plain option is not offered, only the option with the statement is.
+    if (option.unavailable) {
+      return {
+        ...option,
+        unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === 'already in place' ? 'what it can turn on without that statement is on' : option.unavailable})`,
+      };
+    }
+    return { ...option, note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it` };
   }
   const option: PermissionOption = {
     id: 'unblock-all',
@@ -537,7 +544,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     const ask = choice ? 'whether to free all of what unblock all lists below, with one confirmation' : 'the mode for this repository';
     add('choose', `${options.filter((o) => o.unavailable === null).length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
     const unblockAll =
-      (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
+      (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || ua.noOrgSettings !== null || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
     permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offer(options), approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll };
   }
 
@@ -724,9 +731,12 @@ export function formatSetup(r: SetupResult): string {
     if (n.offer.length) lines.push(`To offer in the question, recommended first: ${n.offer.join(', ')}.`);
     if (n.unblockAll) {
       const { token, noOrgSettings } = n.unblockAll;
+      const plain = token !== null && (n.offer.includes('unblock-all') || n.offer.length === 0);
       lines.push(
         '',
-        `Unblock all, everything it frees, for the one confirmation (${token ? `token ${token}` : 'nothing to change without the statement below'}); picking it confirms all of this, so it is the preview of that option${n.offer.length ? '' : ', and the question itself, with its yes (recommended) first'}:`,
+        plain
+          ? `Unblock all, everything it frees, for the one confirmation (token ${token}); picking it confirms all of this, so it is the preview of that option${n.offer.length ? '' : ', and the question itself, with its yes (recommended) first'}:`
+          : 'Unblock all, everything it frees with the statement below, its preview: unblock all without that statement has nothing to change here, so it is not offered, and as-is is the recommended mode:',
         n.unblockAll.text,
       );
       if (noOrgSettings) {
@@ -735,6 +745,10 @@ export function formatSetup(r: SetupResult): string {
           `Unblock all with the statement "this account has no organization settings" is an option of its own (token ${noOrgSettings}), with the same text as its preview, after the other options and never the recommended one, since kharos cannot check that statement: picking it confirms all of it, that statement included; then step 3 runs with --permissions unblock-all --no-org-settings --unblock-expect ${noOrgSettings}.`,
         );
       }
+      lines.push(
+        '',
+        `A preview shows only the rows of the terminal less the question around it, with no scroll, so this text may be cut ("N lines hidden"): write it whole before the question too, say in the description of each option that carries it that a preview cut short did not show all of it, and offer "Read all of it first" as an option of its own. That option is not a yes: it ends the turn with the whole text as its last message, and the question is asked again once the person answers.`,
+      );
     }
   }
   // Asked in the same AskUserQuestion call as the question of this step, or alone once it is the last one.
