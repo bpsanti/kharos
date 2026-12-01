@@ -11,6 +11,8 @@ export interface AuthStatus {
   account: string | null;
   /** The login, only to say which account a check is about; never stored. */
   email?: string | null;
+  /** The organization's name, only to show it and to suggest an account name; never stored. */
+  orgName?: string | null;
 }
 
 /** The `subscriptionType` values of `claude auth status` whose accounts can run cloud sessions, in the order the plans are named. */
@@ -29,7 +31,7 @@ export function parseAuthStatus(raw: string): AuthStatus {
   try {
     v = JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return { loggedIn: false, authMethod: null, subscriptionType: null, account: null, email: null };
+    return { loggedIn: false, authMethod: null, subscriptionType: null, account: null, email: null, orgName: null };
   }
   const org = typeof v.orgId === 'string' ? v.orgId : '';
   const email = typeof v.email === 'string' ? v.email : '';
@@ -40,6 +42,7 @@ export function parseAuthStatus(raw: string): AuthStatus {
     // Organization and login together: two people in the same organization see different routines.
     account: org || email ? 'sha256:' + sha256(`${org}\n${email}`).slice(0, 32) : null,
     email: email || null,
+    orgName: typeof v.orgName === 'string' && v.orgName ? v.orgName : null,
   };
 }
 

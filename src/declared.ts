@@ -33,8 +33,8 @@ interface AccountsFile {
 }
 
 /** Starts with a letter, so a session id that carries the name (k-work-0007) can be told from one that does not. */
-const NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
-const NAME_RULE = 'up to 24 lowercase letters, digits and hyphens, starting with a letter';
+export const NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
+export const NAME_RULE = 'up to 24 lowercase letters, digits and hyphens, starting with a letter';
 
 function validFile(v: unknown): boolean {
   return (
@@ -52,7 +52,7 @@ function loadFile(env: NodeJS.ProcessEnv): AccountsFile {
 }
 
 /** The same account with another folder in CLAUDE_CONFIG_DIR: the default folder means the variable unset. */
-function dirOf(folder: string, env: NodeJS.ProcessEnv): string | null {
+export function dirOf(folder: string, env: NodeJS.ProcessEnv): string | null {
   return accountKey({ ...env, CLAUDE_CONFIG_DIR: folder }) === null ? null : path.resolve(folder);
 }
 
@@ -101,7 +101,7 @@ export function claudeOn(dir: string | null): string {
   return dir === null ? 'env -u CLAUDE_CONFIG_DIR claude' : `CLAUDE_CONFIG_DIR='${dir.replaceAll("'", `'\\''`)}' claude`;
 }
 
-const KHAROS_HOME_REFUSAL = 'KHAROS_HOME is set, which keeps the files of every account in one folder, so accounts cannot be told apart: unset it to use declared accounts';
+export const KHAROS_HOME_REFUSAL = 'KHAROS_HOME is set, which keeps the files of every account in one folder, so accounts cannot be told apart: unset it to use declared accounts';
 
 /** The account of that name; throws, naming the ones there are, when there is none. */
 export function accountNamed(declared: Declared, name: string, env: NodeJS.ProcessEnv): Account {
@@ -135,6 +135,26 @@ export function addAccount(env: NodeJS.ProcessEnv, name: string, folder: string,
     writeJsonAtomic(accountsFile(env), f);
   });
   return `declared account ${name}: ${abs}${auth.email ? `, ${auth.email}` : ''} (${auth.subscriptionType ?? 'plan unknown'})`;
+}
+
+/**
+ * Declares several accounts at once, all or none, as the person confirmed them: a name or a folder that is
+ * declared already refuses the whole list, so nothing declared is ever replaced. The caller checked each login.
+ */
+export function declareMany(env: NodeJS.ProcessEnv, list: ReadonlyArray<{ name: string; folder: string }>): void {
+  if (env.KHAROS_HOME) throw new CommandError(KHAROS_HOME_REFUSAL);
+  withLock(accountsFile(env), () => {
+    const f = loadFile(env);
+    for (const { name, folder } of list) {
+      if (!NAME_RE.test(name)) throw new CommandError(`"${name}" is not an account name: ${NAME_RULE}`);
+      if (Object.hasOwn(f.accounts, name)) throw new CommandError(`an account "${name}" is declared already (${f.accounts[name]?.config_dir}); nothing was declared, and a declaration is never replaced`);
+      const dir = dirOf(folder, env);
+      const same = Object.entries(f.accounts).find(([, a]) => dirOf(a.config_dir, env) === dir);
+      if (same) throw new CommandError(`${folder} is declared already, as "${same[0]}"; nothing was declared`);
+      f.accounts[name] = { config_dir: path.resolve(folder) };
+    }
+    writeJsonAtomic(accountsFile(env), f);
+  });
 }
 
 /** Takes an account out of the declaration; its folder, its login and its kharos files stay as they are. */
