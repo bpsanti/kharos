@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -130,4 +131,18 @@ export function withReport(log: string, text = 'Done.'): string {
   const stamps = [...log.matchAll(/^\[(\d{4}-[^\]]+Z)\]/gm)];
   const last = Date.parse(stamps.at(-1)?.[1] ?? '');
   return [log.trimEnd(), ...partTurn(last + 5_000, reportAsk(1, null), `KHAROS-PART 1/1 ${text}`)].join('\n');
+}
+
+/** The key/value pairs of a SKILL.md frontmatter block, the part Claude Code reads. */
+export function frontmatter(text: string): Record<string, string> {
+  const lines = text.split('\n');
+  assert.equal(lines[0], '---');
+  const end = lines.indexOf('---', 1);
+  assert.ok(end > 0, 'the frontmatter is closed');
+  const out: Record<string, string> = {};
+  for (const line of lines.slice(1, end)) {
+    const i = line.indexOf(':');
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
 }

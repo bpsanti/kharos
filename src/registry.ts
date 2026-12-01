@@ -175,6 +175,8 @@ export interface Session {
   unacked?: AlertRef[];
   /** What automatic permission preflight did at launch; absent or null when it was off. */
   preflight?: Preflight | null;
+  /** What the in-session setup did at launch; absent or null when the profile has it off. */
+  session_setup?: SessionSetup | null;
 }
 
 /**
@@ -185,6 +187,21 @@ export type Preflight =
   | { status: 'creating'; branch: string; base: string; applied: string[] }
   | { status: 'applied'; branch: string; base: string; commit: string; applied: string[]; deleted_at: string | null; mirrored?: string[]; unblock?: boolean; note?: string | null }
   | { status: 'skipped'; reason: string };
+
+/**
+ * The in-session setup at launch, on the same side branch as automatic preflight when both apply. `creating`
+ * is written before the side branch is made, as there.
+ */
+export type SessionSetup =
+  | { status: 'creating'; branch: string; base: string; script: string }
+  | { status: 'applied'; branch: string; base: string; commit: string; script: string; deleted_at: string | null }
+  | { status: 'skipped'; reason: string };
+
+/** The side branch of a launch, whichever of the two made it; null when the session starts on the branch asked for. */
+export function sideBranch(s: Session): Exclude<Preflight, { status: 'skipped' }> | Exclude<SessionSetup, { status: 'skipped' }> | null {
+  const found = [s.preflight, s.session_setup].find((r) => r && r.status !== 'skipped');
+  return found && found.status !== 'skipped' ? found : null;
+}
 
 export interface Registry {
   version: 1;

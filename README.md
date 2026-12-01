@@ -138,7 +138,7 @@ On a public repository, the pull request a cloud session opens can publish the s
 | Permission mode | `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page. `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode ([docs/permissions.md](docs/permissions.md#unblock-all)) | `as-is`, the recommended one |
 | Sessions open at once | A cap of kharos's own (`watch.max_open`), asked once per account | 10, the default |
 
-Two more questions come up only for a repository that ships `tools/cloud/bootstrap.sh` and for profiles of an earlier kharos: see [docs/setup.md](docs/setup.md).
+Two more questions come up only for a repository that ships a setup script or [declares what it needs](#declaring-the-environment), and for profiles of an earlier kharos: see [docs/setup.md](docs/setup.md).
 
 When a step needs you outside Claude Code, setup prints a `do:` line.
 Do what it says, tell Claude it is done, and setup checks again:
@@ -212,6 +212,7 @@ Type them in Claude Code; `/kharos <command>` is the short form of `/kharos:<com
 | Command | Use it to |
 |---|---|
 | `/kharos:setup [owner/repo]` | Take the account from zero to ready for a repository, once |
+| `/kharos:env-draft` | Draft the setup script and the declaration of a repository's cloud environment, for you to review |
 | `/kharos:doctor` | Check what a launch depends on, and update kharos when you say yes |
 | `/kharos:run "<instruction>"` | Launch one session and follow it |
 | `/kharos:list [--all]` | See the sessions you follow, the ones waiting on you first |
@@ -226,6 +227,14 @@ Every option is in [docs/commands.md](docs/commands.md), with the files kharos k
 
 Commands that spend plan usage or change state can only be started by you.
 An agent launches a session only when your instructions explicitly authorize it.
+
+## Declaring the environment
+
+A repository can say what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value.
+`/kharos:env-draft` drafts that file and the script from the repository's build files, CI and dev scripts, for you to review and commit.
+With it, `/kharos:setup` says exactly what is left to you, and offers the in-session setup: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
+The cost is that the script then runs at every session start, without the platform's cache; paste it once when that gets slow, and the hook finds that it ran and does nothing.
+Network access other than Limited and the values of variables exist only on https://claude.ai/code, so those stay yours to set ([docs/setup.md](docs/setup.md#declaring-what-the-environment-needs)).
 
 ## Several accounts
 

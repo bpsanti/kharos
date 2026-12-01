@@ -45,7 +45,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node -e \"fs.copyFileSync('cloud/kharos-permission.mjs', 'dist/cloud/kharos-permission.mjs')\"",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node -e \"for (const f of ['kharos-permission.mjs', 'kharos-setup.mjs']) fs.copyFileSync('cloud/' + f, 'dist/cloud/' + f)\"",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --disable-warning=ExperimentalWarning 'test/**/*.test.ts'",
     "validate": "claude plugin validate . --strict",

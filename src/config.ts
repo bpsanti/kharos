@@ -27,6 +27,11 @@ export interface Profile {
   account?: string;
   /** The declared account this profile's launches go to, by its name; the person's choice, and absent by default. */
   launch_account?: string;
+  /**
+   * Opt-in: each launch puts a hook on its side branch that runs the setup script the repository declares in
+   * .kharos/environment.json inside the session, when the environment did not run that same script.
+   */
+  session_setup?: boolean;
 }
 
 /**
@@ -259,7 +264,7 @@ function strList(v: unknown, where: string): string[] {
   return v as string[];
 }
 
-const KNOWN_PROFILE_KEYS = new Set(['repo', 'revision', 'environment', 'model', 'allowed_tools', 'connectors', 'environment_name', 'permissions', 'account', 'launch_account']);
+const KNOWN_PROFILE_KEYS = new Set(['repo', 'revision', 'environment', 'model', 'allowed_tools', 'connectors', 'environment_name', 'permissions', 'account', 'launch_account', 'session_setup']);
 
 export function parseProfile(v: unknown, where: string): Profile {
   const o = obj(v, where);
@@ -283,6 +288,10 @@ export function parseProfile(v: unknown, where: string): Profile {
   if (permissions !== undefined) profile.permissions = permissions;
   if (o.account !== undefined) profile.account = str(o.account, `${where}.account`);
   if (o.launch_account !== undefined) profile.launch_account = str(o.launch_account, `${where}.launch_account`);
+  if (o.session_setup !== undefined) {
+    if (typeof o.session_setup !== 'boolean') throw new ConfigError(`${where}.session_setup must be true or false`);
+    profile.session_setup = o.session_setup;
+  }
   return profile;
 }
 

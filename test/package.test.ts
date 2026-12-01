@@ -23,9 +23,8 @@ test('package: the packed tarball installs a working `kharos` command', () => {
     // The launcher exits 0 without output when it finds no CLI, so the usage text is what proves it ran.
     assert.match(run(path.join(prefix, 'bin', 'kharos'), ['--help']), /^usage: kharos <command>/);
 
-    // The permission hook is copied into repositories and compared by content: it ships uncompiled.
-    const hook = 'cloud/kharos-permission.mjs';
-    assert.equal(fs.readFileSync(path.join(installed, 'dist', hook), 'utf8'), fs.readFileSync(path.join(ROOT, hook), 'utf8'));
+    // The hooks are copied into repositories, and the permission hook compared by content: they ship uncompiled.
+    for (const hook of ['cloud/kharos-permission.mjs', 'cloud/kharos-setup.mjs']) assert.equal(fs.readFileSync(path.join(installed, 'dist', hook), 'utf8'), fs.readFileSync(path.join(ROOT, hook), 'utf8'));
 
     assert.ok(fs.existsSync(path.join(installed, 'agents', 'follow.md')), 'the follower agent ships with the skills that start it');
     assert.ok(!fs.existsSync(path.join(installed, 'src')), 'sources are not shipped');
