@@ -9,7 +9,7 @@ import { main, runHook } from '../src/cli.ts';
 import { accountChecks, formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { recordAccess } from '../src/repo.ts';
 import { saveEnvironments } from '../src/state.ts';
-import { captured, HEADS_EMPTY, HEADS_OK, sandbox, T0, writeConfig } from './helpers.ts';
+import { captured, frontmatter, HEADS_EMPTY, HEADS_OK, sandbox, T0, writeConfig } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -166,20 +166,6 @@ test('plugin: every hook event in hooks.json has a handler', async () => {
   }
   assert.equal((await captured(() => runHook('not-an-event', sb.ctx(T0), () => '{}'))).value, 1);
 });
-
-/** The key/value pairs of a SKILL.md frontmatter block, the part Claude Code reads. */
-function frontmatter(text: string): Record<string, string> {
-  const lines = text.split('\n');
-  assert.equal(lines[0], '---');
-  const end = lines.indexOf('---', 1);
-  assert.ok(end > 0, 'the frontmatter is closed');
-  const out: Record<string, string> = {};
-  for (const line of lines.slice(1, end)) {
-    const i = line.indexOf(':');
-    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-  }
-  return out;
-}
 
 test('plugin: /kharos is the short form of every action, with the same instructions and permissions', async () => {
   const skill = (dir: string) => fs.readFileSync(path.join(ROOT, 'skills', dir, 'SKILL.md'), 'utf8');

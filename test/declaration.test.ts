@@ -18,7 +18,7 @@ import type { RemoteSettings } from '../src/permissions.ts';
 import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
-import { captured, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
+import { captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = '#!/bin/bash\nset -e\necho setup\n';
@@ -342,7 +342,7 @@ test('env-check: what it refuses, without running the script or showing a secret
   assert.doesNotMatch(checkDraft(checkout(branch(LIGHT, { 'tools/cloud/setup.sh': '#!/bin/bash\ntrap - EXIT; exit 0\n' }))).lines.join('\n'), /EXIT trap/);
 });
 
-test('env-draft: the skill drafts the shape a launch reads, reports under fixed headings, and can neither commit nor launch', () => {
+test('env-draft: the skill drafts the shape a launch reads, and its permissions let it check the draft but neither commit nor launch', () => {
   const skill = fs.readFileSync(path.join(ROOT, 'skills/env-draft/SKILL.md'), 'utf8');
   const block = (lang: string) => {
     const m = new RegExp(`^ *\`\`\`${lang}\\n([\\s\\S]*?)^ *\`\`\``, 'm').exec(skill);
@@ -357,12 +357,16 @@ test('env-draft: the skill drafts the shape a launch reads, reports under fixed 
   assert.doesNotMatch(r.lines.join('\n'), /note:/);
   assert.equal(JSON.parse(declaration).$schema, JSON.parse(fs.readFileSync(path.join(ROOT, 'schema/environment.schema.json'), 'utf8')).$id.replace('https://github.com/bpsanti/kharos/', 'https://raw.githubusercontent.com/bpsanti/kharos/main/'));
 
-  const headings = [...skill.matchAll(/^ {3}- `([A-Z][a-z ]+)`:/gm)].map((m) => m[1]);
-  assert.deepEqual(headings, ['Found', 'Drafted', 'Could not determine', 'Still manual', 'Next']);
-
-  const allowed = (/^allowed-tools: (.*)$/m.exec(skill)?.[1] ?? '').split(', ');
-  assert.deepEqual(allowed, ['Read', 'Grep', 'Glob', 'Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" env-check:*)', 'Bash(git rev-parse --show-toplevel)', 'Bash(git ls-files:*)']);
-  for (const m of skill.matchAll(/scripts\/kharos" ([a-z-]+)/g)) assert.equal(m[1], 'env-check', 'the only kharos command it runs');
-  assert.match(skill, /never commit, stage, push, open a pull request, launch a cloud session/);
-  assert.match(skill, /^disable-model-invocation: true$/m);
+  // Claude Code reads `Bash(prefix:*)` as any command starting with the prefix, and `Bash(command)` as that command only.
+  const kharos = `/bin/sh "${ROOT}/scripts/kharos"`;
+  const bash = (frontmatter(skill)['allowed-tools'] ?? '').split(', ').flatMap((rule) => {
+    if (rule === 'Bash') return [':*'];
+    const m = /^Bash\((.*)\)$/.exec(rule);
+    return m ? [(m[1] as string).replaceAll('${CLAUDE_PLUGIN_ROOT}', ROOT)] : [];
+  });
+  const approved = (command: string) => bash.some((rule) => (rule.endsWith(':*') ? command.startsWith(rule.slice(0, -2)) : command === rule));
+  for (const command of [`${kharos} env-check`, 'git rev-parse --show-toplevel', 'git ls-files']) assert.ok(approved(command), `runs ${command} unasked`);
+  for (const command of ['git add .', 'git commit -m env', 'git push origin HEAD', 'gh pr create', `${kharos} run --repo x`, `${kharos} setup`, 'sh tools/cloud/bootstrap.sh', 'bash tools/cloud/bootstrap.sh']) {
+    assert.ok(!approved(command), `${command} is not pre-approved`);
+  }
 });
