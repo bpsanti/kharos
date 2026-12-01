@@ -16,7 +16,7 @@ You drive a cloud session much like a local background subagent: launch it, keep
 Use it when a session or a script has to hand work to the cloud and hear back: Claude Code starts a cloud session with `claude --cloud "<task>"` in an interactive terminal or through a routine's HTTP trigger, but has no supported way to read a cloud session's state or replies from a terminal or a script ([anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450)).
 
 It uses only official surfaces: the `RemoteTrigger` tool built into Claude Code, the unmodified `claude` binary, and your own `git` and `gh`.
-It never reads, stores, or relays a token or credential of your Claude or GitHub account; it asks `claude auth status` which account is logged in, and stores only a hash of it.
+It never reads, stores, or relays a token or credential of your Claude or GitHub account; it asks `claude auth status` which account is logged in, and stores only a hash of it (and, for accounts you declare, their names and folders).
 The one secret it reads is the Slack webhook URL, when you set one for the Slack output, and it uses that URL only to post to the webhook ([docs/outputs.md](docs/outputs.md#slack)).
 
 Status: early development.
@@ -220,12 +220,26 @@ Type them in Claude Code; `/kharos <command>` is the short form of `/kharos:<com
 | `/kharos:send <id> "<message>"` | Answer a question, or send a message |
 | `/kharos:result <id>` | See how it ended, its final report, and how to bring the work here |
 | `/kharos:close <id> [--ask-stop]` | Stop following a session and free its slot |
+| `/kharos:accounts` | See the Claude accounts you declared, with their usage, and declare or pin one |
 | `/kharos:permissions [on\|off\|state]` | Free every permission prompt of this account, or take that back |
 
 Every option is in [docs/commands.md](docs/commands.md), with the files kharos keeps, the configuration, and its limits.
 
 Commands that spend plan usage or change state can only be started by you.
 An agent launches a session only when your instructions explicitly authorize it.
+
+## Several accounts
+
+If you use more than one Claude account on the machine, each logged in under its own `CLAUDE_CONFIG_DIR`, give each a short name once, then name one at a launch:
+
+```
+/kharos:accounts add work ~/.claude-work
+/kharos:run --account work "<instruction>"
+```
+
+A profile can also pin an account (`/kharos:accounts pin work`), and in plain words you name it ("launch it on my work account").
+**kharos never picks the account and never switches it**: it shows each one's weekly usage in `/kharos:list` and before a launch, and near the limit it only warns.
+A session stays on the account that launched it, and with no account declared everything goes to the one in use ([docs/setup.md](docs/setup.md#several-accounts-on-one-machine)).
 
 ## Updating
 

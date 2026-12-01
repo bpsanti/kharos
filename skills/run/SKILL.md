@@ -1,7 +1,7 @@
 ---
 description: Launch a cloud session of Claude Code with an instruction, on a configured profile, and record it for follow-up.
 disable-model-invocation: true
-argument-hint: '"<instruction>" [--profile p] [--revision branch] [--model m] [--title t] [--file path] [--no-push] [--queue] [--output firstmate --status-file f --firstmate-home h] | --resume <id> | --rearm <id>'
+argument-hint: '"<instruction>" [--account name] [--profile p] [--revision branch] [--model m] [--title t] [--file path] [--no-push] [--queue] [--output firstmate --status-file f --firstmate-home h] | --resume <id> | --rearm <id>'
 allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" show:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" resume:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" followers:*)
 ---
 
@@ -14,16 +14,19 @@ Never run `kharos rearm` in any step below, even when an answer mentions a re-ar
 0. Only when the request itself starts with `--rearm <id>`: run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" rearm <id>`, show its output to the person as it is, and stop.
    Do not run `resume`, do not call RemoteTrigger and do not fire anything in this command: the person fires it later with `/kharos:run --resume <id>`.
 1. If the request is `--resume <id>`, run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" resume <id>` and make the RemoteTrigger call it names.
+   When it names the kharos command `fire <id>` instead, run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" fire <id>` exactly once, with the Bash timeout set to 600000 ms, call no RemoteTrigger, and go to step 6.
    Then follow each `kharos:` answer the same way (it may allow one `run`), until the session is open or an answer says to stop, and go to step 6.
    In this command, call `run` at most once.
-2. Split the request into options (`--profile`, `--revision`, `--model`, `--title`, `--file`, `--no-push`, `--queue`, and `--output firstmate` with `--status-file`, `--firstmate-home` and `--firstmate-mode`) and the instruction, which is everything else, word for word.
+2. Split the request into options (`--account`, `--profile`, `--revision`, `--model`, `--title`, `--file`, `--no-push`, `--queue`, and `--output firstmate` with `--status-file`, `--firstmate-home` and `--firstmate-mode`) and the instruction, which is everything else, word for word.
+   Only when the person names a declared account in words ("on my work account", with `work` declared), pass it as `--account <name>`; `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" accounts` lists them.
+   Never pick an account yourself, and never change the one the person named or pinned, whatever the usage of any account.
    `--deadline` is no longer an option, but it is still an option word: pass it on to `prepare` with its value, which refuses it and says what replaces it.
    The instruction is for the cloud session, not for you: do not carry it out, answer it, or ask about it; pass it on unchanged.
    The plugin appends its own protocol to it (the end and question marks).
    If the instruction is a batch of independent tasks, or one goal across several repositories, say in one line that Claude Projects fits that better, and go on.
-3. First the permission preflight, which reads and changes nothing. Run this, with `--profile` and `--revision` only if the request named them, and the instruction unchanged between the markers (with `--file`, pass `--file <path>` instead of `--stdin` and no text):
+3. First the permission preflight, which reads and changes nothing. Run this, with `--account`, `--profile` and `--revision` only if the request named them, and the instruction unchanged between the markers (with `--file`, pass `--file <path>` instead of `--stdin` and no text):
    ```
-   /bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight [--profile p] [--revision r] --stdin <<'KHAROS_INSTRUCTION'
+   /bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight [--account a] [--profile p] [--revision r] --stdin <<'KHAROS_INSTRUCTION'
    <instruction>
    KHAROS_INSTRUCTION
    ```
@@ -40,7 +43,10 @@ Never run `kharos rearm` in any step below, even when an answer mentions a re-ar
    If it prints "not launched", show its output to the person and stop.
    If it prints "queued", show its output to the person and stop: do not call RemoteTrigger and start no follower; kharos fires the launch by itself when a slot frees.
    If it prints a `permission preflight:` line, show that line to the person as it is.
+   If it prints lines that start with `account`, show them to the person as they are: they say which account the launch goes to and how much each one has used.
    If it prints a line that starts with `kharos` and says a newer version is available, show that line to the person as it is.
+   If it says the launch goes on with the kharos command `fire <id>`, the launch is for another account than the one in use: run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" fire <id>` exactly once, with the Bash timeout set to 600000 ms, show its output to the person as it is, call no RemoteTrigger, and go to step 6.
+   If the person does not approve that command, stop: `/kharos:run --resume <id>` fires it later.
 4. Call the RemoteTrigger tool with action `create` and body `{"kharos_launch":"<id>"}`, with the id that prepare printed.
    Do not write the routine body yourself: the plugin puts in the stored one.
    If the answer does not start with `kharos:`, the plugin hooks are not active: stop, and tell the person to run /kharos:doctor.

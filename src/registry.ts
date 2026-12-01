@@ -61,6 +61,13 @@ export interface Session {
   title: string;
   profile: string;
   account: string;
+  /** The declared name of that account when it was launched, if it had one; its id then carries it. */
+  account_name?: string;
+  /**
+   * The CLAUDE_CONFIG_DIR it was launched with, null for none: every later command on it uses that one.
+   * Absent on a launch made while no account was declared, which belongs to the account whose files it is in.
+   */
+  config_dir?: string | null;
   repo: string;
   revision: string;
   model: string;
@@ -230,8 +237,9 @@ export function updateRegistry<T>(paths: Paths, fn: (reg: Registry) => T): T {
   });
 }
 
-export function formatId(seq: number): string {
-  return `k-${String(seq).padStart(4, '0')}`;
+/** A session's id. With the name of a declared account in it, the id names one session on the whole machine. */
+export function formatId(seq: number, account?: string | null): string {
+  return `k-${account ? `${account}-` : ''}${String(seq).padStart(4, '0')}`;
 }
 
 export function findSession(reg: Registry, ref: string): Session | undefined {
@@ -239,6 +247,7 @@ export function findSession(reg: Registry, ref: string): Session | undefined {
   if (direct) return direct;
   const num = /^\d+$/.test(ref) ? formatId(Number(ref)) : null;
   if (num && reg.sessions[num]) return reg.sessions[num];
+  if (num) return Object.values(reg.sessions).find((s) => s.id.endsWith(num.slice(1)));
   return Object.values(reg.sessions).find((s) => s.session_id === ref || s.trigger_id === ref || s.url === ref);
 }
 

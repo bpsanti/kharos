@@ -91,7 +91,7 @@ function rec(v: unknown): Record<string, unknown> | null {
 
 const SHA_RE = /^[0-9a-f]{40}$/;
 /** A side branch name kharos makes: kharos/ and a session id. */
-const SIDE_BRANCH_RE = /^kharos\/k-\d{4,}$/;
+const SIDE_BRANCH_RE = /^kharos\/k-(?:[a-z][a-z0-9-]*-)?\d{4,}$/;
 
 export function isSideBranchName(name: string): boolean {
   return SIDE_BRANCH_RE.test(name);

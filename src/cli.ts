@@ -21,7 +21,7 @@ import { kick, KICKS_QUEUE, permissionDenied, postToolUse, postToolUseFailure, p
 import { dispatchQueued, kickQueue } from './queue.ts';
 import { LaunchError, preflightLine, prepare, readInstruction } from './launch.ts';
 import { ghForge, realGh } from './forge.ts';
-import { resolvePaths, sharedPaths, type Paths } from './paths.ts';
+import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
 import { readAccountPolicy } from './org-confirmations.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError } from './setup.ts';
 import { formatHookDecisions } from './approvals.ts';
@@ -33,7 +33,12 @@ import { readOutbox } from './events.ts';
 import { deliver } from './outputs/index.ts';
 import { checkTarget, DEDICATED_FOOTER } from './outputs/firstmate.ts';
 import path from 'node:path';
-import { detachFollower, followLoop, health, sendAndFollow, startFollowers } from './follow.ts';
+import { detachFollower, followLoop, sendAndFollow, startFollowers } from './follow.ts';
+import { accountRows, launchLines, withUsage } from './usage.ts';
+import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate, relabel, removeAccount, sameLogin, type Located } from './declared.ts';
+import { elsewhereNote, healthAll, listAccounts, pinAccount, showAccounts } from './account-commands.ts';
+import { fireElsewhere, fireHint, readElsewhere } from './fire.ts';
+import type { Session } from './registry.ts';
 import { acknowledge, wait, WAIT_DEFAULTS } from './wait.ts';
 import { applyUpdate, backgroundCheck, formatRelease, readReleaseView, realClaudeRunner, realReleaseDeps, updateNotice } from './release.ts';
 
@@ -48,13 +53,15 @@ const NO_FLAGS: FlagSpec = { booleans: [], values: [] };
 export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   prepare: {
     booleans: ['no-push', 'queue'],
-    values: ['profile', 'model', 'revision', 'title', 'file', 'session', 'output', 'status-file', 'firstmate-home', 'firstmate-mode'],
+    values: ['account', 'profile', 'model', 'revision', 'title', 'file', 'session', 'output', 'status-file', 'firstmate-home', 'firstmate-mode'],
   },
+  fire: NO_FLAGS,
+  accounts: { booleans: [], values: ['profile'] },
   action: { booleans: [], values: ['session'] },
   resume: NO_FLAGS,
   rearm: NO_FLAGS,
   show: NO_FLAGS,
-  list: { booleans: ['all'], values: [] },
+  list: { booleans: ['all', 'no-usage'], values: ['account'] },
   log: { booleans: ['full'], values: ['session'] },
   send: NO_FLAGS,
   result: NO_FLAGS,
@@ -70,7 +77,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   },
   'repo-init': NO_FLAGS,
   'permissions unblock-all': { booleans: ['no-org-settings'], values: ['expect'] },
-  'permissions preflight': { booleans: ['stdin'], values: ['profile', 'revision', 'file'] },
+  'permissions preflight': { booleans: ['stdin'], values: ['account', 'profile', 'revision', 'file'] },
   'permissions approvals': { booleans: ['all'], values: ['session', 'limit'] },
   wait: { booleans: [], values: ['since', 'max', 'min-interval', 'max-interval'] },
   followers: NO_FLAGS,
@@ -173,16 +180,18 @@ function need(args: Args, i: number, what: string): string {
 }
 
 const USAGE = `usage: kharos <command>
-  prepare [--profile p] [--model m] [--revision r] [--title t] [--file f] [--no-push] [--queue] [--session id]   (instruction on stdin)
+  prepare [--account a] [--profile p] [--model m] [--revision r] [--title t] [--file f] [--no-push] [--queue] [--session id]   (instruction on stdin)
           [--output firstmate --status-file <home>/state/<task>.status --firstmate-home <home> [--firstmate-mode shared|dedicated]]
-  resume <id> | rearm <id> | show <id> | list [--all] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
+  accounts | accounts add <name> <folder> | accounts remove <name> | accounts pin <name> [--profile p] | accounts unpin [--profile p]   (the Claude accounts declared on this machine, with their usage; a launch goes to the one a person names or pins, never to one kharos picks)
+  fire <id>   (the create and the one run of a launch prepared for another account than the one in use, through that account's own claude)
+  resume <id> | rearm <id> | show <id> | list [--all] [--account a] [--no-usage] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
   send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
         [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
-  permissions preflight [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
+  permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
   wait <id> [--since key] [--max s] [--min-interval s] [--max-interval s] | followers [id] | health
   follow <id> [--detach]   (the follower's loop without a model: one JSON line per change, until the session ends)
@@ -201,6 +210,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
     const spec = Object.hasOwn(COMMAND_FLAGS, name) ? COMMAND_FLAGS[name] : undefined;
     const args: Args = spec ? parseArgs(rest, spec, name) : { positional: rest, flags: {} };
     const out = (text: string) => process.stdout.write(text.endsWith('\n') ? text : text + '\n');
+    // The session a command names, with the files and the environment of the account that launched it.
+    const session = (): Located => locate(paths, env, need(args, 0, 'session id'));
+    const say = (at: Located, text: string) => out(relabel(text, at));
     // The line about a newer kharos, at most once a day, on the commands a person runs to launch and look.
     const notice = () => {
       const line = updateNotice(paths, env, now);
@@ -209,21 +221,36 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
     switch (command) {
       case 'prepare': {
         const extra = launchOutputs(args);
-        const s = prepare(paths, {
+        const target = launchTarget(paths, env, { account: flag(args, 'account'), profile: flag(args, 'profile') });
+        const to = target.accounts;
+        const usage = to ? await withUsage(accountRows(to.declared, paths, env), env, now) : [];
+        const launch = () => prepare(target.paths, {
           extra_outputs: extra.outputs,
           footer_lines: extra.footer,
           ...(args.flags['no-push'] === true ? { no_push: true } : {}),
           ...(args.flags.queue === true ? { queue: true } : {}),
           instruction: readInstruction(flag(args, 'file'), stdin),
-          ...(flag(args, 'profile') !== undefined ? { profile: flag(args, 'profile') as string } : {}),
+          ...(target.profile !== undefined ? { profile: target.profile } : {}),
+          ...(to ? { account: { name: to.account?.name ?? null, config_dir: configDirOf(target.env), elsewhere: to.elsewhere } } : {}),
           ...(flag(args, 'model') !== undefined ? { model: flag(args, 'model') as string } : {}),
           ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}),
           ...(flag(args, 'title') !== undefined ? { title: flag(args, 'title') as string } : {}),
           claude_session: flag(args, 'session') ?? null,
           now,
-          env,
+          env: target.env,
         });
-        const pre = preflightLine(s);
+        let s: Session;
+        try {
+          s = launch();
+        } catch (err) {
+          if (err instanceof LaunchError && to?.elsewhere && to.account) throw new LaunchError([...err.lines, elsewhereNote(to.account)]);
+          throw err;
+        }
+        // Which account the launch goes to, and how much each one has used, before anything is fired.
+        const accountLines = to ? launchLines(usage, to, to.declared.warnAt) : [];
+        const dirNote = configDirNote(env, to?.declared ?? { accounts: [], warnAt: 0 });
+        if (dirNote) accountLines.push(`account note: ${dirNote}`);
+        const pre = [preflightLine(s), ...accountLines].filter((l) => l !== null && l !== '').join('\n');
         if (s.step === 'queued') {
           out(
             `${s.id} queued: every watch.max_open slot is taken. It fires by itself when one frees: kharos then creates and runs it from a headless Claude Code in auto mode, a paid action with nobody present, and a follower process follows it.${pre ? `\n${pre}` : ''}\nkharos list shows its place; /kharos:close ${s.id} cancels it. Do not call RemoteTrigger for it now.`,
@@ -231,7 +258,10 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           notice();
           return 0;
         }
-        out(`${s.id} prepared: ${s.profile}, ${s.model}${s.no_push ? ', no push asked' : ''}.${pre ? `\n${pre}` : ''}\nNext: call RemoteTrigger with action "create" and body {"kharos_launch":"${s.id}"}.`);
+        const next = to?.elsewhere
+          ? `Next: run the kharos command with \`fire ${s.id}\`, once. Do not call RemoteTrigger for it: it would act on the account in use. A headless Claude Code of account ${to.account?.name} then creates it and runs it, in auto mode, where Claude Code's classifier reviews each call.`
+          : `Next: call RemoteTrigger with action "create" and body {"kharos_launch":"${s.id}"}.`;
+        out(`${s.id} prepared: ${s.profile}, ${s.model}${s.no_push ? ', no push asked' : ''}.${pre ? `\n${pre}` : ''}\n${next}`);
         notice();
         return 0;
       }
@@ -239,44 +269,88 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         out(action(args.positional[0], flag(args, 'session'), env.CLAUDE_PLUGIN_ROOT));
         return 0;
       case 'resume':
-        out(cmd.resume(paths, need(args, 0, 'session id')));
+        {
+          const at = session();
+          const text = cmd.resume(at.paths, at.ref);
+          // Read again: a queued launch that takes a free slot is prepared now.
+          say(at, fireHint(session()) ?? text);
+        }
         return 0;
-      case 'rearm':
-        out(cmd.rearm(paths, need(args, 0, 'session id'), now));
+      case 'rearm': {
+        const at = session();
+        say(at, cmd.rearm(at.paths, at.ref, now));
         return 0;
-      case 'show':
-        out(cmd.show(paths, need(args, 0, 'session id')));
+      }
+      case 'show': {
+        const at = session();
+        say(at, cmd.show(at.paths, at.ref));
         return 0;
+      }
+      case 'fire': {
+        const at = session();
+        const r = await fireElsewhere(at);
+        await deliver({ paths: at.paths, env: at.env, now: Date.now(), platform: process.platform, inHook: false });
+        say(at, r.text);
+        return r.ok ? 0 : 1;
+      }
+      case 'accounts': {
+        const [what, name, folder, more] = args.positional;
+        const profile = flag(args, 'profile');
+        if (profile !== undefined && what !== 'pin' && what !== 'unpin') throw new cmd.CommandError('--profile goes only with pin and unpin');
+        if (what === undefined) out(await showAccounts(paths, env, now));
+        else if (what === 'add' && name && folder && more === undefined) out(addAccount(env, name, folder));
+        else if (what === 'remove' && name && folder === undefined) out(removeAccount(env, name));
+        else if (what === 'pin' && name && folder === undefined) out(pinAccount(paths, env, name, profile));
+        else if (what === 'unpin' && name === undefined) out(pinAccount(paths, env, null, profile));
+        else throw new cmd.CommandError('accounts takes add <name> <folder>, remove <name>, pin <name> [--profile p] or unpin [--profile p]; alone, it shows them');
+        return 0;
+      }
       case 'list':
-        out(cmd.list(paths, { all: args.flags.all === true, now }));
+        out(await listAccounts(paths, env, { all: args.flags.all === true, now, account: flag(args, 'account'), noUsage: args.flags['no-usage'] === true }));
         notice();
         return 0;
       case 'log': {
         const lines = args.positional[1] ? Number(args.positional[1]) : 15;
         if (!Number.isInteger(lines) || lines <= 0 || lines > 200) throw new cmd.CommandError('lines must be between 1 and 200');
         // From a shell (no Claude Code session to make the read): what the last read stored.
-        const session = flag(args, 'session');
-        if (args.flags.full === true || session === undefined) {
-          out(cmd.cachedLog(paths, need(args, 0, 'session id'), lines, args.flags.full === true));
-          if (session === undefined) out('Newer events are read by the follower, or by /kharos:log in Claude Code.');
+        const by = flag(args, 'session');
+        const at = session();
+        // This Claude Code cannot read another account's session, so a reader of that account does.
+        if (at.elsewhere && by !== undefined && args.flags.full !== true) {
+          const problem = await readElsewhere(at, now);
+          say(at, cmd.cachedLog(at.paths, at.ref, lines));
+          if (problem) out(`not read now (${problem}): the lines above are from the last read.`);
           return 0;
         }
-        out(cmd.logRequest(paths, need(args, 0, 'session id'), lines, session, now));
+        if (args.flags.full === true || by === undefined) {
+          say(at, cmd.cachedLog(at.paths, at.ref, lines, args.flags.full === true));
+          if (by === undefined) out('Newer events are read by the follower, or by /kharos:log in Claude Code.');
+          return 0;
+        }
+        out(cmd.logRequest(at.paths, at.ref, lines, by, now));
         return 0;
       }
-      case 'send':
-        out(sendAndFollow(paths, need(args, 0, 'session id'), stdin(), env));
+      case 'send': {
+        const at = session();
+        sameLogin(at);
+        say(at, sendAndFollow(at.paths, at.ref, stdin(), at.env));
         return 0;
-      case 'result':
-        out(cmd.result(paths, need(args, 0, 'session id'), env));
+      }
+      case 'result': {
+        const at = session();
+        say(at, cmd.result(at.paths, at.ref, at.env, at.elsewhere ? claudeOn(configDirOf(at.env)) : undefined));
         return 0;
-      case 'close':
-        out(cmd.close(paths, need(args, 0, 'session id'), now, ghForge(realGh(env)), { askStop: args.flags['ask-stop'] === true, env }));
+      }
+      case 'close': {
+        const at = session();
+        if (args.flags['ask-stop'] === true) sameLogin(at);
+        say(at, cmd.close(at.paths, at.ref, now, ghForge(realGh(at.env)), { askStop: args.flags['ask-stop'] === true, env: at.env }));
         // No follower reads a closed session, so what the close queued goes out from here.
-        await deliver({ paths, env, now, platform: process.platform, inHook: false });
+        await deliver({ paths: at.paths, env: at.env, now, platform: process.platform, inHook: false });
         // A slot may be free now for a queued launch.
-        kickQueue(paths, now, env);
+        kickQueue(at.paths, now, at.env);
         return 0;
+      }
       case 'dispatch':
         // Started detached by kharos itself when a queued launch fits in a free slot.
         // Each line as it happens, with its time: the dispatcher's log is read after the fact.
@@ -304,7 +378,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         }
         const checks = runDoctor(
           paths,
-          { ...(flag(args, 'profile') !== undefined ? { profile: flag(args, 'profile') as string } : {}), noRemoteTool: args.flags['no-remote-tool'] === true, shared: sharedPaths(env), release, now, env },
+          { ...(flag(args, 'profile') !== undefined ? { profile: flag(args, 'profile') as string } : {}), noRemoteTool: args.flags['no-remote-tool'] === true, shared: sharedPaths(env), release, declared: loadDeclared(env), now, env },
           realDeps(env),
         );
         out(formatChecks(checks, { verbose: args.flags.verbose === true }));
@@ -359,40 +433,50 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           if (args.positional[1] !== undefined) throw new cmd.CommandError('permissions preflight reads the branch a launch profile starts on, not a checkout folder');
           const file = flag(args, 'file');
           const instruction = file !== undefined ? readInstruction(file, stdin) : args.flags.stdin === true ? stdin() : '';
-          out(preflight(paths, { ...(flag(args, 'profile') !== undefined ? { profile: flag(args, 'profile') as string } : {}), ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), instruction }, env));
+          const target = launchTarget(paths, env, { account: flag(args, 'account'), profile: flag(args, 'profile') });
+          out(preflight(target.paths, { ...(target.profile !== undefined ? { profile: target.profile } : {}), ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), instruction }, target.env));
         } else if (sub === 'approvals') {
-          out(formatHookDecisions(paths, { all: args.flags.all === true, session: flag(args, 'session') ?? null, limit: intFlag(args, 'limit') ?? 50 }));
+          const of = flag(args, 'session');
+          const at = of === undefined ? null : locate(paths, env, of);
+          out(formatHookDecisions(at?.paths ?? paths, { all: args.flags.all === true, session: at?.ref ?? null, limit: intFlag(args, 'limit') ?? 50 }));
         } else throw new cmd.CommandError('permissions takes unblock-all, preflight or approvals');
         return 0;
       }
       case 'wait': {
         const since = flag(args, 'since');
-        const o = await wait(paths, {
-          id: need(args, 0, 'session id'),
+        const at = session();
+        const o = await wait(at.paths, {
+          id: at.ref,
           since: since === undefined || since === '' ? null : since,
           maxMs: (intFlag(args, 'max') ?? WAIT_DEFAULTS.maxS) * 1000,
           minIntervalMs: (intFlag(args, 'min-interval') ?? WAIT_DEFAULTS.minIntervalS) * 1000,
           maxIntervalMs: (intFlag(args, 'max-interval') ?? WAIT_DEFAULTS.maxIntervalS) * 1000,
-          env,
+          env: at.env,
         });
-        out(JSON.stringify(o));
+        out(JSON.stringify({ ...o, report: relabel(o.report, at) }));
         // Printed to the agent, which ends with its report: the alerts in it are handed on.
-        acknowledge(paths, o, 'agent', Date.now());
+        acknowledge(at.paths, o, 'agent', Date.now());
         return 0;
       }
-      case 'followers':
-        out(startFollowers(paths, args.positional[0] ?? null, now, env));
-        return 0;
-      case 'follow': {
-        const id = need(args, 0, 'session id');
-        if (args.flags.detach === true) {
-          out(detachFollower(paths, id, now, env));
+      case 'followers': {
+        if (args.positional[0] === undefined) {
+          out(startFollowers(paths, null, now, env));
           return 0;
         }
-        return await followLoop(paths, { id, env, write: out });
+        const at = session();
+        say(at, startFollowers(at.paths, at.ref, now, at.env));
+        return 0;
+      }
+      case 'follow': {
+        const at = session();
+        if (args.flags.detach === true) {
+          say(at, detachFollower(at.paths, at.ref, now, at.env));
+          return 0;
+        }
+        return await followLoop(at.paths, { id: at.ref, env: at.env, write: out });
       }
       case 'health': {
-        const h = health(paths, now);
+        const h = healthAll(paths, env, now);
         out(h.line);
         return h.ok ? 0 : 1;
       }

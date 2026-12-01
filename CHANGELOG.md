@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Several accounts on one machine
+
+- `/kharos:accounts add <name> <folder>` declares a Claude account that is logged in under its own folder; `/kharos:run --account <name>` launches on it, a profile can pin one (`/kharos:accounts pin <name>`), and in plain words you name it.
+- kharos never picks or switches the account: a named or pinned account that cannot launch refuses the launch. With no account declared, everything is as before.
+- `/kharos:list`, `/kharos:accounts` and each launch show the weekly usage of each declared account, read with `claude -p "/usage"`, or `unknown` with the reason. Near the limit (`warn_at`, 85% by default) they only warn.
+- A session stays on the account that launched it for following, `send`, `log`, `result` and `close`. Sessions of a declared account have its name in their id, such as `k-work-0007`; `work/k-0007` names an earlier one.
+- New command `kharos fire <id>`: it creates and runs, once, a launch prepared for another account than the one in use, through a headless Claude Code of that account in auto mode.
+- A launch and `/kharos:doctor` say which account an explicit `CLAUDE_CONFIG_DIR` means, and that `~/.claude` set explicitly is not the same as unset.
+
 ### Messages that match what the code does
 
 - The plan warning of `/kharos:doctor` and the login refusal of a launch now name Ultra with Pro, Max, Team and Enterprise, the plans kharos already accepted.

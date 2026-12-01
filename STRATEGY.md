@@ -5,7 +5,7 @@
 <!-- vision: author-approved 2026-11-26 -->
 
 `kharos` exists so that a person can hand a task to a Claude Code cloud session from any terminal and learn, without watching, when it needs them, is stuck, or is done.
-It serves one person running cloud sessions on their own claude.ai plan, and it turns an instruction into one launched session, a followed state, and an event delivered wherever that person wants it.
+It serves one person running cloud sessions on their own claude.ai account, or on the several they declared on the machine, and it turns an instruction into one launched session, a followed state, and an event delivered wherever that person wants it.
 It owns exactly one thing: the launch-and-follow loop of a cloud session, from the single paid fire to the session's own end mark.
 
 ### Official surfaces, or nothing
@@ -53,6 +53,7 @@ No model reads a session's text by default; a model-written digest of a finished
 ### The person decides
 
 kharos alerts; it does not decide for the person.
+It never picks or switches the account of a launch: the person names it, a profile they set pins it, or it is the one in use; usage is shown and at most warned about, and an account that cannot launch refuses instead of giving way to another.
 By default it never answers a permission prompt, it never answers a session's question, not even from answers written in advance, and it never merges or deletes a routine or a session.
 The only exception is unblock all: opt-in, off by default, turned on for the account with one confirmation of everything it frees, and deciding only in cloud sessions.
 It puts the permission hook with its unblock preset on a side branch of each launch, never on the branch the person works on, and kharos offers it only when the organization has not disabled bypass mode; the confirmation holds only while the organization's managed settings stay as they were.
@@ -74,7 +75,7 @@ Installed from its repository, kharos is TypeScript that Node runs directly, wit
 
 kharos is not a web dashboard, a live stream, or a way to run agents locally.
 It is not an orchestrator: it never fans one instruction out to several sessions or combines their results, even on plans where Claude Projects is not available.
-It is not a team service: kharos follows only sessions launched from its own login, and a machine that serves several accounts keeps one kharos home per account.
+It is not a team service: kharos follows a session only with the login that launched it, and a machine with several accounts keeps one set of kharos files per account, which a declaration by the person lets one Claude Code reach; it does not pool their usage or balance work between them.
 It is not a scheduler, a merge bot, or a way to stop a session; it points to `/schedule`, the pull request, and the session page.
 Recurring launches, other vendors' cloud agents, and applying a session's work to a local checkout are out of scope now; each is reconsidered only when users ask for it, and only within these principles.
 It does not use the paid API, self-hosted environments, or anyone else's login.

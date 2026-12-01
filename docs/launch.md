@@ -13,6 +13,9 @@ For what the follower does after that, see [follow.md](follow.md).
    The hook records each step before the call that depends on it and refuses a second `run`, because a repeated run starts another paid session.
 4. The session id and link go into the registry, and the session is followed from then on.
 
+A launch for another declared account than the one in use takes steps 2 and 3 in `kharos fire <id>`: one headless Claude Code of that account makes the `create`, and another the `run`, through the same hooks and the same one-run guard ([setup.md](setup.md#which-account-a-launch-goes-to)).
+It is not tried again by itself: what came of it is printed, and `/kharos:run --resume <id>` goes on from there.
+
 ## When an answer is lost
 
 When the answer to `run` is lost, `/kharos:run --resume <id>` asks `list_runs` for the session instead of firing again.

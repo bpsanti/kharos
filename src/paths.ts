@@ -45,18 +45,29 @@ export interface Paths {
   release: string;
   /** The version of a kharos installed globally from npm, as npm last answered, kept a day. */
   npm: string;
+  /** This account's plan usage, as it was last read; kept a few minutes. */
+  usage: string;
 }
 
 function expand(p: string, home: string): string {
   return p === '~' ? home : p.startsWith('~/') ? path.join(home, p.slice(2)) : p;
 }
 
+/** The folder CLAUDE_CONFIG_DIR names explicitly, absolute; null when it is unset. */
+export function configDirOf(env: NodeJS.ProcessEnv): string | null {
+  return env.CLAUDE_CONFIG_DIR ? path.resolve(expand(env.CLAUDE_CONFIG_DIR, env.HOME || os.homedir())) : null;
+}
+
+/** The Claude accounts declared on this machine: one file, outside every account's own. */
+export function accountsFile(env: NodeJS.ProcessEnv): string {
+  return path.join(bases(env, env.HOME || os.homedir()).configDir, 'accounts.json');
+}
+
 /** The key of the Claude account in use: null for the default CLAUDE_CONFIG_DIR, a readable and unique folder name otherwise. */
 export function accountKey(env: NodeJS.ProcessEnv): string | null {
   const home = env.HOME || os.homedir();
-  const dir = env.CLAUDE_CONFIG_DIR;
-  if (!dir) return null;
-  const abs = path.resolve(expand(dir, home));
+  const abs = configDirOf(env);
+  if (abs === null) return null;
   if (abs === path.join(home, '.claude')) return null;
   const name = path.basename(abs).replace(/^\.+/, '').replace(/[^\w.-]+/g, '-').slice(0, 40) || 'claude';
   return `${name}-${createHash('sha256').update(abs).digest('hex').slice(0, 8)}`;
@@ -87,6 +98,7 @@ function layout(home: string, account: string | null, configDir: string, state: 
     migration: path.join(state, 'migration.json'),
     release: path.join(state, 'release.json'),
     npm: path.join(state, 'npm.json'),
+    usage: path.join(state, 'usage.json'),
   };
 }
 

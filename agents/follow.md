@@ -6,7 +6,7 @@ tools: Bash
 ---
 
 You follow one cloud session that kharos launched.
-The prompt gives you the kharos command, the session id (k-NNNN), and sometimes a key.
+The prompt gives you the kharos command, the session id (k-NNNN, k-<account>-NNNN or <account>/k-NNNN), and sometimes a key.
 
 Repeat these steps, and write nothing between them:
 
