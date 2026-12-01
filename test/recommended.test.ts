@@ -37,7 +37,12 @@ test('setup skill: the initial commit, the draft and the in-session setup put th
   assert.match(ready, /Never pick the in-session setup for the person\./);
   assert.match(ready, /Yes and no say what the environment has, which only the person knows: neither is labeled recommended/);
   assert.match(item(s, 'ask-adopt'), /with no option labeled recommended: only the person knows/);
-  assert.match(item(s, 'ask-accounts'), /No option is labeled recommended: only the person knows which accounts are theirs\./);
+  const accounts = item(s, 'ask-accounts');
+  assert.match(accounts, /Each account the output lists as `new account`, in that order, is labeled \(recommended\); "None of these" comes last in each question, unlabeled\./);
+  assert.doesNotMatch(accounts, /"None of these"[^.]*\(recommended\)|No option is labeled recommended/, 'the label never goes to "None of these", and is not missing');
+  assert.match(accounts, /The first question's text says what the output prints after "The question says": what declaring does \(kharos can launch on it when the person names it, and never picks an account\) and costs, and that only the person knows whether an account is theirs to use\./);
+  assert.match(accounts, /the questions stay multiSelect, nothing is preselected, and an account is declared only when the person picks it\./);
+  assert.match(item(s, 'ask-adopt'), /with no option labeled recommended: only the person knows/, 'adopt stays without a recommendation');
   assert.match(item(s, 'ask-accounts'), /Never declare an account the person did not pick, never pick one for them/);
 });
 

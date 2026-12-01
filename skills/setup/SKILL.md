@@ -77,7 +77,9 @@ The person wants this done once, with as few questions as possible: never ask wh
    - `next: ask-accounts`: ask which `new account` lines to declare, in one AskUserQuestion call when it can hold them all.
      A question takes 2 to 4 options and a call up to 4 questions, so put the new accounts, in the order listed, in groups of at most 3, one multiSelect question per group; each question has its accounts as options (the suggested name as the label, the rest of the line as the description) and a last option "None of these".
      A single new account is then one question with two options, the account and "None of these"; 4 to 6 accounts are two questions; 13 or more take a second call for the rest.
-     No option is labeled recommended: only the person knows which accounts are theirs.
+     Each account the output lists as `new account`, in that order, is labeled (recommended); "None of these" comes last in each question, unlabeled. An account the output does not offer (could not be checked, logged out, declared already, not a claude.ai account) is not an option at all.
+     The first question's text says what the output prints after "The question says": what declaring does (kharos can launch on it when the person names it, and never picks an account) and costs, and that only the person knows whether an account is theirs to use.
+     The label only says that declaring it is the easier answer: the questions stay multiSelect, nothing is preselected, and an account is declared only when the person picks it.
      Say in the first question that a name can be changed, or another folder of the same account picked, by typing `<name>=<folder>` in Other.
      Then run `kharos accounts detect --declare` followed by one `<name>=<folder>` argument per picked account, each in single quotes as the output prints it (a `'` inside becomes `'\''`), with the names and folders the person gave, and show its output; when they pick none, declare nothing.
      Never declare an account the person did not pick, never pick one for them, and never run `kharos accounts add` or `remove` here.

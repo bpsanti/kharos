@@ -253,7 +253,7 @@ If you use more than one Claude account on the machine, each logged in under its
 /kharos:run --account work "<instruction>"
 ```
 
-`/kharos:setup` also finds the Claude Code folders of your home directory, asks each who is logged in, and offers to declare the accounts it finds, under names you confirm (`/kharos:accounts detect`).
+`/kharos:setup` also finds the Claude Code folders of your home directory, asks each who is logged in, and offers to declare the accounts it finds, each labeled recommended, under names you confirm; only the ones you pick are declared (`/kharos:accounts detect`).
 A profile can also pin an account (`/kharos:accounts pin work`), and in plain words you name it ("launch it on my work account").
 **kharos never picks the account and never switches it**: it shows each one's weekly usage in `/kharos:list` and before a launch, and near the limit it only warns.
 A session stays on the account that launched it, and with no account declared everything goes to the one in use ([docs/setup.md](docs/setup.md#several-accounts-on-one-machine)).

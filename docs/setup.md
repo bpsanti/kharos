@@ -41,7 +41,7 @@ Every option keeps its whole explanation, what it does and what it costs.
 | "Read all of it first", next to an option that carries text to confirm | none | it is not an answer: it shows the whole text, which a preview cut short does not, and the question comes again |
 | Sessions open at once | 10, as before | no number is easier: a higher cap only spends more usage at once |
 | Profiles of the shared files that are yours | none | only you know which ones you made |
-| Other Claude accounts to declare | none | only you know which accounts are yours |
+| Other Claude accounts to declare | each account detected and logged in on this machine, first; "None of these" last, unlabeled | declaring lets kharos launch on it when you name it; the questions stay multiSelect, nothing is preselected, only what you pick is declared, and only you know whether an account is yours to use |
 | `/kharos:permissions off` | none | you asked to take unblock all back |
 
 Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), with the question it asks anyway, or alone before the profile is written.
@@ -143,7 +143,7 @@ At its end, `/kharos:setup` looks for the accounts of the machine and offers to 
 6. An account that is declared already, under any of its folders, is shown as declared and not offered again.
 7. While a declared folder cannot be checked (its `claude auth status` gives no answer, or it no longer holds a configuration), nothing new is offered, since an account that looks new may be that one; the output says which and how to check it, or `kharos accounts remove <name>`. A declared folder that answers that it is logged out holds nothing back.
 
-Nothing is written until you confirm: setup asks which accounts to declare, under which names, and then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
+Nothing is written until you confirm: setup asks which accounts to declare, under which names, with each new account labeled recommended and "None of these" last; the question says what declaring does (kharos can launch on it when you name it, and never picks an account for you) and costs (each launch on it spends that account's plan usage, and only you know whether it is yours to use), and then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
 `/kharos:setup`, `/kharos:accounts` and their short forms pre-approve only the listing (`kharos accounts` and `kharos accounts detect`): outside auto mode, Claude Code also asks for your permission before it declares, removes or pins an account.
 Each folder named must be one the detection found logged into a new claude.ai account; a name or a folder that is declared already refuses the whole list, so a declaration is never replaced.
 An account logged in under no folder of your home directory, or a folder elsewhere, is not found: declare it with its folder, `kharos accounts add <name> <folder>`, which works as before.

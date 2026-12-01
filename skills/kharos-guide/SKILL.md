@@ -37,4 +37,4 @@ Rules for an agent:
   With the in-session setup the person turned on for a profile, a hook on the launch's side branch runs that script as the session starts; `prepare` says so in its `environment setup:` line, which you show the person.
   Never turn it on or off yourself, and never set, ask for or write the value of a variable: network access other than Limited and the values of variables are set only by the person, on claude.ai/code.
 - Never change a repository's `.claude/settings.json` or the permission hook's files, and never turn on unblock all yourself: the person does that with /kharos:permissions, after one confirmation.
-  /kharos:setup puts first, labeled recommended, the answer that makes kharos easier to use (unblock all in the permission question, whenever it is offered); that label is never the person's answer, so never pick it for them.
+  /kharos:setup puts first, labeled recommended, the answer that makes kharos easier to use (unblock all in the permission question, whenever it is offered, and each account it detected, in the question of which to declare); that label is never the person's answer, so never pick it for them.
