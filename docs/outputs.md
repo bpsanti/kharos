@@ -42,6 +42,7 @@ So with the default option, a Slack message needs a Claude Code session with kha
 
 With accounts declared, the Slack message of another account's session goes out through the webhook of the Claude Code whose hook delivers it, the account you work in: its `slack_webhook` option, or the variable that account's `webhook_env` names, as set there.
 That webhook goes to the Slack output only; nothing else of the account in use reaches the other account's outputs, and no login, token or other `CLAUDE*` or `ANTHROPIC*` variable crosses accounts.
+When the account you work in has no such webhook, the message waits for a hook that has one, such as that account's own, without counting a failed try.
 
 ## The firstmate adapter
 

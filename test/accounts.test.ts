@@ -316,6 +316,9 @@ test('usage: each account is read by its own claude, kept a few minutes, and rea
   assert.doesNotMatch(usageCalls()[0]?.args ?? '', /--disable-slash-commands/);
   await readUsage(paths, env, T0 + USAGE_TTL_MS);
   assert.equal(usageCalls().length, 2);
+  const roles: Array<string | undefined> = [];
+  await readUsage(paths, env, T0, async (_args, e) => (roles.push(e.KHAROS_ROLE), { stdout: '', error: null }));
+  assert.deepEqual(roles, ['usage'], 'a kharos hook in the reading claude delivers and re-arms nothing');
   login(m.work, 'someone');
   assert.equal((await readUsage(paths, env, T0 + USAGE_TTL_MS + 1)).state, 'read');
   assert.equal(usageCalls().length, 3, 'a kept number is one login\'s');
@@ -634,9 +637,15 @@ test('outputs: the hook after a call and at a turn end delivers the other accoun
   const ctx = { paths: m.paths(), now: T0, env, spawner: () => null, fetch: fakeFetch, ownerType: () => null };
   const hook = (name: string, c = ctx) => captured(() => runHook(name, c, () => JSON.stringify({ hook_event_name: name, tool_name: 'RemoteTrigger', tool_input: { action: 'list' }, tool_response: response(200, { data: [] }) })));
 
+  // A hook with no webhook leaves the other account's Slack message queued, with no try counted.
+  enqueue(m.paths(m.work), [event('k-work-0001')]);
+  const { CLAUDE_PLUGIN_OPTION_SLACK_WEBHOOK: _, ...bare } = env;
+  for (let i = 0; i < 6; i++) assert.equal((await hook('stop', { ...ctx, env: bare })).value, 0);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(readOutbox(m.paths(m.work)).map((x) => [x.done, x.attempts, x.gave_up]), [[['config:1:command'], {}, undefined]]);
+
   // A turn end delivers the work account's events and leaves those of the account in use as before.
   enqueue(m.paths(), [event('k-0001')]);
-  enqueue(m.paths(m.work), [event('k-work-0001')]);
   assert.equal((await hook('stop')).value, 0);
   assert.deepEqual(posts, [`${webhook} of k-work-0001`]);
   assert.deepEqual(readOutbox(m.paths(m.work)), []);

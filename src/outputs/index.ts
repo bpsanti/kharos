@@ -99,6 +99,7 @@ async function slack(o: Extract<OutputConfig, { type: 'slack' }>, ev: KharosEven
   const url = (ctx.webhooks ?? ctx.env)[o.webhook_env];
   if (!url) {
     if (!ctx.inHook) throw new Deferred(`${o.webhook_env} is only set in hooks`);
+    if (ctx.webhooks) throw new Deferred(`${o.webhook_env} is not set in this account's hooks; the account's own hook may have it`);
     throw new Error(`${o.webhook_env} is not set`);
   }
   if (!/^https:\/\/hooks\.slack\.com\//.test(url)) throw new Error(`${o.webhook_env} is not a Slack incoming webhook URL`);

@@ -10,6 +10,7 @@ import { clean } from './body.ts';
 import { accountEnv, accountPaths, type Account, type Declared, inUse } from './declared.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
 import { configDirOf, type Paths } from './paths.ts';
+import { ROLE_ENV } from './round.ts';
 
 export interface UsageWindow {
   /** As /usage names it: `session`, `week (all models)`, or a model's week. */
@@ -68,7 +69,7 @@ function cached(paths: Paths, account: string, now: number): Usage | null {
 /** One account's usage, read with its own `claude`; unknown, with why, whenever it cannot be told. */
 export async function readUsage(paths: Paths, env: NodeJS.ProcessEnv, now: number, run: Run = runClaude): Promise<Usage> {
   try {
-    const childEnv = { ...env };
+    const childEnv: NodeJS.ProcessEnv = { ...env, [ROLE_ENV]: 'usage' };
     delete childEnv.ANTHROPIC_API_KEY;
     fs.mkdirSync(paths.state, { recursive: true, mode: 0o700 });
     // `auth status` exits with 1 and still answers when there is no login.
