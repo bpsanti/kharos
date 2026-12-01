@@ -257,7 +257,7 @@ export function parseDeclare(pairs: readonly string[], home: string): Array<{ na
     const folder = raw === '~' ? home : raw.startsWith('~/') ? path.join(home, raw.slice(2)) : raw;
     if (!path.isAbsolute(folder)) throw new CommandError(`the folder of ${name} must be an absolute path, or start with ~/`);
     return { name, folder: path.resolve(folder) };
-    });
+  });
   if (list.length === 0) throw new CommandError('--declare names no account: nothing was declared');
   return list;
 }
