@@ -20,6 +20,7 @@ import { DECLARATION_PATH, readNeeds } from './declaration.ts';
 import { checkDraft } from './draft.ts';
 import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, pullRequestRestReader, type Forge, type Gh, type Outcome, type PullRequestReader, type TreeFile } from './forge.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
+import { Pager, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows } from './preview.ts';
 import { pasteTip } from './setup-hook.ts';
 import type { Paths } from './paths.ts';
 
@@ -272,23 +273,7 @@ function shown(record: DraftRecord, dir: string, pick: (base: string) => string,
   return { ok: true, text: lines.join('\n'), token, branch, files, script, pages };
 }
 
-/**
- * The room kharos counts on in the preview of one AskUserQuestion option. The preview shows the terminal's rows
- * less the question drawn around it, and about the terminal's columns less the labels beside it, with no scroll: a
- * longer preview is cut, with "N lines hidden". So the files are paged over the options of several questions, each
- * page at most PREVIEW_ROWS rows of PREVIEW_COLUMNS characters (a longer line wraps and takes more rows), every row
- * counted: each file's name, its fences and its lines. The budget is for an ordinary terminal, 100 columns by 36
- * rows or larger; a smaller one cuts a page, which says so, and the question says what to do then.
- */
-export const PREVIEW_ROWS = 16;
-export const PREVIEW_COLUMNS = 60;
-/** Three questions of four options hold the pages; the fourth question of the call is the yes or no. */
-export const PREVIEW_PAGES = 12;
-
-/** The rows one line takes in a preview, wrapped at PREVIEW_COLUMNS. */
-export function previewRows(line: string): number {
-  return Math.max(1, Math.ceil([...line].length / PREVIEW_COLUMNS));
-}
+export { PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows } from './preview.ts';
 
 /** A fence longer than any run of backticks in the text, so the text cannot close it. */
 function fenceFor(text: string): string {
@@ -302,13 +287,7 @@ function fenceFor(text: string): string {
  * lines. Null when one line alone does not fit a page, or the pages are more than PREVIEW_PAGES.
  */
 export function previewPages(files: readonly TreeFile[], notes: readonly string[], check: readonly string[]): string[] | null {
-  const pages: string[][] = [[]];
-  let used = 0;
-  const page = () => pages[pages.length - 1] as string[];
-  const turn = () => {
-    pages.push([]);
-    used = 0;
-  };
+  const pager = new Pager();
   for (const f of files) {
     const text = f.content.replace(/\n$/, '');
     const all = text.split('\n');
@@ -319,8 +298,8 @@ export function previewPages(files: readonly TreeFile[], notes: readonly string[
       const name = (to: number) => `${f.path}, lines ${from + 1} to ${to} of ${all.length}:`;
       // The name, counted at its longest, both fences, and at least one line, or the piece starts a new page.
       const head = previewRows(name(all.length)) + 2;
-      if (used > 0 && used + head + previewRows(all[i] as string) > PREVIEW_ROWS) turn();
-      let rows = used + head;
+      if (pager.used > 0 && pager.used + head + previewRows(all[i] as string) > PREVIEW_ROWS) pager.turn();
+      let rows = pager.used + head;
       const piece: string[] = [];
       while (i < all.length && rows + previewRows(all[i] as string) <= PREVIEW_ROWS) {
         rows += previewRows(all[i] as string);
@@ -328,32 +307,14 @@ export function previewPages(files: readonly TreeFile[], notes: readonly string[
         i++;
       }
       if (piece.length === 0) return null;
-      page().push(name(i), fence, ...piece, fence);
-      used = rows;
-      if (i < all.length) turn();
+      pager.page().push(name(i), fence, ...piece, fence);
+      pager.used = rows;
+      if (i < all.length) pager.turn();
     }
   }
-  const text = (title: string, lines: readonly string[]) => {
-    const titleRows = previewRows(title);
-    if (lines.some((l) => titleRows + previewRows(l) > PREVIEW_ROWS)) return false;
-    if (used > 0 && used + titleRows + previewRows(lines[0] ?? '') > PREVIEW_ROWS) turn();
-    page().push(title);
-    used += titleRows;
-    for (const line of lines) {
-      if (used + previewRows(line) > PREVIEW_ROWS) {
-        turn();
-        page().push(title);
-        used = titleRows;
-      }
-      page().push(line);
-      used += previewRows(line);
-    }
-    return true;
-  };
-  if (!text('Could not determine (the reading):', notes.length ? notes : ['(none given to kharos env-draft show)'])) return null;
-  if (!text('env-check:', check)) return null;
-  const out = pages.filter((p) => p.length).map((p) => p.join('\n'));
-  return out.length > PREVIEW_PAGES ? null : out;
+  if (!pager.text('Could not determine (the reading):', notes.length ? notes : ['(none given to kharos env-draft show)'])) return null;
+  if (!pager.text('env-check:', check)) return null;
+  return pager.result();
 }
 
 /** What a page cut short means, said in the question's own text, which always shows. */

@@ -19,6 +19,7 @@ import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
 import { captured, frontmatter, HEADS_OK, optionsOf, sandbox, T0, type Sandbox } from './helpers.ts';
+import { PREVIEW_MAX_CHARS } from '../src/preview.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = '#!/bin/bash\nset -e\necho setup\n';
@@ -183,7 +184,8 @@ test('setup: the in-session setup is offered for a declared script, and picking 
   assert.match(text, /Offer the in-session setup first, as the recommended option/);
   assert.match(text, /trade-off: the script runs at every session start without the platform cache/);
   // Its options draw previews, so what each one does and turns on is in its preview, and the cut notice in the question.
-  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that says "N lines hidden" did not show all of its text/);
+  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that shows "N lines hidden", or "can't show the full preview" in place of its text, did not show all of it/);
+  for (const o of optionsOf(text)) assert.ok(o.preview.join('\\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\\n').length}`);
   const opts = optionsOf(text);
   assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['In-session setup', true], ['Yes', false], ['No', false], ['Read all of it first', false]]);
   assert.match(opts[0]?.preview[0] ?? '', /^Picking it turns the in-session setup on for this profile: each session runs tools\/cloud\/setup\.sh as it starts/);

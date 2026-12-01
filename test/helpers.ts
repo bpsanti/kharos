@@ -155,3 +155,13 @@ export function optionsOf(text: string): Array<{ label: string; recommended: boo
     preview: (m[4] as string).split('\n'),
   }));
 }
+
+/** The pages printed between `--- page i of n ---` markers, in order. */
+export function pagesOf(text: string): string[] {
+  return [...text.matchAll(/^--- page (\d+) of \d+ ---\n([\s\S]*?)\n--- end of page \1 ---$/gm)].map((m) => m[2] as string);
+}
+
+/** The text a set of confirm pages holds, each page's title taken off: what the pages put back together. */
+export function confirmTextOf(pages: readonly string[]): string {
+  return pages.flatMap((p) => p.split('\n').slice(1)).join('\n');
+}

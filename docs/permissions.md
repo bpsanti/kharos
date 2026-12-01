@@ -96,6 +96,7 @@ A part that was on before `on`, such as an account already in auto mode, is left
 `/kharos:permissions state` shows where it stands, and `/kharos:doctor` shows one `unblock all` line: on, partly on with what is missing, or off.
 `/kharos:setup` offers it as the `unblock-all` permission mode, first and labeled recommended whenever it has something to change of its own, with the same list and token; the label changes only the order, and nothing is turned on until you pick it with that token.
 When it would change nothing without the statement below, setup does not offer it, and offers as-is and the option with the statement.
+`show` also prints the confirmation as `/kharos:permissions` asks it: the text above paged over questions before the yes, and each option's preview holding only what it does, costs, leaves out and confirms ([recommended answers](setup.md#recommended-answers)).
 
 ### No copy of the organization's settings
 

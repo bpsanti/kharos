@@ -8,7 +8,9 @@ import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { loadConfirmation, saveConfirmation } from '../src/org-confirmations.ts';
 import { parseManagedPolicy } from '../src/managed-policy.ts';
 import { describeUnblockAll, readUnblockAll } from '../src/unblock-all.ts';
-import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, confirmTextOf, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
+import { UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_DOES, UNBLOCK_ALL_TRADEOFF } from '../src/unblock-all.ts';
 
 const POLICY_JSON = { permissions: { ask: ['Bash(psql:*)', 'Bash(*.rds.amazonaws.com*)'], deny: ['Bash(rm -rf:*)'] } };
 
@@ -75,7 +77,7 @@ test('unblock-all: one show lists everything it frees, one token confirms it, an
   ]) {
     assert.match(shown.out, part);
   }
-  assert.equal(shown.out.match(/^change [0-9a-f]{12}:/gm)?.length, 1, 'one token for all of it');
+  assert.equal(shown.out.split('\nAsk one AskUserQuestion call')[0]?.match(/^change [0-9a-f]{12}:/gm)?.length, 1, 'one token for all of it');
   assert.match(shown.out, /kharos permissions unblock-all on --expect [0-9a-f]{12}/);
   assert.doesNotMatch(shown.out, /unblock confirm|auto unblock on|account-mode/, 'the separate commands are not suggested');
   assert.deepEqual(switches(sb), [false, false, false], 'show changes nothing');
@@ -360,4 +362,43 @@ test('unblock-all: once a copy of the managed settings has been read, removing i
   assert.notEqual(describeUnblockAll(readUnblockAll(sb.paths, sb.env).parts).overall, 'on', 'the preset stays off');
   const after = await kharos(sb, 'permissions', 'unblock-all', 'show');
   assert.match(after.out, /kharos permissions unblock-all on --no-org-settings --expect [0-9a-f]{12}/, 'the statement is offered again');
+});
+
+test('unblock-all show: it prints the question for /kharos:permissions, each preview short, and the whole text over pages before it', async () => {
+  const notice = 'A preview that shows "N lines hidden", or "can\'t show the full preview" in place of its text, did not show all of it: pick "Read all of it first", which answers nothing.';
+  const check = (out: string) => {
+    const text = out.split('\n\nAsk one AskUserQuestion call')[0] as string;
+    assert.notEqual(text, out, 'the question follows the text');
+    assert.equal(confirmTextOf(pagesOf(out)), text, 'the pages put the text back whole');
+    for (const p of pagesOf(out)) assert.ok(p.split('\n').reduce((n, l) => n + previewRows(l), 0) <= PREVIEW_ROWS);
+    for (const o of optionsOf(out)) assert.ok(o.preview.join('\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\n').length}`);
+    assert.ok(out.includes(`" ${notice}"`) || out.includes(` ${notice}"`), 'the notice names both');
+    return optionsOf(out);
+  };
+
+  // on, with a copy of the organization's settings.
+  const sb = account();
+  writeConfig(sb);
+  const on = check((await kharos(sb, 'permissions', 'unblock-all', 'show')).out);
+  assert.deepEqual(on.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false], ['No', false]]);
+  assert.deepEqual(on[0]?.preview, ['Yes: unblock all, for this Claude account.', `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`, UNBLOCK_ALL_CONFIRMS]);
+  for (const o of on) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
+
+  // on, with no copy: the parts left out in the note, and the statement option with its check.
+  const none = account(null);
+  writeConfig(none);
+  const nc = check((await kharos(none, 'permissions', 'unblock-all', 'show')).out);
+  assert.deepEqual(nc.map((o) => o.label), ['Yes, unblock all', 'Yes, no org settings', 'Read all of it first', 'No']);
+  assert.match(nc[0]?.preview[3] ?? '', /^note: here it leaves out: /);
+  assert.match(nc[1]?.preview[1] ?? '', /kharos cannot check that statement/);
+  assert.match(nc[1]?.preview[2] ?? '', /^Check first: /);
+  assert.equal(nc[1]?.recommended, false);
+
+  // off, after on: no recommendation, and what it takes back in its preview.
+  const shown = await kharos(sb, 'permissions', 'unblock-all', 'show');
+  const token = /change ([0-9a-f]{12}):/.exec(shown.out)?.[1] ?? '';
+  assert.equal((await kharos(sb, 'permissions', 'unblock-all', 'on', '--expect', token)).code, 0);
+  const off = check((await kharos(sb, 'permissions', 'unblock-all', 'show', 'off')).out);
+  assert.deepEqual(off.map((o) => [o.label, o.recommended]), [['Yes, take it back', false], ['Read all of it first', false], ['No', false]]);
+  assert.match(off[0]?.preview[0] ?? '', /^Yes: take back what kharos permissions unblock-all on turned on/);
 });

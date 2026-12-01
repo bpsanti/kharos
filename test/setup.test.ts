@@ -13,7 +13,8 @@ import { result as showResult } from '../src/commands.ts';
 import { saveEnvironments } from '../src/state.ts';
 import { applyUnblockAll, preview } from '../src/unblock-all.ts';
 import { formatSetup, parseScheduleView, readGitHub, runSetup, type SetupInput } from '../src/setup.ts';
-import { HEADS_EMPTY, HEADS_OK, optionsOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { confirmTextOf, HEADS_EMPTY, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { CONFIRM_PAGE_TITLE, PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
 
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -594,7 +595,7 @@ test('setup: the permission question puts unblock all first, as the recommended 
   assert.equal(modes.filter((l) => l.includes('(recommended)')).length, 1, 'one recommended mode');
   assert.equal(optionsOf(text).filter((o) => o.recommended).length, 1, 'one recommended option');
   assert.match(text, /To offer in the question, recommended first: unblock-all, as-is\./);
-  assert.ok(text.includes(r.next.unblockAll.text), 'the whole text of what unblock all frees is still shown');
+  assert.equal(confirmTextOf(pagesOf(text)), r.next.unblockAll.text, 'the whole text of what unblock all frees is on the pages, every line of it');
 
   // The label answers nothing: no profile, no change of the account's settings, until the person picks and confirms.
   assert.deepEqual(loadConfig(sb.paths).config.profiles, {});
@@ -603,7 +604,9 @@ test('setup: the permission question puts unblock all first, as the recommended 
   assert.equal(picked.next.kind, 'ask-permissions', 'picked without its token: asked again');
   const confirm = optionsOf(formatSetup(picked));
   assert.deepEqual(confirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false]], 'the yes first, recommended');
-  assert.match(formatSetup(picked), /The question, its own text: "Unblock all for this account, with everything its preview lists, for example\/demo\? A preview that says "N lines hidden"/);
+  assert.match(formatSetup(picked), /The question, its own text: "Unblock all for this account, with everything the pages before show, for example\/demo\? A preview that shows "N lines hidden", or "can't show the full preview"/);
+  assertDrawable(formatSetup(picked));
+  assert.equal(confirmTextOf(pagesOf(formatSetup(picked))), r.next.unblockAll.text, 'the confirmation pages hold the whole text');
   assert.deepEqual(loadConfig(sb.paths).config.profiles, {});
   assert.equal(fs.readFileSync(settingsFile, 'utf8'), before, 'nothing turned on without the token');
   // As-is stays a plain answer, and the stored default of a profile with no mode is unchanged.
@@ -695,7 +698,13 @@ test('setup: with no copy of the managed settings, plain unblock all is recommen
   assert.equal(loadConfig(auto.sb.paths).config.permission_hook, true);
 });
 
-test('setup: in the permission question, what each option does, costs and confirms is in its preview, first, and the notice of a cut preview is in the question', () => {
+/** Every option's preview is short enough to be drawn, and every page fits its rows. */
+function assertDrawable(text: string): void {
+  for (const o of optionsOf(text)) assert.ok(o.preview.join('\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\n').length} characters`);
+  for (const p of pagesOf(text)) assert.ok(p.split('\n').reduce((n, l) => n + previewRows(l), 0) <= PREVIEW_ROWS, `a page over ${PREVIEW_ROWS} rows:\n${p}`);
+}
+
+test('setup: in the permission question, the preview of each option holds what it does, costs, leaves out and confirms, short enough to draw, and the text it confirms is on pages before it', () => {
   const sb = sandbox();
   const conf = path.join(sb.dir, 'claude-config');
   fs.mkdirSync(conf);
@@ -704,27 +713,61 @@ test('setup: in the permission question, what each option does, costs and confir
   const r = runSetup(sb.paths, { ...input(sb), env, environment: 'demo' }, deps({ managedPolicy: () => ({ status: 'absent', file: path.join(conf, 'remote-settings.json') }) }));
   if (r.next.kind !== 'ask-permissions' || !r.next.unblockAll?.noOrgSettings) return assert.fail('the permission question, with the statement');
   const text = formatSetup(r);
-  assert.match(text, /The question, its own text: "How should kharos handle permission prompts for example\/demo\? A preview that says "N lines hidden" did not show all of its text: pick "Read all of it first", which answers nothing\."/);
+  // The notice names both things a person may see, in each question's own text.
+  const notice = 'A preview that shows "N lines hidden", or "can\'t show the full preview" in place of its text, did not show all of it: pick "Read all of it first", which answers nothing.';
+  assert.ok(text.includes(`The question, its own text: "How should kharos handle permission prompts for example/demo? ${notice}"`));
+  assert.ok(text.includes(`each option shows one page, and picking one answers nothing. ${notice}"`), 'in the page questions too');
   const opts = optionsOf(text);
   assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['Unblock all', true], ['As-is', false], ['Unblock all, no org settings', false], ['Read all of it first', false]]);
   const [unblock, asIs, statement, read] = opts;
   const ua = r.next.options.find((o) => o.id === 'unblock-all');
   const keep = r.next.options.find((o) => o.id === 'as-is');
-  // Unblock all: does, trade-off, the parts it leaves out and what picking it confirms, before its long text.
-  assert.deepEqual(unblock?.preview.slice(0, 7), [
-    ua?.title,
-    `does: ${ua?.does}`,
-    `trade-off: ${ua?.tradeoff}`,
-    `note: ${ua?.note}`,
-    'Picking it confirms all of the text below at once, auto mode for every session of this account included; nothing else is asked.',
-    'If this preview says lines are hidden, it did not show all of it: pick "Read all of it first".',
-    'Everything it frees:',
-  ]);
-  assert.equal(unblock?.preview.slice(7).join('\n'), r.next.unblockAll.text, 'the whole text, not shortened');
-  assert.deepEqual(asIs?.preview, [keep?.title, `does: ${keep?.does}`, `trade-off: ${keep?.tradeoff}`], 'as-is has a preview of its own');
-  assert.match(statement?.preview[1] ?? '', /states that this account has no organization settings, which kharos cannot check/);
-  assert.match(statement?.preview[2] ?? '', /^Check first: open an interactive Claude Code session with this account/, 'the check it names comes before the long text');
-  assert.equal(statement?.preview.slice(5).join('\n'), r.next.unblockAll.text);
-  assert.match(read?.preview[0] ?? '', /^Not an answer: the whole text of what unblock all frees comes as the last message of this turn/);
-  for (const o of opts) assert.ok(o.preview.join('').trim().length > 0, `${o.label} has a preview`);
+  const confirms = 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.';
+  assert.deepEqual(unblock?.preview, [ua?.title, `does: ${ua?.does}`, `trade-off: ${ua?.tradeoff}`, `note: ${ua?.note}`, confirms]);
+  assert.deepEqual(asIs?.preview, [keep?.title, `does: ${keep?.does}`, `trade-off: ${keep?.tradeoff}`]);
+  assert.match(statement?.preview[1] ?? '', /states that this account has no organization settings\. kharos cannot check that statement/);
+  assert.match(statement?.preview[2] ?? '', /^Check first: open an interactive Claude Code session with this account/);
+  assert.equal(statement?.preview.at(-1), confirms);
+  assert.match(read?.preview[0] ?? '', /^Not an answer/);
+  assertDrawable(text);
+  assert.ok((unblock?.preview.join('\n').length ?? 0) < PREVIEW_MAX_CHARS);
+  // The whole text it confirms, every line, over pages in questions before it.
+  const pages = pagesOf(text);
+  assert.ok(pages.length > 0 && pages.every((p) => p.startsWith(`${CONFIRM_PAGE_TITLE}\n`)));
+  assert.equal(confirmTextOf(pages), r.next.unblockAll.text);
+  assert.ok(text.indexOf('Question 1 (header "Frees 1")') < text.indexOf('The question, its own text:'), 'the pages come before the question that is answered');
+  assert.match(text, /A call holds at most 4 questions: ask any other question of this step \(the environment, its setup script, open sessions\) in a call of its own, before this one, when it does not fit\./);
+});
+
+test('setup: every permission preview stays short enough to draw, with the longest note, and in the question that only confirms', () => {
+  const policies: ManagedPolicy[] = [
+    { status: 'found', file: 'f', ask: ['Bash(psql *)', 'Bash(mysql *)'], deny: ['Bash(rm *)'], bypassDisabled: true, managedHooksOnly: true },
+    { status: 'found', file: 'f', ask: [], deny: [], bypassDisabled: false, managedHooksOnly: true },
+    { status: 'absent', file: '/home/person/.claude/remote-settings.json' },
+    NO_POLICY,
+  ];
+  let longest = 0;
+  for (const policy of policies) {
+    for (const mode of ['acceptEdits', 'default']) {
+      const sb = sandbox();
+      const conf = path.join(sb.dir, 'claude-config');
+      fs.mkdirSync(conf);
+      fs.writeFileSync(path.join(conf, 'settings.json'), JSON.stringify({ permissions: { defaultMode: mode } }) + '\n');
+      const env = { ...sb.env, CLAUDE_CONFIG_DIR: conf };
+      for (const over of [{}, { permissions: 'unblock-all' }] as Partial<SetupInput>[]) {
+        let r;
+        try {
+          r = runSetup(sb.paths, { ...input(sb), env, environment: 'demo', ...over }, deps({ managedPolicy: () => policy }));
+        } catch {
+          continue;
+        }
+        if (r.next.kind !== 'ask-permissions') continue;
+        const text = formatSetup(r);
+        assertDrawable(text);
+        for (const o of optionsOf(text)) longest = Math.max(longest, o.preview.join('\n').length);
+        if (r.next.unblockAll) assert.equal(confirmTextOf(pagesOf(text)), r.next.unblockAll.text);
+      }
+    }
+  }
+  assert.ok(longest > 0 && longest <= PREVIEW_MAX_CHARS, `longest preview: ${longest}`);
 });
