@@ -475,3 +475,16 @@ test('doctor: names the open pull request of the draft, and not one that was clo
   assert.match(line(readerOf({}))?.detail ?? '', /\(its pull request could not be checked\)/);
   assert.match(line(readerOf({ [PR]: 'closed' }))?.fix?.[0] ?? '', /^\/kharos:setup drafts the file and the script/);
 });
+
+test('env draft: an explicit answer on the first run of a profile while the draft is open stands on the next run', () => {
+  const sb = sandbox();
+  openOne(sb, fakeGh().gh);
+  runSetup(sb.paths, input(sb, { profile: 'first-off', sessionSetup: false }), deps());
+  assert.equal(loadConfig(sb.paths).config.profiles['first-off']?.session_setup, false);
+  runSetup(sb.paths, input(sb, { profile: 'first-off' }), deps());
+  assert.equal(loadConfig(sb.paths).config.profiles['first-off']?.session_setup, false, 'off, answered on the first run, is not turned on afterwards');
+  runSetup(sb.paths, input(sb, { profile: 'first-on', sessionSetup: true }), deps());
+  runSetup(sb.paths, input(sb, { profile: 'first-on' }), deps());
+  assert.equal(loadConfig(sb.paths).config.profiles['first-on']?.session_setup, true);
+  assert.deepEqual(readDraft(sb.paths, 'example/demo')?.pull_request?.session_setup_applied_to, [`${ME}/first-off`, `${ME}/first-on`]);
+});

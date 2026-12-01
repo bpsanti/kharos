@@ -576,7 +576,8 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     ...(account ? { account } : {}),
     ...(input.sessionSetup !== undefined ? { session_setup: input.sessionSetup } : sessionFromDraft ? { session_setup: true } : {}),
   });
-  if (sessionFromDraft) markSessionSetupApplied(paths, url, who);
+  // Whatever turned it on or off for this profile while the draft is live, setup turned on, or the person answered: it stands.
+  if (drafted && (sessionFromDraft || input.sessionSetup !== undefined)) markSessionSetupApplied(paths, url, who);
   if (input.confirmed && account) {
     recordSetup(paths, {
       account,
