@@ -244,6 +244,7 @@ function shown(record: DraftRecord, dir: string, pick: (base: string) => string)
       `It makes the new branch ${branch}, one commit on top of ${record.revision} with ${files.map((f) => f.path).join(' and ')} only, and asks to merge it into ${record.revision}; ` +
       `your checkout, your branches and ${record.revision} are not changed, and the script is not run. ` +
       `${script !== null ? 'Yes also turns the in-session setup on for the profile, which runs the script in each session once the declaration is on the launch revision. ' : ''}No keeps the setup as it is.`,
+    'Before the question, in the message itself: each file above, whole, in a code block under its name. The person sees a message, not the output of a command.',
     `Yes runs: kharos env-draft open --repo ${slug} --revision ${record.revision} --expect ${token}`,
     'next: ask-env-pr',
   );

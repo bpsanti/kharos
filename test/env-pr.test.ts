@@ -224,6 +224,8 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     assert.match(shown.text, /result: ready to review and commit/);
     assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? It makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
     assert.match(shown.text, /next: ask-env-pr$/);
+    const told = shown.text.indexOf('in the message itself: each file above');
+    assert.ok(told > shown.text.indexOf(SCRIPT.trim()) && told < shown.text.indexOf('Yes runs:'), 'show says, before the yes, that the files go in a message: a command output is folded on screen');
     opened = openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
   } finally {
     process.chdir(cwd);
