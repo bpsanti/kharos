@@ -62,11 +62,18 @@ export interface RepoSnapshot {
 
 export type Outcome<T> = ({ ok: true } & T) | { ok: false; error: string };
 
+/** A file a new branch writes; its mode is a regular file's, 100644 unless given. */
+export interface TreeFile {
+  path: string;
+  content: string;
+  mode?: '100644' | '100755';
+}
+
 export interface Forge {
   /** The files of `revision` that `select` picks from its file list. */
   snapshot(repo: string, revision: string, select: (paths: string[]) => string[]): Outcome<{ snapshot: RepoSnapshot }>;
   /** Creates branch `name` as one commit on top of `base` that writes `files`; refuses a branch that exists. */
-  createBranch(repo: string, name: string, base: { commit: string; tree: string }, files: { path: string; content: string }[], message: string): Outcome<{ commit: string }>;
+  createBranch(repo: string, name: string, base: { commit: string; tree: string }, files: TreeFile[], message: string): Outcome<{ commit: string }>;
   /** The commit a branch points at, or null when there is no such branch. */
   branchTip(repo: string, name: string): Outcome<{ tip: string | null }>;
   deleteBranch(repo: string, name: string): Outcome<object>;
@@ -156,7 +163,7 @@ export function ghForge(gh: Gh): Forge {
       if (exists.missing || not404(exists)) return { ok: false, error: lastLine(exists) };
       const tree = gh(
         ['api', '-X', 'POST', `repos/${slug}/git/trees`, '--input', '-', '--jq', '.sha'],
-        JSON.stringify({ base_tree: base.tree, tree: files.map((f) => ({ path: f.path, mode: '100644', type: 'blob', content: f.content })) }),
+        JSON.stringify({ base_tree: base.tree, tree: files.map((f) => ({ path: f.path, mode: f.mode ?? '100644', type: 'blob', content: f.content })) }),
       );
       if (tree.status !== 0) return { ok: false, error: lastLine(tree) };
       const commit = gh(

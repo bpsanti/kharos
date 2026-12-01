@@ -232,7 +232,9 @@ It asks two questions, and no more:
 
 1. Whether to draft it (the offer). On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
-2. Whether to open a pull request with them, asked once setup showed both files whole with the result of `kharos env-check`.
+2. Whether to open a pull request with them.
+   Setup shows both files whole in its message, with the result of `kharos env-check`, ends that message with the question, and waits for your yes to that message.
+   A file keeps its executable bit on the new branch; a declared setup script that is a link, not a regular file, gets no question until it is made one.
    On that one yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.
    It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists: when a branch of an earlier draft has that name, the new one is `kharos/environment-<id>-2`, and so on.
    Setup then turns the in-session setup on (`session_setup`) for each profile of that repository and launch branch as it runs, once per account and profile: a later `--session-setup off` on one profile stands for that profile.

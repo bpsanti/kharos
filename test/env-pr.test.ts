@@ -224,8 +224,8 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     assert.match(shown.text, /result: ready to review and commit/);
     assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? It makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
     assert.match(shown.text, /next: ask-env-pr$/);
-    const told = shown.text.indexOf('in the message itself: each file above');
-    assert.ok(told > shown.text.indexOf(SCRIPT.trim()) && told < shown.text.indexOf('Yes runs:'), 'show says, before the yes, that the files go in a message: a command output is folded on screen');
+    const told = shown.text.indexOf('Ask it in the last message of your turn, with each file above');
+    assert.ok(told > shown.text.indexOf(SCRIPT.trim()) && told < shown.text.indexOf('Yes runs:'), 'show says, before the yes, that the files go in the last message of the turn: a command output is folded on screen');
     opened = openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
   } finally {
     process.chdir(cwd);
@@ -238,7 +238,7 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
   assert.match(branch, /^refs\/heads\/kharos\/environment-[0-9a-f]{8}$/);
   const tree = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/trees')))?.input ?? '{}');
   assert.equal(tree.base_tree, T);
-  assert.deepEqual(tree.tree.map((f: { path: string }) => f.path), [DECLARATION_PATH, 'tools/cloud/bootstrap.sh']);
+  assert.deepEqual(tree.tree.map((f: { path: string; mode: string }) => [f.path, f.mode]), [[DECLARATION_PATH, '100644'], ['tools/cloud/bootstrap.sh', '100644']]);
   assert.deepEqual(JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/commits')))?.input ?? '{}').parents, [C]);
   const pull = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/pulls')))?.input ?? '{}');
   assert.equal(pull.head, branch.replace('refs/heads/', ''));
@@ -293,6 +293,37 @@ test('env draft: each step needs the token of what the person saw; another token
   assert.equal(bad.ok, false);
   assert.match(bad.text, /next: fix-draft$/);
   assert.doesNotMatch(bad.text, /--expect/);
+});
+
+test('env draft: an executable setup script stays executable on the new branch, and a link is never turned into a copy', () => {
+  const sb = sandbox();
+  prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
+  draft(sb);
+  const dir = draftFolder(sb.paths, 'example/demo', 'main');
+  const script = path.join(dir, 'tools/cloud/bootstrap.sh');
+  const plain = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
+  fs.chmodSync(script, 0o755);
+  const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
+  assert.match(shown.text, /--- tools\/cloud\/bootstrap\.sh \(executable\) ---/);
+  const token = tokenAfter(shown.text, 'Yes runs');
+  assert.notEqual(token, plain, 'a change of mode after the files were shown needs a new yes');
+  const { gh, calls } = fakeGh();
+  openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, gh);
+  const tree = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/trees')))?.input ?? '{}');
+  assert.deepEqual(tree.tree.map((f: { path: string; mode: string }) => [f.path, f.mode]), [[DECLARATION_PATH, '100644'], ['tools/cloud/bootstrap.sh', '100755']], 'git keeps 100755 for an executable file');
+
+  // A setup script that is a link to another file of the repository gets no question.
+  const sb2 = sandbox();
+  prepare(sb2.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ 'scripts/real.sh': SCRIPT }));
+  draft(sb2, { [DECLARATION_PATH]: DECLARATION });
+  const dir2 = draftFolder(sb2.paths, 'example/demo', 'main');
+  fs.mkdirSync(path.join(dir2, 'tools/cloud'), { recursive: true });
+  fs.symlinkSync('../../scripts/real.sh', path.join(dir2, 'tools/cloud/bootstrap.sh'));
+  const linked = show(sb2.paths, { repo: 'example/demo', revision: 'main' });
+  assert.equal(linked.ok, false);
+  assert.match(linked.text, /problem: tools\/cloud\/bootstrap\.sh is not a regular file/);
+  assert.match(linked.text, /next: fix-draft$/);
+  assert.doesNotMatch(linked.text, /--expect/);
 });
 
 test('env draft: a pull request GitHub refuses takes its new branch back, and nothing is recorded', () => {
