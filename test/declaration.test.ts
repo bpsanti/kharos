@@ -357,6 +357,7 @@ test('env-draft: the skill drafts the shape a launch reads, and its permissions 
   assert.doesNotMatch(r.lines.join('\n'), /note:/);
   assert.equal(JSON.parse(declaration).$schema, JSON.parse(fs.readFileSync(path.join(ROOT, 'schema/environment.schema.json'), 'utf8')).$id.replace('https://github.com/bpsanti/kharos/', 'https://raw.githubusercontent.com/bpsanti/kharos/main/'));
 
+  assert.equal(frontmatter(skill)['disable-model-invocation'], 'true', 'only a person starts the drafting');
   // Claude Code reads `Bash(prefix:*)` as any command starting with the prefix, and `Bash(command)` as that command only.
   const kharos = `/bin/sh "${ROOT}/scripts/kharos"`;
   const bash = (frontmatter(skill)['allowed-tools'] ?? '').split(', ').flatMap((rule) => {
