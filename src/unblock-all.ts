@@ -386,8 +386,8 @@ export function confirmQuestion(p: { text: string; token: string | null; parts: 
       runs: `kharos permissions unblock-all off --expect ${p.token}`,
       preview: [
         'Yes: take back what kharos permissions unblock-all on turned on, and leave what was set before it as it is.',
-        'Afterwards cloud sessions wait at permission prompts until a person answers them, and each launch asks for your approval again.',
         'Picking it confirms all of what the pages before show, at once.',
+        'Afterwards cloud sessions wait at permission prompts until a person answers them, and each launch asks for your approval again.',
       ],
     });
   } else {
@@ -397,14 +397,14 @@ export function confirmQuestion(p: { text: string; token: string | null; parts: 
         label: 'Yes, unblock all',
         recommended: true,
         runs: `kharos permissions unblock-all on --expect ${p.token}`,
-        preview: ['Yes: unblock all, for this Claude account.', `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`, ...(note ? [`note: ${note}`] : []), UNBLOCK_ALL_CONFIRMS],
+        preview: ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`, ...(note ? [`note: ${note}`] : [])],
       });
     }
     if (p.noOrgSettings) {
       options.push({
         label: 'Yes, no org settings',
         runs: `kharos permissions unblock-all on --no-org-settings --expect ${p.noOrgSettings}`,
-        preview: ['Unblock all, with the statement "this account has no organization settings"', ...NO_ORG_SETTINGS_STATEMENT, `does: ${UNBLOCK_ALL_DOES}`, UNBLOCK_ALL_CONFIRMS],
+        preview: ['Unblock all, with the statement "this account has no organization settings"', UNBLOCK_ALL_CONFIRMS, ...NO_ORG_SETTINGS_STATEMENT, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`],
       });
     }
   }

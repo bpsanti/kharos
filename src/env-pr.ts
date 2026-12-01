@@ -20,7 +20,7 @@ import { DECLARATION_PATH, readNeeds } from './declaration.ts';
 import { checkDraft } from './draft.ts';
 import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, pullRequestRestReader, type Forge, type Gh, type Outcome, type PullRequestReader, type TreeFile } from './forge.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
-import { Pager, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows } from './preview.ts';
+import { fenceFor, Pager, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows } from './preview.ts';
 import { pasteTip } from './setup-hook.ts';
 import type { Paths } from './paths.ts';
 
@@ -274,12 +274,6 @@ function shown(record: DraftRecord, dir: string, pick: (base: string) => string,
 }
 
 export { PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows } from './preview.ts';
-
-/** A fence longer than any run of backticks in the text, so the text cannot close it. */
-function fenceFor(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  return '`'.repeat(Math.max(3, longest + 1));
-}
 
 /**
  * The pages of the previews, filled in order: each file in pieces, each piece under the file's name and inside its

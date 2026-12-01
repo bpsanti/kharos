@@ -685,7 +685,7 @@ function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo:
       options.push({
         label: confirmOnly ? 'Yes, unblock all' : 'Unblock all',
         runs: `step 3 with --permissions unblock-all --unblock-expect ${ua?.token ?? ''}`,
-        preview: [confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`, ...(unblock.note ? [`note: ${unblock.note}`] : []), UNBLOCK_ALL_CONFIRMS],
+        preview: [confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, UNBLOCK_ALL_CONFIRMS, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`, ...(unblock.note ? [`note: ${unblock.note}`] : [])],
       });
     } else {
       options.push({ label: 'As-is', runs: 'step 3 with --permissions as-is', preview: [o.title, `does: ${o.does}`, `trade-off: ${o.tradeoff}`] });
@@ -695,7 +695,7 @@ function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo:
     options.push({
       label: 'Unblock all, no org settings',
       runs: `step 3 with --permissions unblock-all --no-org-settings --unblock-expect ${ua.noOrgSettings}`,
-      preview: ['Unblock all, with the statement "this account has no organization settings"', ...NO_ORG_SETTINGS_STATEMENT, `does: ${unblock.does}`, UNBLOCK_ALL_CONFIRMS],
+      preview: ['Unblock all, with the statement "this account has no organization settings"', UNBLOCK_ALL_CONFIRMS, ...NO_ORG_SETTINGS_STATEMENT, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`],
     });
   }
   if (ua) options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'] });

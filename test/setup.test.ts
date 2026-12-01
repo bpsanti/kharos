@@ -604,6 +604,7 @@ test('setup: the permission question puts unblock all first, as the recommended 
   assert.equal(picked.next.kind, 'ask-permissions', 'picked without its token: asked again');
   const confirm = optionsOf(formatSetup(picked));
   assert.deepEqual(confirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false]], 'the yes first, recommended');
+  assert.deepEqual(confirm[0]?.preview.slice(0, 2), ['Yes: unblock all, for this Claude account.', 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.'], 'what picking it confirms comes right after the title');
   assert.match(formatSetup(picked), /The question, its own text: "Unblock all for this account, with everything the pages before show, for example\/demo\? A preview that shows "N lines hidden", or "can't show the full preview"/);
   assertDrawable(formatSetup(picked));
   assert.equal(confirmTextOf(pagesOf(formatSetup(picked))), r.next.unblockAll.text, 'the confirmation pages hold the whole text');
@@ -672,7 +673,7 @@ test('setup: with no copy of the managed settings, plain unblock all is recommen
   assert.match(eText, new RegExp(`--permissions unblock-all --unblock-expect ${e.next.unblockAll.token} ---`));
   const eUnblock = optionsOf(eText)[0];
   assert.equal(eUnblock?.label, 'Unblock all');
-  assert.match(eUnblock?.preview[3] ?? '', /^note: here it leaves out: the unblock preset/, 'the parts it leaves out are in its preview, before the long text');
+  assert.match(eUnblock?.preview[4] ?? '', /^note: here it leaves out: the unblock preset/, 'the parts it leaves out are in its preview, last');
 
   // auto: without the statement there is nothing to change, so plain unblock all is neither offered nor recommended.
   const auto = account('auto');
@@ -723,11 +724,11 @@ test('setup: in the permission question, the preview of each option holds what i
   const ua = r.next.options.find((o) => o.id === 'unblock-all');
   const keep = r.next.options.find((o) => o.id === 'as-is');
   const confirms = 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.';
-  assert.deepEqual(unblock?.preview, [ua?.title, `does: ${ua?.does}`, `trade-off: ${ua?.tradeoff}`, `note: ${ua?.note}`, confirms]);
+  assert.deepEqual(unblock?.preview, [ua?.title, confirms, `does: ${ua?.does}`, `trade-off: ${ua?.tradeoff}`, `note: ${ua?.note}`], 'title, what picking it confirms, does, trade-off, then the note');
   assert.deepEqual(asIs?.preview, [keep?.title, `does: ${keep?.does}`, `trade-off: ${keep?.tradeoff}`]);
-  assert.match(statement?.preview[1] ?? '', /states that this account has no organization settings\. kharos cannot check that statement/);
-  assert.match(statement?.preview[2] ?? '', /^Check first: open an interactive Claude Code session with this account/);
-  assert.equal(statement?.preview.at(-1), confirms);
+  assert.equal(statement?.preview[1], confirms, 'what picking it confirms comes right after the title');
+  assert.match(statement?.preview[2] ?? '', /states that this account has no organization settings\. kharos cannot check that statement/);
+  assert.match(statement?.preview[3] ?? '', /^Check first: open an interactive Claude Code session with this account/);
   assert.match(read?.preview[0] ?? '', /^Not an answer/);
   assertDrawable(text);
   assert.ok((unblock?.preview.join('\n').length ?? 0) < PREVIEW_MAX_CHARS);

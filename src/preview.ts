@@ -59,6 +59,32 @@ export class Pager {
     return true;
   }
 
+  /**
+   * Lines inside a fence, under a title outside it, both repeated on each page they run over, every fence counted:
+   * a preview is drawn as Markdown, and a line such as `+  "defaultMode": "auto"` must keep its sign. False when one
+   * line alone does not fit a page.
+   */
+  fenced(title: string, lines: readonly string[]): boolean {
+    const fence = fenceFor(lines.join('\n'));
+    const head = previewRows(title) + 2;
+    if (lines.some((l) => head + previewRows(l) > PREVIEW_ROWS)) return false;
+    let i = 0;
+    while (i < lines.length) {
+      if (this.used > 0 && this.used + head + previewRows(lines[i] as string) > PREVIEW_ROWS) this.turn();
+      let rows = this.used + head;
+      const piece: string[] = [];
+      while (i < lines.length && rows + previewRows(lines[i] as string) <= PREVIEW_ROWS) {
+        rows += previewRows(lines[i] as string);
+        piece.push(lines[i] as string);
+        i++;
+      }
+      this.page().push(title, fence, ...piece, fence);
+      this.used = rows;
+      if (i < lines.length) this.turn();
+    }
+    return true;
+  }
+
   /** The pages, or null when they are more than PREVIEW_PAGES. */
   result(): string[] | null {
     const out = this.pages.filter((p) => p.length).map((p) => p.join('\n'));
@@ -72,10 +98,16 @@ export const CUT_NOTICE = 'A preview that shows "N lines hidden", or "can\'t sho
 /** The title on each page of a text to confirm; a page holds it, then the text's own lines. */
 export const CONFIRM_PAGE_TITLE = 'What it frees, as it will be confirmed:';
 
-/** A text to confirm, over pages, every line of it kept; null when a line is longer than a page, or the pages are too many. */
+/** A fence longer than any run of backticks in the text, so the text cannot close it. */
+export function fenceFor(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/** A text to confirm, over pages, each page's part in a fence, every line kept; null when a line is longer than a page, or the pages are too many. */
 export function confirmPages(text: string): string[] | null {
   const pager = new Pager();
-  return pager.text(CONFIRM_PAGE_TITLE, text.split('\n')) ? pager.result() : null;
+  return pager.fenced(CONFIRM_PAGE_TITLE, text.split('\n')) ? pager.result() : null;
 }
 
 export interface QuestionOption {

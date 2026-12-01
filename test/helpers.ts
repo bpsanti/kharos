@@ -161,7 +161,20 @@ export function pagesOf(text: string): string[] {
   return [...text.matchAll(/^--- page (\d+) of \d+ ---\n([\s\S]*?)\n--- end of page \1 ---$/gm)].map((m) => m[2] as string);
 }
 
-/** The text a set of confirm pages holds, each page's title taken off: what the pages put back together. */
+/**
+ * The text a set of confirm pages holds, each page's title and fences taken off: what the pages put back together.
+ * Each page must be its title, then one fence, the text, and the same fence, longer than any run of backticks in it.
+ */
 export function confirmTextOf(pages: readonly string[]): string {
-  return pages.flatMap((p) => p.split('\n').slice(1)).join('\n');
+  return pages
+    .flatMap((p) => {
+      const lines = p.split('\n');
+      const fence = lines[1] as string;
+      if (!/^`{3,}$/.test(fence) || lines.at(-1) !== fence) throw new Error(`a confirm page is not fenced:\n${p}`);
+      const inside = lines.slice(2, -1);
+      const longest = Math.max(0, ...inside.flatMap((l) => [...l.matchAll(/`+/g)].map((m) => m[0].length)));
+      if (fence.length <= longest) throw new Error(`the fence of a confirm page is not longer than a run of backticks in it:\n${p}`);
+      return inside;
+    })
+    .join('\n');
 }

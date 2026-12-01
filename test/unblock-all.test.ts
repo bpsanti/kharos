@@ -381,7 +381,7 @@ test('unblock-all show: it prints the question for /kharos:permissions, each pre
   writeConfig(sb);
   const on = check((await kharos(sb, 'permissions', 'unblock-all', 'show')).out);
   assert.deepEqual(on.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false], ['No', false]]);
-  assert.deepEqual(on[0]?.preview, ['Yes: unblock all, for this Claude account.', `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`, UNBLOCK_ALL_CONFIRMS]);
+  assert.deepEqual(on[0]?.preview, ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`]);
   for (const o of on) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
 
   // on, with no copy: the parts left out in the note, and the statement option with its check.
@@ -389,9 +389,11 @@ test('unblock-all show: it prints the question for /kharos:permissions, each pre
   writeConfig(none);
   const nc = check((await kharos(none, 'permissions', 'unblock-all', 'show')).out);
   assert.deepEqual(nc.map((o) => o.label), ['Yes, unblock all', 'Yes, no org settings', 'Read all of it first', 'No']);
-  assert.match(nc[0]?.preview[3] ?? '', /^note: here it leaves out: /);
-  assert.match(nc[1]?.preview[1] ?? '', /kharos cannot check that statement/);
-  assert.match(nc[1]?.preview[2] ?? '', /^Check first: /);
+  assert.deepEqual(nc[0]?.preview.slice(0, 4), ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`]);
+  assert.match(nc[0]?.preview[4] ?? '', /^note: here it leaves out: /, 'the note last');
+  assert.equal(nc[1]?.preview[1], UNBLOCK_ALL_CONFIRMS);
+  assert.match(nc[1]?.preview[2] ?? '', /kharos cannot check that statement/);
+  assert.match(nc[1]?.preview[3] ?? '', /^Check first: /);
   assert.equal(nc[1]?.recommended, false);
 
   // off, after on: no recommendation, and what it takes back in its preview.
@@ -401,4 +403,21 @@ test('unblock-all show: it prints the question for /kharos:permissions, each pre
   const off = check((await kharos(sb, 'permissions', 'unblock-all', 'show', 'off')).out);
   assert.deepEqual(off.map((o) => [o.label, o.recommended]), [['Yes, take it back', false], ['Read all of it first', false], ['No', false]]);
   assert.match(off[0]?.preview[0] ?? '', /^Yes: take back what kharos permissions unblock-all on turned on/);
+  assert.equal(off[0]?.preview[1], 'Picking it confirms all of what the pages before show, at once.');
+});
+
+test('unblock-all show: the pages are fenced, so a line of the settings diff keeps its sign on screen', async () => {
+  const sb = account();
+  writeConfig(sb);
+  const out = (await kharos(sb, 'permissions', 'unblock-all', 'show')).out;
+  const text = out.split('\n\nAsk one AskUserQuestion call')[0] as string;
+  const pages = pagesOf(out);
+  assert.equal(confirmTextOf(pages), text, 'every page is fenced, and without the fences the pages put the text back whole');
+  const added = text.split('\n').find((l) => /^\+\s+"defaultMode": "auto"/.test(l));
+  assert.ok(added, 'the diff adds defaultMode auto');
+  const page = pages.find((p) => p.includes(added as string)) as string;
+  const lines = page.split('\n');
+  const at = lines.indexOf(added as string);
+  assert.ok(at > 1 && at < lines.length - 1 && lines.slice(2, at).every((l) => l !== lines[1]), 'the diff line is inside the fence of its page');
+  assert.equal(lines.at(-1), lines[1]);
 });
