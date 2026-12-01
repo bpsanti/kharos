@@ -17,9 +17,10 @@ import {
   GuideError,
   openBrowser,
 } from './environment.ts';
+import { checkDraft } from './draft.ts';
 import { kick, KICKS_QUEUE, permissionDenied, postToolUse, postToolUseFailure, preToolUse, sessionStart, stop, type Ctx, type HookInput } from './hook.ts';
 import { dispatchQueued, kickQueue } from './queue.ts';
-import { LaunchError, preflightLine, prepare, readInstruction } from './launch.ts';
+import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from './launch.ts';
 import { ghForge, realGh } from './forge.ts';
 import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
 import { readAccountPolicy } from './org-confirmations.ts';
@@ -69,12 +70,13 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   close: { booleans: ['ask-stop'], values: [] },
   dispatch: NO_FLAGS,
   environments: { booleans: [], values: ['session', 'repo'] },
+  'env-check': NO_FLAGS,
   'env-guide': { booleans: ['copy', 'open'], values: ['repo', 'revision', 'profile'] },
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
   setup: {
     booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings'],
-    values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt'],
+    values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt', 'session-setup'],
   },
   'repo-init': NO_FLAGS,
   'permissions unblock-all': { booleans: ['no-org-settings'], values: ['expect'] },
@@ -166,6 +168,11 @@ function intFlag(args: Args, name: string): number | undefined {
   return Number(v);
 }
 
+function onOff(v: string, name: string): boolean {
+  if (v !== 'on' && v !== 'off') throw new cmd.CommandError(`--${name} must be on or off`);
+  return v === 'on';
+}
+
 function readStdin(): string {
   try {
     return fs.readFileSync(0, 'utf8');
@@ -189,8 +196,9 @@ const USAGE = `usage: kharos <command>
   send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
+  env-check [folder]   (the .kharos/environment.json and the setup script of a checkout, checked; nothing is run or written)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
-        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
+        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
   permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
@@ -251,7 +259,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         const accountLines = to ? launchLines(usage, to) : [];
         const dirNote = configDirNote(env, to?.declared ?? { accounts: [] });
         if (dirNote) accountLines.push(`account note: ${dirNote}`);
-        const pre = [preflightLine(s), ...accountLines].filter((l) => l !== null && l !== '').join('\n');
+        const pre = [preflightLine(s), setupLine(s), ...accountLines].filter((l) => l !== null && l !== '').join('\n');
         if (s.step === 'queued') {
           out(
             `${s.id} queued: every watch.max_open slot is taken. It fires by itself when one frees: kharos then creates and runs it from a headless Claude Code in auto mode, a paid action with nobody present, and a follower process follows it.${pre ? `\n${pre}` : ''}\nkharos list shows its place; /kharos:close ${s.id} cancels it. Do not call RemoteTrigger for it now.`,
@@ -368,6 +376,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       case 'env-guide':
         out(envGuide(args, paths, env));
         return 0;
+      case 'env-check': {
+        const r = checkDraft(path.resolve(args.positional[0] ?? '.'));
+        out(r.lines.join('\n'));
+        return r.ok ? 0 : 1;
+      }
       case 'release-check':
         // Started detached by kharos itself, at most once a day; it prints nothing.
         await backgroundCheck(paths, env, now);
@@ -409,6 +422,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
             here: currentRepo(env),
             shared: sharedPaths(env),
             confirmed: args.flags.confirmed === true,
+            ...(flag(args, 'session-setup') !== undefined ? { sessionSetup: onOff(flag(args, 'session-setup') as string, 'session-setup') } : {}),
             adopt: flag(args, 'adopt') === undefined ? null : (flag(args, 'adopt') as string).split(',').map((n) => n.trim()).filter((n) => n && n !== 'none'),
             noRemoteTool: args.flags['no-remote-tool'] === true,
             now,
@@ -528,7 +542,7 @@ function envGuide(args: Args, paths: Paths, env: NodeJS.ProcessEnv): string {
   if (heads?.readable && !heads.hasRevision) throw new cmd.CommandError(`"${revision}" is not a branch or tag of ${repoSlug(url)}`);
   const guide = buildGuide(url, revision, (file) => readRemoteFile(url, revision, file, env));
   return formatGuide(guide, {
-    ...(args.flags.copy === true ? { copied: copyToClipboard(guide.script, env) } : {}),
+    ...(args.flags.copy === true && guide.script !== '' ? { copied: copyToClipboard(guide.script, env) } : {}),
     ...(args.flags.open === true ? { opened: openBrowser(CREATE_URL, env) } : {}),
   });
 }

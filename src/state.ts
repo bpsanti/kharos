@@ -73,6 +73,8 @@ export interface EnvironmentSetup {
   confirmed_at: string;
   /** The repository's setup script at that time, to tell when it changed since; null when it ships none or it was not read. */
   script_sha256: string | null;
+  /** What the declaration asked a person to set by hand at that time (needsDigest); absent or null when there was none. */
+  needs_sha256?: string | null;
 }
 
 export type SetupBook = Record<string, EnvironmentSetup>;

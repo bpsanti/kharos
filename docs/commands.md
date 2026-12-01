@@ -10,6 +10,7 @@ For a first session, follow the [quickstart](../README.md#quickstart).
 | Command | Options | What it does |
 |---|---|---|
 | `/kharos:setup [owner/repo]` | `--profile <name>`, `--revision <branch>` | Takes this Claude account from zero to ready for a repository, once, then writes its launch profile ([setup.md](setup.md)) |
+| `/kharos:env-draft [notes]` | | Drafts `.kharos/environment.json` and the setup script of the checkout you are in, for you to review: what it found, what it drafted, what it could not determine. It never commits, launches or runs the script ([setup.md](setup.md#declaring-what-the-environment-needs)) |
 | `/kharos:doctor` | `--profile <name>`, `--verbose` | Checks login, plan, configuration, repository, Claude access, environment and permission rules, with the action for each gap, and shows a newer kharos release ([Updating](#updating)); `--verbose` adds limits and policy counts |
 | `/kharos:run "<instruction>"` | `--account <name>`, `--profile <name>`, `--revision <branch>`, `--model <model>`, `--title <title>`, `--file <path>`, `--no-push`, `--queue`, `--output firstmate`, `--status-file <file>`, `--firstmate-home <home>`, `--firstmate-mode <mode>` | Launches one cloud session, records it, and starts its follower. `--account` names the declared account it goes to ([setup.md](setup.md#several-accounts-on-one-machine)); `--file` reads the instruction from a file; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the request to push work in progress; `--queue` waits for a slot instead of being refused when every one is taken; the last four are the firstmate adapter ([outputs.md](outputs.md#the-firstmate-adapter)) |
 | `/kharos:run --resume <id>` | | Finishes a launch that stopped midway, without firing twice ([launch.md](launch.md#when-an-answer-is-lost)) |
@@ -49,6 +50,7 @@ Set `"update": { "notify": false }` in the configuration to turn the line off.
 `~/.config/kharos/config.json` ([schema](../schema/config.schema.json)) holds the profiles, the `watch` thresholds, the outputs, and the permission switches.
 Setup writes the profiles and `watch.max_open`, and unblock all the permission switches.
 The rest is yours to edit, such as the `model`, `allowed_tools` and `connectors` of a profile.
+A profile's `session_setup`, which setup writes when you pick it, is the [in-session setup](setup.md#the-in-session-setup).
 
 ## Files
 

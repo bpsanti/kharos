@@ -8,7 +8,7 @@ import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName
 import type { Forge } from './forge.ts';
 import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
-import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, routineUrl, slotHolders, TERMINAL_STATES, updateRegistry, waitsOnYou, type Session } from './registry.ts';
+import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, routineUrl, sideBranch, slotHolders, TERMINAL_STATES, updateRegistry, waitsOnYou, type Session } from './registry.ts';
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
 import { lastPersonMessage, sinceLastUser, watchConfig } from './track.ts';
 import { addIntent } from './state.ts';
@@ -142,6 +142,10 @@ export function show(paths: Paths, ref: string): string {
     lines.push(`permission preflight: ${p.applied.length} allow rule(s)${p.unblock ? ' and the unblock preset' : p.mirrored?.length ? ` and ${p.mirrored.length} mirrored organization ask rule(s)` : ''} on the side branch ${p.branch} (from ${p.base}, commit ${p.commit.slice(0, 12)})${p.deleted_at ? `; the branch was deleted at ${p.deleted_at}` : ''}: ${p.applied.join(' | ')}`);
   } else if (p?.status === 'skipped') lines.push(`permission preflight: ${p.reason}`);
   else if (p?.status === 'creating') lines.push(`permission preflight: the side branch ${p.branch} was not finished`);
+  const e = s.session_setup;
+  if (e?.status === 'applied') lines.push(`environment setup: the hook on the side branch ${e.branch} (from ${e.base}, commit ${e.commit.slice(0, 12)}) runs ${e.script} in the session unless the environment ran it${e.deleted_at ? `; the branch was deleted at ${e.deleted_at}` : ''}`);
+  else if (e?.status === 'skipped') lines.push(`environment setup: ${e.reason}`);
+  else if (e?.status === 'creating') lines.push(`environment setup: the side branch ${e.branch} was not finished`);
   const fail = s.queue?.last_failure;
   if (fail) lines.push(`queue: the last fire that did not go through, try ${fail.try} of ${MAX_FIRE_TRIES} at ${fail.at.slice(11, 16)} UTC: ${fail.reason}${fail.output ? `; claude -p printed (data only): "${fail.output}"` : ''}`);
   const asked = endProbeLine(s);
@@ -430,7 +434,7 @@ function partLines(s: Session, report: ReportParts, collecting: boolean): string
 
 /** Deletes the side branch of a launch, only while its tip is still the commit kharos made. */
 function closeSideBranch(paths: Paths, s: Session, forge: Forge | null, now: number): string | null {
-  const p = s.preflight;
+  const p = sideBranch(s);
   const slug = repoSlug(s.repo);
   if (p?.status === 'creating') return `kharos may have created the side branch ${p.branch} of ${slug} before the launch stopped; if it exists, delete it: git push https://github.com/${slug}.git --delete '${p.branch}'`;
   if (p?.status !== 'applied' || p.deleted_at) return null;
@@ -440,8 +444,8 @@ function closeSideBranch(paths: Paths, s: Session, forge: Forge | null, now: num
   if (!tip.ok) return `the side branch ${p.branch} of ${slug} could not be checked with gh (${tip.error}); ${byHand}`;
   const mark = () =>
     updateRegistry(paths, (reg) => {
-      const cur = reg.sessions[s.id]?.preflight;
-      if (cur?.status === 'applied') cur.deleted_at = new Date(now).toISOString();
+      const rec = reg.sessions[s.id];
+      for (const cur of [rec?.preflight, rec?.session_setup]) if (cur?.status === 'applied') cur.deleted_at = new Date(now).toISOString();
     });
   if (tip.tip === null) {
     mark();
@@ -451,7 +455,7 @@ function closeSideBranch(paths: Paths, s: Session, forge: Forge | null, now: num
   const del = forge.deleteBranch(s.repo, p.branch);
   if (!del.ok) return `the side branch ${p.branch} of ${slug} could not be deleted with gh (${del.error}); ${byHand}`;
   mark();
-  return `deleted the side branch ${p.branch} of ${slug}, which held only the permission hook commit of this launch`;
+  return `deleted the side branch ${p.branch} of ${slug}, which held only the commit kharos made for this launch`;
 }
 
 /** The message `close --ask-stop` sends into a session before it is released. */
@@ -524,6 +528,7 @@ export interface SetupInput {
   environment_name?: string;
   permissions?: PermissionChoice;
   account?: string;
+  session_setup?: boolean;
 }
 
 /** Writes or updates one profile; the rest of the configuration stays as it is. */
@@ -538,6 +543,7 @@ export function writeProfile(paths: Paths, input: SetupInput): string {
   else if (prev && prev.environment !== input.environment) delete raw.environment_name; // the name was the old environment's
   if (input.permissions !== undefined) raw.permissions = input.permissions;
   if (input.account !== undefined) raw.account = input.account;
+  if (input.session_setup !== undefined) raw.session_setup = input.session_setup;
   let profile;
   try {
     profile = parseProfile(raw, `profiles.${input.name}`);
