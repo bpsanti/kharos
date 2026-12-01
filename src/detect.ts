@@ -153,8 +153,9 @@ export function detectAccounts(env: NodeJS.ProcessEnv, deps: DetectDeps = {}): D
       accounts.push({ state: 'declared', folder: at?.folder ?? already.folder, also: folders.filter((f) => f !== at).map((f) => f.folder), auth, name: already.name });
       continue;
     }
-    const withFiles = folders.find((f) => fs.existsSync(resolvePaths(accountEnv(env, f.dir)).config));
-    const chosen = folders.find((f) => f.dir === null) ?? withFiles ?? (folders[0] as FoundFolder);
+    const candidates = folders.some((f) => !f.folder.includes(',')) ? folders.filter((f) => !f.folder.includes(',')) : folders;
+    const withFiles = candidates.find((f) => fs.existsSync(resolvePaths(accountEnv(env, f.dir)).config));
+    const chosen = candidates.find((f) => f.dir === null) ?? withFiles ?? (candidates[0] as FoundFolder);
     const name = suggestName(auth, taken);
     taken.add(name);
     accounts.push({ state: 'new', folder: chosen.folder, also: folders.filter((f) => f !== chosen).map((f) => f.folder), auth, name });
@@ -189,7 +190,7 @@ export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
     return lines.join('\n');
   }
   if (fresh.length === 0) {
-    lines.push('No new account to declare.', 'next: none');
+    lines.push(d.entries.some((e) => e.state === 'new') ? 'No new account can be declared with --declare: declare the ones above with kharos accounts add, as shown.' : 'No new account to declare.', 'next: none');
     return lines.join('\n');
   }
   lines.push(

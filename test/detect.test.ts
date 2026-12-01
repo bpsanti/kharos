@@ -226,6 +226,26 @@ test('detect: the printed --declare line declares a folder with a space as it is
   assert.equal(loadDeclared(h.env).accounts.length, 1);
 });
 
+test('detect: an account with a comma folder is offered under its other folder, and one with only comma folders is not offered to --declare', async () => {
+  const h = home();
+  folder(h, 'a,work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
+  const plain = folder(h, 'b-work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
+  const r = await h.run(['accounts', 'detect']);
+  assert.equal(r.value, 0, r.stderr);
+  assert.match(r.stdout, /new account acme: .*; folder ~\/b-work; also logged in: ~\/a,work\n/);
+  assert.match(r.stdout, /--declare 'acme=.*\/b-work'\nnext: ask-accounts\n$/);
+  assert.equal((await h.run(['accounts', 'detect', '--declare', `acme=${plain}`])).value, 0);
+  assert.deepEqual(loadDeclared(h.env).accounts.map((a) => [a.name, a.folder]), [['acme', plain]]);
+
+  const only = home();
+  folder(only, 'c,side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
+  const o = await only.run(['accounts', 'detect']);
+  assert.equal(o.value, 0, o.stderr);
+  assert.match(o.stdout, /new account side: .*declare it with kharos accounts add side '.*\/c,side'\n/);
+  assert.match(o.stdout, /No new account can be declared with --declare: declare the ones above with kharos accounts add, as shown\.\nnext: none\n$/);
+  assert.doesNotMatch(o.stdout, /No new account to declare\./);
+});
+
 test('detect: with KHAROS_HOME set, accounts are shown and none is declared', async () => {
   const h = home();
   folder(h, '.claude-work', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
