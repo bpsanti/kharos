@@ -103,6 +103,23 @@ Declare only accounts that are yours to use for this work: kharos sees a folder 
 
 Then run `/kharos:setup` once on each account, in a Claude Code of that account, since profiles and environments belong to one account.
 
+### Finding them
+
+At its end, `/kharos:setup` looks for the accounts of the machine and offers to declare the new ones; `kharos accounts detect` (or `/kharos:accounts detect`) shows the same list on its own.
+
+1. It looks only at the direct children of your home directory, never deeper, and keeps those that hold Claude Code's configuration (`.claude.json`; for `~/.claude`, also `~/.claude.json` beside it), whatever their name: `~/work-claude` counts, and an empty `~/.claude-old` does not.
+   It never runs `claude` in any other folder, because `claude auth status` creates a configuration in the folder it is asked about.
+2. It asks each of those folders who is logged in, with `claude auth status` under that folder's `CLAUDE_CONFIG_DIR`, and shows the email, the organization and the plan; `~/.claude` is asked with `CLAUDE_CONFIG_DIR` unset, as above.
+   The login comes only from that answer: kharos reads no token, no credential file, no keychain and no login out of `.claude.json`.
+3. Folders logged into the same account, the same organization and the same email, are one entry; the same email in another organization, or another email in the same organization, is another account.
+4. Each new account gets a suggested name: the organization's name, or for a personal account the part of the email before `@`, made to fit the name rules and to differ from every declared name.
+5. A folder with no login is shown as logged out, and one logged in with an API key or a cloud provider as not a claude.ai account; neither is declared.
+6. An account that is declared already, under any of its folders, is shown as declared and not offered again.
+
+Nothing is written until you confirm: setup asks which accounts to declare, under which names, and then runs `kharos accounts detect --declare <name>=<folder>,...` with only those.
+Each folder named must be one the detection found logged into a new claude.ai account; a name or a folder that is declared already refuses the whole list, so a declaration is never replaced.
+An account logged in under no folder of your home directory, or a folder elsewhere, is not found: declare it with its folder, `kharos accounts add <name> <folder>`, which works as before.
+
 ### Which account a launch goes to
 
 1. The one you name: `--account <name>` on `/kharos:run` (or `kharos prepare`), or its name in a request in plain words.

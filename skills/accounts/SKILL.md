@@ -1,7 +1,7 @@
 ---
-description: Show the Claude accounts declared on this machine with their weekly usage, declare or remove one, or pin a launch profile to one; kharos never picks an account by itself.
+description: Show the Claude accounts declared on this machine with their weekly usage, find the ones of the home directory, declare or remove one, or pin a launch profile to one; kharos never picks an account by itself.
 disable-model-invocation: true
-argument-hint: '[add <name> <folder> | remove <name> | pin <name> [--profile p] | unpin [--profile p]]'
+argument-hint: '[detect [--declare <name>=<folder>,...] | add <name> <folder> | remove <name> | pin <name> [--profile p] | unpin [--profile p]]'
 allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" accounts:*)
 ---
 
