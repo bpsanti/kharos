@@ -119,6 +119,7 @@ At its end, `/kharos:setup` looks for the accounts of the machine and offers to 
 7. While a declared folder cannot be checked (its `claude auth status` gives no answer, or it no longer holds a configuration), nothing new is offered, since an account that looks new may be that one; the output says which and how to check it, or `kharos accounts remove <name>`. A declared folder that answers that it is logged out holds nothing back.
 
 Nothing is written until you confirm: setup asks which accounts to declare, under which names, and then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
+`/kharos:setup` pre-approves only the listing: outside auto mode, Claude Code also asks for your permission before it runs the declaration.
 Each folder named must be one the detection found logged into a new claude.ai account; a name or a folder that is declared already refuses the whole list, so a declaration is never replaced.
 An account logged in under no folder of your home directory, or a folder elsewhere, is not found: declare it with its folder, `kharos accounts add <name> <folder>`, which works as before.
 

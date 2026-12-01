@@ -209,6 +209,21 @@ test('plugin: /kharos is the short form of every action, with the same instructi
   assert.match((await run(['nope'])).stdout, /there is no action "nope"/);
 });
 
+test('plugin: setup pre-approves listing the accounts, never declaring one', () => {
+  const skill = (dir: string) => frontmatter(fs.readFileSync(path.join(ROOT, 'skills', dir, 'SKILL.md'), 'utf8'))['allowed-tools'] ?? '';
+  // A rule that ends in :* covers every command it is the start of; any other covers only that command.
+  const covers = (command: string) =>
+    skill('setup').split(', ').some((rule) => {
+      const pattern = /^Bash\((.*)\)$/.exec(rule)?.[1] ?? '';
+      return pattern.endsWith(':*') ? command.startsWith(pattern.slice(0, -2)) : command === pattern;
+    });
+  const accounts = '/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" accounts';
+  assert.ok(covers(`${accounts} detect`), 'the listing runs without a prompt');
+  for (const write of ['detect --declare work=/home/me/.claude-work', "detect --declare 'work=/home/me/a b'", 'detect --declare=work=/home/me/w', 'add work /home/me/w', 'remove work']) {
+    assert.ok(!covers(`${accounts} ${write}`), `accounts ${write} asks the person`);
+  }
+});
+
 test('plugin: skills call commands the CLI knows, and the manifest matches the package', async () => {
   const sb = sandbox();
   for (const name of fs.readdirSync(path.join(ROOT, 'skills'))) {
