@@ -23,6 +23,7 @@ Rules for an agent:
   A launch that goes to another account than the one in use is fired with `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" fire <id>`, once, in place of the two RemoteTrigger calls; `prepare` says so.
   Never choose an account yourself: with none named, the profile's pin or the account in use decides, and the usage kharos shows is for the person.
   Never declare, remove or pin an account unless the person asks for exactly that.
+  `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" accounts detect` only lists the Claude Code folders of the home directory and who is logged in to each; declare from its list (`--declare`) only the accounts and names the person confirmed, and an account it cannot find needs its folder from the person (`accounts add`).
 - A session stays on the account that launched it: pass its id as kharos printed it (`k-0007`, `k-work-0007` or `work/k-0007`), and kharos uses that account for `wait`, `send`, `log` and `result`.
 - Never call RemoteTrigger `run` twice for the same launch; if an answer was lost, use `kharos resume <id>`.
 - When a `kharos:follow` report says to start the follower again, do it at once with the prompt it gives; show the rest of the report to the person.

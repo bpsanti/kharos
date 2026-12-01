@@ -11,6 +11,8 @@
 - The hooks after a call and at each turn end also deliver the queued events of the other declared accounts, so a session of another account reaches Slack through the webhook of the account you work in.
 - New command `kharos fire <id>`: it creates and runs, once, a launch prepared for another account than the one in use, through a headless Claude Code of that account in auto mode.
 - A launch and `/kharos:doctor` say which account an explicit `CLAUDE_CONFIG_DIR` means, and that `~/.claude` set explicitly is not the same as unset.
+- `/kharos:setup` finds the Claude Code folders among the direct children of your home directory, by what they hold rather than by their name, asks each who is logged in with `claude auth status`, merges folders logged into the same account, suggests a name for each new one, and declares only the accounts and names you confirm. A folder whose answer says logged out, or whose `claude auth status` gives no answer (could not be checked), is shown and not declared; while a declared folder cannot be checked, nothing new is offered; and a declaration is never replaced. `kharos accounts detect` shows the same list, and `kharos accounts detect --declare` takes one `<name>=<folder>` argument per account; `kharos accounts add` is unchanged.
+- The skills pre-approve only listing the accounts: outside auto mode, Claude Code asks before one is declared, removed or pinned.
 
 ### Messages that match what the code does
 
