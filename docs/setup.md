@@ -14,10 +14,32 @@ It shows one list of everything a launch needs, in the order each step depends o
 4. Cloud environment: picked by name from the environments of your account; when the launch branch has no `.kharos/environment.json`, setup offers to draft it and open a pull request with it ([drafting it from setup](#drafting-it-from-setup)).
 5. Commit identity: how commits are authored (see below).
 6. Permission prompts: two modes, each with what it does and its trade-off; you pick one, once.
+   `unblock-all` comes first, as the recommended mode, whenever it is available: it is the one that makes kharos easiest to use. The label changes only the order: unblock all stays opt-in and off until you pick it and confirm it, and a profile with no answer still reads as `as-is`.
    `as-is` leaves the rules as they are: before each launch kharos lists the prompts the session is likely to hit, and tells you when one waits.
    `unblock-all` frees every prompt kharos can free for the account with one confirmation: the unblock preset on a side branch of each launch, and the account's sessions in auto mode (see [permissions.md](permissions.md#unblock-all)); it is marked unavailable, with why, when this account or organization rules it out.
    Picking it is that confirmation: setup shows the full list of what unblock all frees before it asks, and when you pick that mode it turns all of it on itself, with no separate command for you to run.
 7. Profile: written only when the steps above are settled, as the default profile when it is the first one.
+
+### Recommended answers
+
+Each question setup asks puts first, labeled recommended, the answer that makes kharos easier to use, when one does.
+The label changes only the order and the wording: it never answers for you, never skips a question, and turns nothing on; without your answer, or without the token a confirmation needs, setup stays at that question and writes nothing.
+Every option keeps its whole explanation, what it does and what it costs.
+
+| Question | Recommended answer | Why |
+|---|---|---|
+| Create an initial commit | Yes | a cloud session cannot start from an empty repository; only your explicit yes writes it |
+| Cloud environment | the best fit for the repository, first | ranked by name and by the profiles of the repository |
+| Draft the environment declaration | Yes | it lets setup and each launch know what the sessions need; nothing leaves the machine before the next question |
+| Open a pull request with the drafted files | Yes | the declaration reaches the launch branch only through it; only your pick of yes opens it |
+| Whether the environment runs the setup script | the in-session setup, when it is offered | nothing to paste; yes and no say what the environment has, which only you know, so neither is recommended |
+| Permission mode | `unblock-all`, whenever it is available; otherwise `as-is` alone | it frees every prompt kharos can free; it is still turned on only with its one confirmation |
+| Confirm unblock all (the mode is picked already) | Yes | the same confirmation, with the whole text of what it frees |
+| Unblock all with the statement "this account has no organization settings" | none, and always after the other options | it is your statement, which kharos cannot check |
+| Sessions open at once | 10, as before | no number is easier: a higher cap only spends more usage at once |
+| Profiles of the shared files that are yours | none | only you know which ones you made |
+| Other Claude accounts to declare | none | only you know which accounts are yours |
+| `/kharos:permissions off` | none | you asked to take unblock all back |
 
 Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), with the question it asks anyway, or alone before the profile is written.
 It offers 10 (the default), 5 or 20, and any number can be named.
@@ -230,10 +252,12 @@ When the branch a profile launches from has no `.kharos/environment.json`, `/kha
 It offers this for a launch branch whose name has only letters, digits, `_`, `.`, `-` and `/`, which its commands pass as one word; for any other name, `/kharos:env-draft` in a checkout drafts the files.
 It asks two questions, and no more:
 
-1. Whether to draft it (the offer). On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
+1. Whether to draft it (the offer), with yes first, as the recommended answer. On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts both files there.
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
-2. Whether to open a pull request with them.
-   Setup shows both files whole in its message, with the result of `kharos env-check`, ends that message with the question, and waits for your yes to that message.
+2. Whether to open a pull request with them: a choice, with "Yes, open the pull request" first, as the recommended answer, then "Show the files whole first", then "No".
+   The preview of the yes option holds both files whole, then what the reading could not determine and the result of `kharos env-check`, so you see them when you choose, and the question names the folder the files are in.
+   Claude Code documents no height for that preview, and a preview cut short says how many lines it hides with no way to scroll, so kharos counts on it for at most 30 lines (an assumption): longer files, or a pick of "Show the files whole first", come whole in the last message of a turn first, and the choice comes after your answer.
+   Only a pick of yes is a yes: Other, a note, a change you ask for, a dismissed question, or an answer the question gave by itself when it timed out is not one, and a change is made, shown again and asked again.
    A file keeps its executable bit on the new branch; a declared setup script that is a link, not a regular file, gets no question until it is made one.
    On that one yes, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those two files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch.
    It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists: when a branch of an earlier draft has that name, the new one is `kharos/environment-<id>-2`, and so on.
@@ -271,10 +295,21 @@ In the cloud machine, the hook:
 
 | Trade-off | |
 |---|---|
-| Time | the script runs at every session start, without the platform's cache. Paste it once with `kharos env-guide --copy` when that gets slow: the hook then finds its stamp and runs nothing |
+| Time | the script runs at every session start, without the platform's cache. Paste it once with `kharos env-guide --copy` when that gets slow: the hook then finds its stamp and runs nothing (see the tip below) |
 | What it can do | it runs with no person asked and sees the variables of the environment, like any hook of the repository; turn it on for a repository whose scripts you trust |
 | Other hooks | Claude Code runs the hooks of one event at the same time, so a `SessionStart` hook of the repository does not wait for it |
 | Services | a service the script starts stays up in that session, but not in one that comes from the platform's cache: start it from a `SessionStart` hook of the repository |
+
+Tip, for faster session starts: paste the same script into the environment as well.
+When the drafted pull request is opened, and in `/kharos:doctor` while the in-session setup is on, kharos says so, with the script's path and these steps:
+
+1. `kharos env-guide --profile <name> --copy` copies the script with one line more, the stamp line above.
+2. On https://claude.ai/code, open the environment selector, then the settings of the environment (or create it there).
+3. Paste it under Setup script, and save.
+
+The platform caches what a setup script writes when it ends within about five minutes, and starts later sessions from that copy without running it ([Environment caching](https://code.claude.com/docs/en/cloud-environments#environment-caching)); the stamp is a file it writes, so it is in that copy, and the hook then runs nothing.
+The hook skips only when the stamp has the SHA-256 of the exact script on the launch branch: paste the copy `env-guide` gives, not the file itself, which leaves no stamp; a script that sets its own `EXIT` trap, or is not a shell script, leaves none either, and runs again in each session.
+It is a tip, not a step: nothing waits on it, setup asks nothing more, kharos never pastes it, and it is not shown once you confirmed in setup that the environment runs that same script.
 
 It is not available when the organization allows only managed hooks, or when your GitHub login cannot push to the repository.
 A launch it cannot set up (no `gh`, no declaration on that branch, a side branch that could not be made) goes on without it, and its `environment setup:` line says why.
@@ -306,7 +341,7 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 | `claude access` | the service answered `repo_access_denied` | see below |
 | `environment` | warning, when the environment was not confirmed for the repository and either the repository ships `tools/cloud/bootstrap.sh` while the environment was only picked by name or used on other repositories, or the account has routines, none use it, and it was not picked by name; or when the setup script changed on the profile's revision since you confirmed ("the setup script changed on <revision>; paste it again"). With no routine yet, information only | `/kharos:setup`, which picks it by name and asks about the setup script; for a changed script, `kharos env-guide --profile <name> --copy`, paste it into the environment, and confirm it with `/kharos:setup` |
 | `environment needs` | what `.kharos/environment.json` declares and what of it is still manual; a warning when you have not confirmed that the environment has the manual part (or it changed since), when the file cannot be used, or when it declares a script that is not on the branch | set it on https://claude.ai/code and confirm it with `/kharos:setup`; a broken file or a missing script is fixed on the branch |
-| `in-session setup` | `session_setup` is on, but the branch declares no script, or the organization allows only managed hooks (warning); with the pull request setup opened, it names it | merge the pull request setup opened, or declare one (`/kharos:setup` or `/kharos:env-draft`), paste the script instead, or turn it off |
+| `in-session setup` | `session_setup` is on, but the branch declares no script, or the organization allows only managed hooks (warning); with the pull request setup opened, it names it. While it runs a declared script, the tip to paste that script into the environment too (information), unless you confirmed the environment runs that same script | merge the pull request setup opened, or declare one (`/kharos:setup` or `/kharos:env-draft`), paste the script instead, or turn it off |
 | `account files` | profiles or sessions of this account still sit in the files every account shared (warning) | `/kharos:setup` once on this account |
 | `profile <name>` | the profile was set up on another Claude account (information, or a failure when named with `--profile`) | `/kharos:setup` on this account |
 | `commits` | (information) how cloud commits are authored | see [Commit identity](#commit-identity) |

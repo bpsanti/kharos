@@ -2,7 +2,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStatus } from './account.ts';
-import { SETUP_SCRIPT_PATH } from './environment.ts';
+import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
+import { pasteTip } from './setup-hook.ts';
 import { liveDraft, whenLaunchesUse } from './env-pr.ts';
 import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
@@ -381,6 +382,12 @@ function checkEnvironment(
     } else add('ok', `${name}: environment needs`, `${declared}; ${manual.length ? `${by} (you confirmed that ${env} has ${manual.length === 1 ? 'it' : 'them'})` : 'nothing to set by hand'}`);
     if (p.session_setup && scriptPath === null) add('warn', `${name}: in-session setup`, `session_setup is on, but ${DECLARATION_PATH} of ${slug}@${p.revision} declares no setup script, so there is nothing to run`, ['/kharos:env-draft drafts the script, or set session_setup to false in the profile.']);
     else if (p.session_setup && noHooks) add('warn', `${name}: in-session setup`, "session_setup is on, but the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook", ['Paste the script once instead: /kharos:setup walks you through it.']);
+    else if (inSession && scriptPath !== null) {
+      // A tip, not a warning: nothing waits on it. Not shown when the environment is known to run this same script.
+      const found = read();
+      const runsIt = found.status === 'found' && confirmed?.environment === p.environment && confirmed.script_sha256 === scriptDigest(found.text);
+      if (found.status === 'found' && !runsIt) add('info', `${name}: in-session setup`, pasteTip(scriptPath, `kharos env-guide --profile ${name} --copy`, env));
+    }
   } else if (needs.status === 'invalid') {
     add('warn', `${name}: environment needs`, `${DECLARATION_PATH} of ${slug}@${p.revision}: ${needs.error}`, ['Fix the file on that branch; `kharos env-check` checks it in a checkout.']);
   } else if (p.session_setup && needs.status === 'none') {

@@ -10,6 +10,10 @@
 
 **Your agents, on the other shore.**
 
+**Orchestrate your cloud sessions from your own machine.**
+
+kharos is not an orchestrator: it gives the one you already use (you, a Claude Code session, or a script) what Claude Code on the web lacks, a way to launch many cloud sessions, follow each one, message it mid-run, and hear back when it needs you or is done.
+
 `kharos` is a plugin for Claude Code.
 It launches cloud sessions of Claude Code (claude.ai/code) from any Claude Code session, follows their progress, sends them messages mid-run, and tells you when one needs you, is stuck, or is done.
 You drive a cloud session much like a local background subagent: launch it, keep working, and its follower reports back when the session asks something, waits on a permission prompt, or ends.
@@ -133,10 +137,12 @@ On a public repository, the pull request a cloud session opens can publish the s
 
 | Question | What it decides | If unsure |
 |---|---|---|
-| Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | Yes, if you want that |
+| Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | Yes, the recommended one |
 | Cloud environment | Only when the account has more than one: the environment the sessions run in, picked by name | The recommended one |
-| Permission mode | `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page. `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode ([docs/permissions.md](docs/permissions.md#unblock-all)) | `as-is`, the recommended one |
+| Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([docs/permissions.md](docs/permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it is available; it stays off until you pick and confirm it |
 | Sessions open at once | A cap of kharos's own (`watch.max_open`), asked once per account | 10, the default |
+
+Each question puts first, labeled recommended, the answer that makes kharos easier to use, when one does; the label never answers for you, and nothing is turned on until you pick it ([recommended answers](docs/setup.md#recommended-answers)).
 
 Two more questions come up only for a repository that ships a setup script or [declares what it needs](#declaring-the-environment), and for profiles of an earlier kharos: see [docs/setup.md](docs/setup.md).
 
@@ -234,6 +240,7 @@ A repository can say what its cloud environment needs in `.kharos/environment.js
 `/kharos:env-draft` drafts that file and the script from the repository's build files, CI and dev scripts, for you to review and commit.
 When the launch branch has none, `/kharos:setup` offers to draft both, shows them, and on one yes after that opens a pull request with them and turns the in-session setup on ([docs/setup.md](docs/setup.md#drafting-it-from-setup)).
 With it, `/kharos:setup` says exactly what is left to you, and offers the in-session setup: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
+For faster session starts, it is recommended to also paste that same script, as `kharos env-guide --profile <name> --copy` gives it, as the setup script of the environment on claude.ai/code: the platform caches what it writes, so later sessions do not run it again, and the hook skips it because the environment ran that same script ([the tip](docs/setup.md#the-in-session-setup)).
 The cost is that the script then runs at every session start, without the platform's cache; paste it once when that gets slow, and the hook finds that it ran and does nothing.
 Network access other than Limited and the values of variables exist only on https://claude.ai/code, so those stay yours to set ([docs/setup.md](docs/setup.md#declaring-what-the-environment-needs)).
 

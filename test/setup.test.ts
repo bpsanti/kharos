@@ -93,8 +93,8 @@ test('setup: one list up front, then each step in order, and the profile only on
   r = runSetup(sb.paths, input(sb, { environment: 'Demo' }), deps());
   assert.equal(r.next.kind, 'ask-permissions');
   if (r.next.kind === 'ask-permissions') {
-    assert.deepEqual(r.next.options.map((o) => o.id), ['as-is', 'unblock-all']);
-    assert.deepEqual(r.next.offer, ['as-is', 'unblock-all'], 'as-is, the recommended mode, comes first');
+    assert.deepEqual(r.next.options.map((o) => o.id), ['unblock-all', 'as-is']);
+    assert.deepEqual(r.next.offer, ['unblock-all', 'as-is'], 'unblock all, the recommended mode, comes first');
     assert.match(r.next.options.find((o) => o.id === 'unblock-all')?.note ?? '', /here it leaves out: the unblock preset, .*no copy/);
   }
   assert.match(formatSetup(r), /trade-off: /);
@@ -172,7 +172,7 @@ test('setup: the parts of unblock all the organization rules out are named, and 
   if (r.next.kind === 'ask-permissions') {
     assert.equal(r.next.options.find((o) => o.id === 'unblock-all')?.unavailable, null, 'auto mode for the account is still possible');
     assert.match(r.next.options.find((o) => o.id === 'unblock-all')?.note ?? '', /automatic unblock: .*disableBypassPermissionsMode/);
-    assert.deepEqual(r.next.offer, ['as-is', 'unblock-all']);
+    assert.deepEqual(r.next.offer, ['unblock-all', 'as-is']);
   }
   for (const gone of ['standard', 'hook', 'standard+hook', 'auto-preflight', 'unblock']) {
     assert.throws(() => runSetup(sb.paths, input(sb, { environment: 'demo', permissions: gone }), deps({ managedPolicy: () => strict })), /--permissions must be one of as-is, unblock-all/, gone);
@@ -182,7 +182,7 @@ test('setup: the parts of unblock all the organization rules out are named, and 
   const h = runSetup(sb.paths, input(sb, { environment: 'demo' }), deps({ managedPolicy: () => hooksOnly }));
   if (h.next.kind === 'ask-permissions') {
     assert.match(h.next.options.find((o) => o.id === 'unblock-all')?.note ?? '', /allowManagedHooksOnly/);
-    assert.deepEqual(h.next.offer, ['as-is', 'unblock-all']);
+    assert.deepEqual(h.next.offer, ['unblock-all', 'as-is']);
   } else assert.fail(`expected the permission question, got ${h.next.kind}`);
 });
 
@@ -291,6 +291,8 @@ test('setup: asks once which shared profiles are this account\'s, before anythin
   fs.writeFileSync(shared!.config, JSON.stringify({ version: 1, profiles: { old: { repo: 'example/old', environment: 'env_01OLD' } } }));
   const r = runSetup(paths, { ...input(sb), env, shared, permissions: 'as-is', environment: 'demo' }, deps());
   assert.deepEqual(r.next, { kind: 'ask-adopt', profiles: ['old'] });
+  assert.match(formatSetup(r), /Which ones you made on this account is yours to say: no answer is the recommended one\./);
+  assert.doesNotMatch(formatSetup(r), /\(recommended\)\n|old \(recommended\)/, 'no profile is recommended: only the person knows');
   assert.equal(r.steps[0]?.state, 'choose');
   assert.equal(fs.existsSync(paths.config), false);
   const doc = formatChecks(runDoctor(paths, { now: T0, env, shared }, deps()));
@@ -552,6 +554,7 @@ test('setup: with no copy of the managed settings, unblock all offers the statem
   if (r.next.kind !== 'ask-permissions' || !r.next.unblockAll?.noOrgSettings) return assert.fail('unblock all offers the statement while there is no copy');
   const statement = r.next.unblockAll.noOrgSettings;
   assert.match(formatSetup(r), new RegExp(`then step 3 runs with --permissions unblock-all --no-org-settings --unblock-expect ${statement}`));
+  assert.match(formatSetup(r), /is an option of its own \(token [0-9a-f]+\), with the same text as its preview, after the other options and never the recommended one, since kharos cannot check that statement/);
   assert.match(r.next.unblockAll.text, /Check first: open an interactive Claude Code session with this account/);
   assert.throws(() => ask({ permissions: 'as-is', noOrgSettings: true }), /--no-org-settings goes with --permissions unblock-all/);
 
@@ -565,4 +568,72 @@ test('setup: with no copy of the managed settings, unblock all offers the statem
   // A copy that appears on this machine later refuses the statement: kharos reads the copy instead.
   const found: ManagedPolicy = { status: 'found', file: absent.file, ask: [], deny: [], bypassDisabled: false, managedHooksOnly: false };
   assert.throws(() => runSetup(sb.paths, { ...unanswered, env, environment: 'demo', permissions: 'unblock-all', noOrgSettings: true }, deps({ managedPolicy: () => found })), /there is one at .*, which kharos reads instead/);
+});
+
+test('setup: the permission question puts unblock all first, as the recommended mode, and still needs an answer and its token', () => {
+  const sb = sandbox();
+  const conf = path.join(sb.dir, 'claude-config');
+  fs.mkdirSync(conf);
+  const settingsFile = path.join(conf, 'settings.json');
+  const before = JSON.stringify({ permissions: { defaultMode: 'acceptEdits' } }, null, 2) + '\n';
+  fs.writeFileSync(settingsFile, before);
+  const env = { ...sb.env, CLAUDE_CONFIG_DIR: conf };
+  const policy: ManagedPolicy = { status: 'found', file: path.join(conf, 'remote-settings.json'), ask: ['Bash(psql:*)'], deny: [], bypassDisabled: false, managedHooksOnly: false };
+  const ask = (over: Partial<SetupInput> = {}) => runSetup(sb.paths, { ...input(sb), env, environment: 'demo', ...over }, deps({ managedPolicy: () => policy }));
+
+  const r = ask();
+  if (r.next.kind !== 'ask-permissions' || !r.next.unblockAll) return assert.fail('the permission question, with what unblock all frees');
+  assert.deepEqual(r.next.offer, ['unblock-all', 'as-is']);
+  const text = formatSetup(r);
+  const modes = text.split('Permission modes (each with what it does and its trade-off), the recommended one first:\n')[1]?.split('\n') ?? [];
+  assert.match(modes[0] ?? '', /^ {2}unblock-all: Unblock all \(opt-in, for the whole account\) \(recommended\)$/, 'unblock all is listed first, labeled recommended');
+  assert.match(modes[1] ?? '', /^ {6}does: one confirmation frees every prompt kharos can free/, 'its does line stays');
+  assert.match(modes[2] ?? '', /^ {6}trade-off: /, 'its trade-off line stays');
+  assert.ok(modes.some((l) => /^ {2}as-is: Leave the rules as they are$/.test(l)), 'as-is is still offered, without the label');
+  assert.equal(text.match(/\(recommended\)/g)?.length, 1, 'one recommended mode');
+  assert.match(text, /To offer in the question, recommended first: unblock-all, as-is\./);
+  assert.ok(text.includes(r.next.unblockAll.text), 'the whole text of what unblock all frees is still shown');
+
+  // The label answers nothing: no profile, no change of the account's settings, until the person picks and confirms.
+  assert.deepEqual(loadConfig(sb.paths).config.profiles, {});
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), before);
+  const picked = ask({ permissions: 'unblock-all' });
+  assert.equal(picked.next.kind, 'ask-permissions', 'picked without its token: asked again');
+  assert.match(formatSetup(picked), /and the question itself, with its yes \(recommended\) first:/);
+  assert.deepEqual(loadConfig(sb.paths).config.profiles, {});
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), before, 'nothing turned on without the token');
+  // As-is stays a plain answer, and the stored default of a profile with no mode is unchanged.
+  assert.equal(ask({ permissions: 'as-is' }).next.kind, 'ready');
+  assert.equal(loadConfig(sb.paths).config.profiles.demo?.permissions, 'as-is');
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), before);
+  assert.equal(loadConfig(sb.paths).config.permission_hook, false, 'unblock all stays off');
+});
+
+test('setup: with unblock all in place, as-is is the only mode offered, and labeled recommended', () => {
+  const sb = sandbox();
+  const conf = path.join(sb.dir, 'claude-config');
+  fs.mkdirSync(conf);
+  fs.writeFileSync(path.join(conf, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'acceptEdits' } }) + '\n');
+  const env = { ...sb.env, CLAUDE_CONFIG_DIR: conf };
+  const policy: ManagedPolicy = { status: 'found', file: path.join(conf, 'remote-settings.json'), ask: [], deny: [], bypassDisabled: false, managedHooksOnly: false };
+  const on = preview(sb.paths, env, 'on', policy);
+  applyUnblockAll(sb.paths, env, 'on', on.token ?? undefined, T0, policy);
+  const r = runSetup(sb.paths, { ...input(sb), env, environment: 'demo' }, deps({ managedPolicy: () => policy }));
+  if (r.next.kind !== 'ask-permissions') return assert.fail(r.next.kind);
+  assert.deepEqual(r.next.offer, ['as-is']);
+  const text = formatSetup(r);
+  assert.match(text, /^ {2}as-is: Leave the rules as they are \(recommended\)$/m);
+  assert.match(text, /^ {2}unblock-all: Unblock all \(opt-in, for the whole account\) \[not available: already in place\]$/m);
+});
+
+test('setup: the initial commit question puts yes first, as the recommended answer, and writes nothing without it', () => {
+  const sb = sandbox();
+  const one = parseScheduleView('Available environments:\n- Default (id: env_01DEFAULT, kind: anthropic_cloud)');
+  const r = runSetup(sb.paths, input(sb, { view: one, permissions: 'as-is' }), deps({ heads: () => HEADS_EMPTY }));
+  assert.equal(r.next.kind, 'ask-initial-commit');
+  const text = formatSetup(r);
+  assert.match(text, /Create an initial commit with a README\.md in example\/demo\? .*Offer Yes \(recommended\) first, then No\./);
+  assert.match(text, /Only an explicit yes writes it: yes runs kharos repo-init example\/demo; no stops setup here\./);
+  assert.match(text, /next: ask-initial-commit$/);
+  assert.equal(loadConfig(sb.paths).exists, false);
 });

@@ -9,7 +9,7 @@ import { CommandError } from '../src/commands.ts';
 import { loadConfig } from '../src/config.ts';
 import { DECLARATION_PATH } from '../src/declaration.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
-import { draftFolder, offerToken, openDraft, prepareDraft, readDraft, showDraft, type Clone } from '../src/env-pr.ts';
+import { draftFolder, offerToken, openDraft, prepareDraft, previewLines, PREVIEW_LINES, readDraft, showDraft, type Clone } from '../src/env-pr.ts';
 import { ghForge, openPullRequest, pullRequestRestReader, type Gh, type GhResult, type PullRequestReader, type PullRequestState } from '../src/forge.ts';
 import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
@@ -106,7 +106,7 @@ function prepare(paths: Paths, opts: Parameters<typeof prepareDraft>[1], clone: 
   return prepareDraft(paths, opts, clone, read);
 }
 
-function show(paths: Paths, opts: Parameters<typeof showDraft>[1], gh: Gh = fakeGh().gh): { ok: boolean; text: string } {
+function show(paths: Paths, opts: Parameters<typeof showDraft>[1], gh: Gh = fakeGh().gh): ReturnType<typeof showDraft> {
   return showDraft(paths, opts, gh);
 }
 
@@ -155,6 +155,8 @@ test('env draft: a launch branch with no declaration gets the offer, with the co
   assert.match(text, /Draft it now\? kharos copies main into a folder of its own \(your checkout is not touched\)/);
   assert.equal(tokenAfter(text, 'Yes runs: kharos env-draft prepare --repo example/demo --revision main'), offerToken('example/demo', 'main'));
   assert.match(text, /No: run step 3 again with --env-draft off\./);
+  const rec = text.indexOf('Offer Yes (recommended) first, then No');
+  assert.ok(rec > 0 && rec < text.indexOf('Yes runs:'), 'yes is the recommended answer, said before the command it runs');
   assert.match(text, /next: ask-env-draft$/);
   assert.equal(loadConfig(sb.paths).exists, false, 'no profile before the answer');
   assert.equal(fs.existsSync(sb.paths.drafts), false, 'no copy before the yes');
@@ -222,10 +224,17 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     assert.equal(shown.ok, true, shown.text);
     assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files are shown whole');
     assert.match(shown.text, /result: ready to review and commit/);
-    assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? It makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
+    assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? Yes \(recommended\) makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
     assert.match(shown.text, /next: ask-env-pr$/);
-    const told = shown.text.indexOf('Ask it in the last message of your turn, with each file above');
-    assert.ok(told > shown.text.indexOf(SCRIPT.trim()) && told < shown.text.indexOf('Yes runs:'), 'show says, before the yes, that the files go in the last message of the turn: a command output is folded on screen');
+    // A choice, yes first and recommended, with the files whole where the person sees them when choosing.
+    const told = shown.text.indexOf('Ask it as one AskUserQuestion choice, single-select, with these options in this order: "Yes, open the pull request" (recommended), "Show the files whole first", "No".');
+    assert.ok(told > shown.text.indexOf(SCRIPT.trim()) && told < shown.text.indexOf('Yes runs:'), 'show says how to ask, after the files and before the command of the yes');
+    assert.match(shown.text, /The preview of the yes option holds each file above, whole and unchanged, under its name, in a code block with a fence longer than any in the file, then the Could not determine lines of the reading and the result: line; the question names the folder the files are in, \S+, and says that a preview cut short/);
+    assert.ok(shown.text.includes(`names the folder the files are in, ${dir},`), 'the folder the person can open');
+    assert.equal(shown.previewLines, previewLines(shown.files ?? []));
+    assert.ok((shown.previewLines ?? 0) <= PREVIEW_LINES);
+    assert.match(shown.text, new RegExp(`The files take ${shown.previewLines} lines of the preview, within the ${PREVIEW_LINES} kharos counts on it showing whole \\(an assumption: Claude Code documents no preview height\\)\\.`));
+    assert.match(shown.text, /Only a pick of the yes option is a yes\. Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not/);
     opened = openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
   } finally {
     process.chdir(cwd);
@@ -251,6 +260,10 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
   assert.match(opened, new RegExp(`Opened ${PR}: the branch kharos/environment-[0-9a-f]{8} into main of example/demo`));
   assert.match(opened, /Launches use the declaration once kharos\/environment-[0-9a-f]{8} is the launch revision \(--revision kharos\/environment-[0-9a-f]{8}\), or main once .* is merged\./);
   assert.equal(fs.existsSync(draftFolder(sb.paths, 'example/demo', 'main')), false, 'the copy is gone once the pull request holds the files');
+  // The tip: paste the same script into the environment, for faster starts; a tip, not a step.
+  assert.match(opened, /^tip, for faster session starts: paste the same script, tools\/cloud\/bootstrap\.sh, as the setup script of the environment the profile launches in on claude\.ai\/code\./m);
+  assert.match(opened, /1\. run kharos env-guide --repo example\/demo --revision kharos\/environment-[0-9a-f]{8} --copy \(the same script as on main once the pull request is merged\), which copies tools\/cloud\/bootstrap\.sh/);
+  assert.match(opened, /kharos never pastes it, and nothing waits on it\.\nNext: run step 3 of setup again with the same flags/);
 
   // Setup then turns the in-session setup on for the profile, and says when launches use the declaration.
   const r = runSetup(sb.paths, input(sb), deps());
@@ -546,4 +559,20 @@ test('env draft: setup offers a draft only for a branch name its commands pass a
     assert.notEqual(r.next.kind, 'ask-env-draft', revision);
     assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision, expect: offerToken('example/demo', revision), now: T0 }, cloneOf({})), /--revision/);
   }
+});
+
+test('env draft: files longer than the preview is counted on to show go whole in the last message of a turn first, and the choice comes next', () => {
+  const sb = sandbox();
+  const long = `#!/bin/bash\nset -euo pipefail\n${Array.from({ length: PREVIEW_LINES }, (_, i) => `echo step ${i}`).join('\n')}\n`;
+  const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
+  prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, []), readerOf());
+  draft(sb, { [DECLARATION_PATH]: DECLARATION, 'tools/cloud/bootstrap.sh': long });
+  const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
+  assert.equal(shown.ok, true, shown.text);
+  assert.ok((shown.previewLines ?? 0) > PREVIEW_LINES);
+  assert.ok(shown.text.includes(long.trim()), 'the file is still shown whole');
+  assert.match(shown.text, new RegExp(`The files take ${shown.previewLines} lines of the preview, more than the ${PREVIEW_LINES} kharos counts on it showing whole, so show them first: end this turn with one message that holds each file, whole`));
+  assert.match(shown.text, /Ask it as one AskUserQuestion choice/, 'the choice still comes, in the next turn');
+  assert.match(shown.text, /next: ask-env-pr$/);
+  assert.equal(previewLines([{ path: 'a', content: 'x\ny\n', mode: '100644' }]), 5, 'name, two fences and two lines');
 });

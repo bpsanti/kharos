@@ -83,3 +83,25 @@ export function stampedScript(text: string): string {
   if (shebang && !/\b(?:ba|da|k|z)?sh\b/.test(shebang)) return text;
   return `${shebang}${line}\n${text.slice(shebang.length)}`;
 }
+
+/**
+ * The tip, for a declared setup script that the in-session setup runs: paste the same script into the
+ * environment too, so the platform caches what it writes and the hook skips it. It is a tip, never a step: nothing
+ * waits on it, and kharos never pastes it. What is true of it: the platform snapshots the disk after a setup script
+ * that ends within about five minutes and starts later sessions from that snapshot (documented on
+ * code.claude.com/docs/en/cloud-environments, "Environment caching"); the hook skips only when it finds the stamp
+ * named after the SHA-256 of the exact script on the launch branch, which only the copy `kharos env-guide --copy`
+ * gives leaves, through its extra trap line (`stampedScript`).
+ */
+export function pasteTip(scriptPath: string, guide: string, environment: string): string {
+  return (
+    `tip, for faster session starts: paste the same script, ${scriptPath}, as the setup script of ${environment} on claude.ai/code. ` +
+    'The platform caches what a setup script writes when it ends within about five minutes, so later sessions start from that copy without running it, ' +
+    'and the in-session setup then skips it, since the environment ran that same script. ' +
+    `Steps: 1. run ${guide}, which copies ${scriptPath} with one line more that leaves a stamp of that exact version; ` +
+    `2. on https://claude.ai/code open the environment selector, then the settings of ${environment} (or create the environment there); ` +
+    '3. paste it under Setup script and save. ' +
+    'Paste that copy, not the file itself: without its line the hook cannot tell the environment ran it, and runs it again; so does a script that sets its own EXIT trap or is not a shell script. ' +
+    'Only that screen sets it: kharos never pastes it, and nothing waits on it.'
+  );
+}

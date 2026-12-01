@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Recommended answers in setup
+
+- Every question of `/kharos:setup` puts first, labeled recommended, the answer that makes kharos easier to use, when one does: unblock all in the permission question whenever it is available (it was `as-is` before), yes to the initial commit, to drafting the environment declaration and to its pull request, the in-session setup when it is offered, and yes to the confirmation of unblock all in `/kharos:permissions`. The label changes only the order and the wording: it never answers for you or skips a question, unblock all stays opt-in and off until you pick it and confirm it with its token, and a profile with no answer still reads as `as-is`. Questions whose answer only you know (which profiles or accounts are yours, what an environment has) and the statement that an account has no organization settings get no recommendation. See [docs/setup.md](docs/setup.md#recommended-answers).
+- The second question of the drafted declaration, whether to open its pull request, is a choice again, with yes first, instead of a typed yes or no. The preview of the yes option holds both files whole, what the reading could not determine and the result of `kharos env-check`, and the question names the folder of the files. Files longer than the 30 lines kharos counts on a preview to show, or a pick of "Show the files whole first", come whole in the last message of a turn before the choice. Only a pick of yes is a yes, and the token check is unchanged.
+- A tip, for faster session starts: when the drafted pull request opens with a setup script, and in `/kharos:doctor` while the in-session setup runs one, kharos recommends pasting that same script, as `kharos env-guide --copy` gives it, as the setup script of the environment on claude.ai/code, with the steps and the script's path. The platform caches what it writes, and the in-session setup skips a script the environment ran. Nothing waits on it, and it is not shown once you confirmed that the environment runs that same script.
+- The README opens with what kharos is for: orchestrating your cloud sessions from your own machine.
+
 ### The cloud environment a repository declares
 
 - A repository can declare what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value. `/kharos:setup`, `/kharos:doctor` and `kharos env-guide` read it instead of guessing from documents, and say what is still manual on claude.ai/code. Without the file, everything is as before.

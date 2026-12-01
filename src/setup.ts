@@ -233,9 +233,14 @@ export function rankEnvironments(envs: Environment[], slug: string, config: Conf
   return envs.map((e, i) => ({ e, i })).sort((a, b) => score(a.e) - score(b.e) || a.i - b.i).map((x) => x.e);
 }
 
-/** The permission modes, unblock all marked unavailable with the reason when this account or organization rules it out. */
+/**
+ * The permission modes, unblock all first: it is the recommended one, the answer that makes kharos easier to use,
+ * whenever it is available. It is marked unavailable with the reason when this account or organization rules it out.
+ * The order is only how the question presents them: nothing is picked or turned on until the person answers.
+ */
 export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSettings = false): PermissionOption[] {
   return [
+    unblockAllOption(unblockAll, noOrgSettings),
     {
       id: 'as-is',
       title: 'Leave the rules as they are',
@@ -243,7 +248,6 @@ export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSetti
       tradeoff: 'a session stops at every ask rule and after repeated classifier blocks, until you answer on its page',
       unavailable: null,
     },
-    unblockAllOption(unblockAll, noOrgSettings),
   ];
 }
 
@@ -280,7 +284,7 @@ function permissionAction(choice: PermissionChoice, unblockAllOn: boolean): stri
   return choice === 'unblock-all' && !unblockAllOn ? UNBLOCK_ALL_SKILL : null;
 }
 
-/** The modes to offer in the one question, as-is (recommended) first. */
+/** The modes to offer in the one question, the recommended one first: unblock all whenever it is available, otherwise as-is alone. */
 function offer(options: PermissionOption[]): PermissionChoice[] {
   return options.filter((o) => o.unavailable === null).map((o) => o.id);
 }
@@ -670,10 +674,16 @@ export function formatSetup(r: SetupResult): string {
   if (n.kind === 'ask-environment-ready') {
     const manual = n.manual.length ? `have ${n.manual.join('; ')}` : '';
     const no = n.script ? 'no runs kharos env-guide to paste it' : 'no runs kharos env-guide, which prints what goes where';
+    const offered = !!n.session && !n.session.unavailable;
     lines.push('', `Does "${n.environment}" ${[...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ')}? Yes records it; ${no}.`);
-    if (n.session && !n.session.unavailable) {
+    lines.push(
+      offered
+        ? 'Offer the in-session setup first, as the recommended option: it needs nothing pasted; then yes and no, which say what the environment has, which only you know.'
+        : 'Yes and no say what the environment has, which only you know, so neither is the recommended one.',
+    );
+    if (offered) {
       lines.push(
-        'Or the in-session setup, an option of its own (--session-setup on), with nothing to paste:',
+        'The in-session setup (recommended), an option of its own (--session-setup on), with nothing to paste:',
         `      does: ${SESSION_SETUP_DOES}`,
         `      trade-off: ${SESSION_SETUP_COST}`,
         ...(n.manual.length ? [`      still yours to set on claude.ai/code, with either: ${n.manual.join('; ')}`] : []),
@@ -684,19 +694,29 @@ export function formatSetup(r: SetupResult): string {
       '',
       `Draft the environment declaration (first of two questions; the second asks whether to open the pull request, once you saw the files): ${n.question}`,
       ...(n.session ? [`With it, ${n.session}.`] : []),
+      `Offer Yes (recommended) first, then No: a drafted declaration is what lets setup and each launch know what the sessions need; nothing leaves this machine before the second question.`,
       `Yes runs: ${n.command}`,
       'No: run step 3 again with --env-draft off.',
     );
   } else if (n.kind === 'env-assist') {
     lines.push('', n.action);
   } else if (n.kind === 'ask-adopt') {
-    lines.push('', 'Profiles of unknown account in the shared files:', ...n.profiles.map((p) => `  ${p}`));
+    lines.push('', 'Profiles of unknown account in the shared files:', ...n.profiles.map((p) => `  ${p}`), 'Which ones you made on this account is yours to say: no answer is the recommended one.');
+  } else if (n.kind === 'ask-initial-commit') {
+    lines.push(
+      '',
+      `Create an initial commit with a README.md in ${r.repo}? A cloud session cannot start from an empty repository. Offer Yes (recommended) first, then No.`,
+      `Only an explicit yes writes it: yes runs kharos repo-init ${r.repo}; no stops setup here.`,
+    );
   } else if (n.kind === 'ask-environment') {
     lines.push('', `Environments, best fit first${n.problem ? ` (${n.problem})` : ''}:`, ...n.options.map((o) => `  "${o.name}"${o.recommended ? ' (recommended)' : ''}`));
   } else if (n.kind === 'ask-permissions') {
-    lines.push('', 'Permission modes (each with what it does and its trade-off):');
-    for (const o of n.options) {
-      lines.push(`  ${o.id}: ${o.title}${o.unavailable ? ` [not available: ${o.unavailable}]` : ''}`);
+    lines.push('', 'Permission modes (each with what it does and its trade-off), the recommended one first:');
+    // The modes the question offers, in its order, then the ones it does not, with why.
+    const listed = [...n.offer.map((id) => n.options.find((o) => o.id === id) as PermissionOption), ...n.options.filter((o) => !n.offer.includes(o.id))];
+    for (const o of listed) {
+      const recommended = o.id === n.offer[0] ? ' (recommended)' : '';
+      lines.push(`  ${o.id}: ${o.title}${recommended}${o.unavailable ? ` [not available: ${o.unavailable}]` : ''}`);
       lines.push(`      does: ${o.does}`, `      trade-off: ${o.tradeoff}`);
       if (o.note && !o.unavailable) lines.push(`      note: ${o.note}`);
     }
@@ -706,13 +726,13 @@ export function formatSetup(r: SetupResult): string {
       const { token, noOrgSettings } = n.unblockAll;
       lines.push(
         '',
-        `Unblock all, everything it frees, for the one confirmation (${token ? `token ${token}` : 'nothing to change without the statement below'}); picking it confirms all of this, so it is the preview of that option${n.offer.length ? '' : ', and the question itself'}:`,
+        `Unblock all, everything it frees, for the one confirmation (${token ? `token ${token}` : 'nothing to change without the statement below'}); picking it confirms all of this, so it is the preview of that option${n.offer.length ? '' : ', and the question itself, with its yes (recommended) first'}:`,
         n.unblockAll.text,
       );
       if (noOrgSettings) {
         lines.push(
           '',
-          `Unblock all with the statement "this account has no organization settings" is an option of its own (token ${noOrgSettings}), with the same text as its preview: picking it confirms all of it, that statement included; then step 3 runs with --permissions unblock-all --no-org-settings --unblock-expect ${noOrgSettings}.`,
+          `Unblock all with the statement "this account has no organization settings" is an option of its own (token ${noOrgSettings}), with the same text as its preview, after the other options and never the recommended one, since kharos cannot check that statement: picking it confirms all of it, that statement included; then step 3 runs with --permissions unblock-all --no-org-settings --unblock-expect ${noOrgSettings}.`,
         );
       }
     }

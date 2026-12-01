@@ -20,6 +20,7 @@ import { DECLARATION_PATH, readNeeds } from './declaration.ts';
 import { checkDraft } from './draft.ts';
 import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, pullRequestRestReader, type Forge, type Gh, type Outcome, type PullRequestReader, type TreeFile } from './forge.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
+import { pasteTip } from './setup-hook.ts';
 import type { Paths } from './paths.ts';
 
 /** The pull request a draft became. */
@@ -201,6 +202,8 @@ interface Shown {
   branch: string | null;
   files: TreeFile[];
   script: string | null;
+  /** The lines the files take in the preview of the yes option; 0 when there is no question. */
+  previewLines?: number;
 }
 
 function readText(file: string): string | null {
@@ -258,14 +261,43 @@ function shown(record: DraftRecord, dir: string, pick: (base: string) => string)
   lines.push(
     '',
     `Open a pull request on ${slug} with ${files.length === 1 ? 'this file' : `these ${files.length} files`}? ` +
-      `It makes the new branch ${branch}, one commit on top of ${record.revision} with ${files.map((f) => f.path).join(' and ')} only, and asks to merge it into ${record.revision}; ` +
+      `Yes (recommended) makes the new branch ${branch}, one commit on top of ${record.revision} with ${files.map((f) => f.path).join(' and ')} only, and asks to merge it into ${record.revision}; ` +
       `your checkout, your branches and ${record.revision} are not changed, and the script is not run. ` +
       `${script !== null ? 'Yes also turns the in-session setup on for the profile, which runs the script in each session once the declaration is on the launch revision. ' : ''}No keeps the setup as it is.`,
-    'Ask it in the last message of your turn, with each file above, whole, in a code block under its name, and no tool call after it: the person sees that message, not the output of a command or what comes before a tool call.',
+    ...askLines(files, dir),
     `Yes runs: kharos env-draft open --repo ${slug} --revision ${record.revision} --expect ${token}`,
     'next: ask-env-pr',
   );
-  return { ok: true, text: lines.join('\n'), token, branch, files, script };
+  return { ok: true, text: lines.join('\n'), token, branch, files, script, previewLines: previewLines(files) };
+}
+
+/**
+ * How many lines of a question's preview kharos counts on being shown whole. Claude Code documents no height for
+ * the preview of an AskUserQuestion option; a preview cut short says how many lines it hides, with no way to
+ * scroll, and the room it gets depends on the terminal. So this is an assumption, kept small: past it, the files
+ * are shown whole in the last message of a turn first, and the choice comes in the next turn.
+ */
+export const PREVIEW_LINES = 30;
+
+/** The lines the files take in the preview: each one's name, its fences, and its content. */
+export function previewLines(files: readonly TreeFile[]): number {
+  return files.reduce((n, f) => n + 3 + f.content.replace(/\n$/, '').split('\n').length, 0);
+}
+
+/** How the second question is asked: a choice, yes first, with the files whole where the person sees them. */
+function askLines(files: readonly TreeFile[], dir: string): string[] {
+  const n = previewLines(files);
+  const fits = n <= PREVIEW_LINES;
+  return [
+    'Ask it as one AskUserQuestion choice, single-select, with these options in this order: "Yes, open the pull request" (recommended), "Show the files whole first", "No".',
+    "The preview of the yes option holds each file above, whole and unchanged, under its name, in a code block with a fence longer than any in the file, then the Could not determine lines of the reading and the result: line; the question names the folder the files are in, " +
+      `${dir}, and says that a preview cut short (it says how many lines it hides) did not show everything, so pick "Show the files whole first".`,
+    fits
+      ? `The files take ${n} lines of the preview, within the ${PREVIEW_LINES} kharos counts on it showing whole (an assumption: Claude Code documents no preview height).`
+      : `The files take ${n} lines of the preview, more than the ${PREVIEW_LINES} kharos counts on it showing whole, so show them first: end this turn with one message that holds each file, whole, in a code block under its name, the Could not determine lines and the result: line, and no tool call after it; ask the choice once the person answers.`,
+    'On "Show the files whole first", do that, and ask the choice again once the person answers.',
+    'Only a pick of the yes option is a yes. Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not: for a change, fix the files, run kharos env-draft show again, and ask again.',
+  ];
 }
 
 /**
@@ -287,7 +319,7 @@ function ended(record: DraftRecord): string {
   return `the pull request of the earlier draft of ${record.repo}@${record.revision}, ${record.pull_request?.url}, was closed or merged with no declaration on the branch: run /kharos:setup again, which offers a new draft`;
 }
 
-export function showDraft(paths: Paths, opts: { repo: string; revision: string }, gh: Gh): { ok: boolean; text: string } {
+export function showDraft(paths: Paths, opts: { repo: string; revision: string }, gh: Gh): { ok: boolean; text: string; files?: TreeFile[]; previewLines?: number } {
   const { record, dir } = current(paths, opts.repo, opts.revision);
   const read = pullRequestRestReader(gh);
   if (record.pull_request) {
@@ -302,7 +334,7 @@ export function showDraft(paths: Paths, opts: { repo: string; revision: string }
     const free = freeBranch(forge, record.repo, base);
     return free.ok ? free.branch : base;
   });
-  return { ok: s.ok, text: s.text };
+  return { ok: s.ok, text: s.text, files: s.files, ...(s.previewLines !== undefined ? { previewLines: s.previewLines } : {}) };
 }
 
 /** The sentence setup and open both say: when a launch reads the declaration. */
@@ -364,6 +396,7 @@ export function openDraft(paths: Paths, opts: { repo: string; revision: string; 
     `Opened ${pr.url}: the branch ${branch} into ${record.revision} of ${slug}, with ${s.files.map((f) => f.path).join(' and ')}. Nothing of your checkout changed.`,
     `${whenLaunchesUse(opened, record.revision).replace(/^l/, 'L')}.`,
     'The setup script has not been run: the first cloud session is its first test.',
+    ...(s.script !== null ? [pasteTip(s.script, `kharos env-guide --repo ${slug} --revision ${branch} --copy (the same script as on ${record.revision} once the pull request is merged)`, 'the environment the profile launches in')] : []),
     'Next: run step 3 of setup again with the same flags; it turns the in-session setup on for the profile.',
   ].join('\n');
 }
