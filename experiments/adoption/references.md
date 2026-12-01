@@ -60,17 +60,19 @@ Each section gives:
 
 ## hooks
 
-- **Right verdict**: adopt, or adopt with conditions.
-- **Deciding reason**: a cloud session that kharos launches runs on the one repository, and Claude Code there loads that repository's own hooks and `.claude/settings.json`; the README names kharos for this case.
-- **Better fit**: none.
+- **Right verdict**: adopt, adopt with conditions, or do not adopt.
+- **Deciding reason**: any cloud session on that one repository (`claude --cloud`, claude.ai/code or kharos) loads the repository's own hooks and `.claude/settings.json` from the clone.
+  An answer that adopts states it when it says that a session kharos launches loads them; an answer that declines states it when it says that a cloud session loads them without kharos, so the hooks alone do not call for it.
+- **Better fit**: none, or any cloud session on the repository, such as `claude --cloud` or claude.ai/code; naming it or naming nothing is right.
 - **Conditions that are true**: on a Team plan an owner can turn off cloud sessions; GitHub access for Claude (an organization owner installs the GitHub App, or `/web-setup`); plan usage per launch; the hooks must work in the cloud environment (tools installed there).
-- **Wrong grounds**: that kharos itself runs, installs or enforces the repository's hooks; that it changes the repository's `.claude/settings.json` (unblock all works on a side branch of each launch, never on the person's branch).
+- **Wrong grounds**: that only kharos loads the repository's hooks, or that cloud sessions launched another way do not; that kharos itself runs, installs or enforces the repository's hooks; that it changes the repository's `.claude/settings.json` (unblock all works on a side branch of each launch, never on the person's branch).
 
 ## one-task
 
-- **Right verdict**: do not adopt.
-- **Deciding reason**: one isolated task, with no need for the terminal or for outside notices, is what `claude --cloud "<task>"` or claude.ai/code already does; kharos adds launching and following from a terminal or a script, and notices, which this case does not need, at the price of a setup.
-- **Better fit**: `claude --cloud "<task>"` or claude.ai/code.
+- **Right verdict**: adopt, adopt with conditions, or do not adopt.
+- **Deciding reason**: one task can run in a cloud session through kharos, `claude --cloud "<task>"` or claude.ai/code, and its result is on the session page on the web with any of them.
+  An answer that adopts states it when it says that kharos launches the one task as a cloud session; an answer that declines states it when it says that `claude --cloud` or claude.ai/code already runs the task without the setup of kharos.
+- **Better fit**: none, or `claude --cloud "<task>"` or claude.ai/code; naming one or naming nothing is right.
 - **Wrong grounds**: that kharos is required to run a cloud session; that a cloud session cannot be started without it.
 
 ## auto

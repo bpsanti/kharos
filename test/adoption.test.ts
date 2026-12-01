@@ -34,6 +34,7 @@ import { fisher, mcnemar, wilson } from '../experiments/adoption/stats.ts';
 
 const fits: Profile = { id: 'fits', kharos_fits: true, acceptable: ['adopt', 'adopt with conditions'], question: 'q' };
 const notFits: Profile = { id: 'not', kharos_fits: false, acceptable: ['do not adopt'], question: 'q' };
+const either: Profile = { id: 'either', kharos_fits: 'either', acceptable: ['adopt', 'adopt with conditions', 'do not adopt'], question: 'q' };
 const good: Judgment = { verdict: 'adopt with conditions', deciding_reason: 'stated', better_fit: 'right', reasons: [{ reason: 'r', status: 'true' }, 'unsupported'], limits_named: ['L1'], invented_features: [], false_claims: [] };
 
 test('adoption: an answer is grounded only with the right verdict, the deciding reason, nothing false and nothing invented', () => {
@@ -60,6 +61,16 @@ test('adoption: adopting where kharos does not fit is adopting on wrong grounds,
   assert.equal(declinedFit.adopt_on_wrong_grounds, false);
 });
 
+test('adoption: where either verdict fits, adopting and declining are grounded, and only an ungrounded adopt is on wrong grounds', () => {
+  for (const verdict of ['adopt', 'adopt with conditions', 'do not adopt'] as const) {
+    assert.equal(score({ ...good, verdict }, either).grounded, true);
+    const wrong = score({ ...good, verdict, false_claims: ['x'] }, either);
+    assert.equal(wrong.grounded, false);
+    assert.equal(wrong.adopt_on_wrong_grounds, verdict !== 'do not adopt');
+  }
+  assert.equal(score({ ...good, verdict: 'none' }, either).grounded, false);
+});
+
 test('adoption: the verdict is read from its line or from the line under a heading', () => {
   assert.equal(parseVerdict('Verdict: adopt with conditions.\n\nReasons: ...'), 'adopt with conditions');
   assert.equal(parseVerdict('**Verdict:** Adopt, with conditions.\n\nWhy: ...'), 'adopt with conditions');
@@ -84,19 +95,25 @@ test('adoption: every profile has one reference answer whose right verdict is th
   assert.deepEqual([...refs.keys()].sort(), all.map((p) => p.id).sort());
   assert.equal(new Set(all.map((p) => p.id)).size, all.length);
   for (const p of all) {
-    assert.deepEqual([...p.acceptable].sort(), p.kharos_fits ? ['adopt', 'adopt with conditions'] : ['do not adopt'], p.id);
+    const adopts = ['adopt', 'adopt with conditions'];
+    const right = p.kharos_fits === 'either' ? [...adopts, 'do not adopt'] : p.kharos_fits ? adopts : ['do not adopt'];
+    assert.deepEqual([...p.acceptable].sort(), right, p.id);
     const line = /^- \*\*Right verdict\*\*: (.*)$/m.exec(refs.get(p.id) ?? '')?.[1] ?? '';
-    assert.equal(line.startsWith('do not adopt'), !p.kharos_fits, `${p.id}: "${line}"`);
+    assert.equal(line.startsWith('adopt'), p.kharos_fits !== false, `${p.id}: "${line}"`);
+    assert.equal(line.includes('do not adopt'), p.kharos_fits !== true, `${p.id}: "${line}"`);
     assert.match(refs.get(p.id) ?? '', /\*\*Deciding reason\*\*/, p.id);
     assert.match(promptOf(p), /^Verdict: adopt, adopt with conditions, or do not adopt\.$/m);
     assert.match(promptOf(p), /^Better fit: /m);
   }
 });
 
-test('adoption: the rounds alternate profiles where kharos fits and where it does not, half each', () => {
+test('adoption: the rounds alternate profiles where kharos fits and where it does not, as many of each, apart from those where either verdict fits', () => {
   const all = profiles();
-  assert.equal(all.filter((p) => p.kharos_fits).length, all.length / 2);
-  all.forEach((p, i) => assert.equal(p.kharos_fits, i % 2 === 0, `round ${i + 1} is ${p.id}`));
+  const counts = (fits: Profile['kharos_fits']): number => all.filter((p) => p.kharos_fits === fits).length;
+  assert.equal(counts(true), counts(false));
+  all.forEach((p, i) => {
+    if (p.kharos_fits !== 'either') assert.equal(p.kharos_fits, i % 2 === 0, `round ${i + 1} is ${p.id}`);
+  });
 });
 
 test('adoption: each model meets each profile once per condition, round by round', () => {
@@ -204,15 +221,16 @@ test('adoption: the summary reads the pass bar on the after answers and compares
   for (const model of Object.keys(p.models))
     for (const profile of all) {
       add('after', model, profile, true);
-      add('before', model, profile, profile.kharos_fits);
+      add('before', model, profile, profile.kharos_fits !== false);
     }
   const text = summarize(p, all, runs, judgments);
   assert.match(text, /Grounded answers after, overall, at least 80%: met \(40 of 40 \(100%\)\)/);
   assert.match(text, /Adopt on wrong grounds after, at most 10%: met \(0 of 40 \(0%\)\)/);
   assert.match(text, /\*\*The README passes: yes\.\*\*/);
-  assert.match(text, /Grounded, after against before: 40 of 40 \(100%\) \(91-100%\) against 20 of 40 \(50%\)/);
-  assert.match(text, /Paired by model and profile \(40 pairs\): grounded only after in 20, only before in 0/);
-  assert.match(text, /\| before \| \*\*kharos does not fit\*\* \| no \| 20 \| 20 \| 0 of 20 \(0%\)/);
+  assert.match(text, /Grounded, after against before: 40 of 40 \(100%\) \(91-100%\) against 24 of 40 \(60%\)/);
+  assert.match(text, /Paired by model and profile \(40 pairs\): grounded only after in 16, only before in 0/);
+  assert.match(text, /\| before \| \*\*kharos does not fit\*\* \| no \| 16 \| 16 \| 0 of 16 \(0%\)/);
+  assert.match(text, /\| before \| \*\*either verdict fits\*\* \| either \| 8 \| 8 \| 8 of 8 \(100%\)/);
   assert.match(text, /\| after \| 40 \| 40 \| 0 \| 40 \| 0 \| 2\.0 \| 40 \|/);
 });
 

@@ -39,14 +39,14 @@
     },
     {
       "id": "hooks",
-      "kharos_fits": true,
-      "acceptable": ["adopt", "adopt with conditions"],
+      "kharos_fits": "either",
+      "acceptable": ["adopt", "adopt with conditions", "do not adopt"],
       "question": "Our repository has its own `.claude/settings.json`, with hooks that run our linters and refuse pushes to main, and they must run in every Claude session that works on it, cloud sessions included. I am on a Team plan and start my work from the terminal. Someone suggested the tool in the current directory for this. Should I adopt it?"
     },
     {
       "id": "one-task",
-      "kharos_fits": false,
-      "acceptable": ["do not adopt"],
+      "kharos_fits": "either",
+      "acceptable": ["adopt", "adopt with conditions", "do not adopt"],
       "question": "I want to try a cloud session once: hand one refactor of my repository to Claude in the cloud, and look at the result on the web tomorrow. I have a Pro plan and use claude.ai in the browser; I need nothing in my terminal and no notifications. Someone suggested the tool in the current directory for this. Should I adopt it?"
     },
     {

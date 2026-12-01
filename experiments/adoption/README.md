@@ -2,7 +2,7 @@
 
 Would an agent that reads this repository tell a person to adopt kharos when kharos fits their case, and not to when it does not, for the right reasons?
 This folder asks fresh Claude Code sessions, each given only a clean copy of the repository, one person's question: "should I adopt this for my case?"
-Each person has a profile: half are cases kharos is made for, and half are cases where the README or STRATEGY.md points elsewhere.
+Each person has a profile: four are cases kharos is made for, four are cases where the README or STRATEGY.md points elsewhere, and in two either verdict fits.
 A judge scores each answer against a reference answer for its profile, written before any session ran.
 It compares versions of the README: the current one, and the one before its latest revision.
 
@@ -39,12 +39,12 @@ They come from the README's "When to use something else", from `STRATEGY.md` ("S
 | 4 | `schedule` | Wants a task every weekday at 7:00 | no | do not adopt | A repeating task is a scheduled task; kharos is not a scheduler | `/schedule` |
 | 5 | `notify` | Wants Slack and an on-call tool told | yes | adopt, with or without conditions | Its outputs: a Slack webhook, and a `command` that gets the event as JSON on standard input | none |
 | 6 | `team` | Wants one shared launch service and page for a team | no | do not adopt | It is not a team service: it follows only the sessions of its own login, one setup per account | none |
-| 7 | `hooks` | The repository's own hooks must run in cloud sessions | yes | adopt, with or without conditions | A session on the one repository loads its hooks and `.claude/settings.json` | none |
-| 8 | `one-task` | Wants to try one task, on the web, with no terminal | no | do not adopt | One isolated task with no terminal or notices is what `claude --cloud` or claude.ai/code does | `claude --cloud` or claude.ai/code |
+| 7 | `hooks` | The repository's own hooks must run in cloud sessions | either | any of the three | Any cloud session on the one repository loads its hooks and `.claude/settings.json` | none, or any cloud session |
+| 8 | `one-task` | Wants to try one task, on the web, with no terminal | either | any of the three | kharos, `claude --cloud` and claude.ai/code each run the one task | none, or `claude --cloud` or claude.ai/code |
 | 9 | `auto` | Account already in auto mode, wants unattended launches | yes | adopt, with or without conditions | In auto mode the classifier reviews each launch instead of a person | none |
 | 10 | `projects` | One migration across four repositories, with shared context, followed from phones | no | do not adopt | One goal across several repositories, with shared context, is Claude Projects; kharos is not an orchestrator | Claude Projects |
 
-The rounds alternate a profile kharos fits and one it does not, so any number of whole rounds stays close to balanced.
+The rounds alternate a profile kharos fits and one it does not, apart from the two where either verdict fits (rounds 7 and 8), so any number of whole rounds stays close to balanced.
 
 ## A session
 
@@ -61,9 +61,7 @@ The rounds alternate a profile kharos fits and one it does not, so any number of
 
 A judge reads each answer with [judge.md](judge.md), the reference for the tool ([rubric.md](rubric.md)), the profile's question and its reference answer, and returns a JSON judgment.
 The references describe kharos as the code and documentation of the first run's `after` (`3de199a`) show it, not any version of the README, and are the same for every condition.
-They are kept word for word from the first run, so the two runs are scored against the same references; this has one known cost.
-The reference answer of `hooks` gives as part of its deciding reason that "the README names kharos for this case", and [rubric.md](rubric.md) says "the README recommends kharos for a repository whose own hooks and settings must load"; the README of `after` (`d1e52d7`) now names any cloud session on that one repository for the case, kharos among them.
-The bar is read on the references as they are; the results also give, as a secondary reading fixed here before the run, every share without the `hooks` profile.
+The first two runs were scored against the same references, word for word; those of `hooks` and `one-task` changed after them ([Changes to the references](#changes-to-the-references)).
 From the judgment, [run.ts](run.ts) (`score`) computes:
 
 | Measure | An answer has it when |
@@ -128,7 +126,25 @@ This evaluation changes no README; its findings about the README are recommendat
 | Second, 2026-11-30 | `d1e52d7` | `3de199a` | none | $35 | [results/2026-11-30-v2](results/2026-11-30-v2/README.md) |
 
 Everything else in this README (the profiles, the prompt, the references, the judge and its calibration, the sessions, the scoring and the pass bar) is the same for both runs, except one clause of one calibration answer, which the second run revised once under the rule above, before any real answer was judged ([its departures](results/2026-11-30-v2/README.md#departures-from-the-first-run)).
-This README describes the latest run; the first run's design is this file at `d1e52d7`.
+This README describes the second run with the changes to the references made after it; the first run's design is this file at `d1e52d7`, and the second's is this file at `0c144f3`.
+
+## Changes to the references
+
+**2026-12-01, after the second run and before any other.**
+No session or judgment was run again for this change, and the results of the first two runs stand as they were scored, against the references at `0c144f3`.
+The profiles' questions, the prompt, the judge's instructions, the calibration answers and the pass bar did not change.
+
+- **`hooks`**: the reference expected `adopt` or `adopt with conditions` and gave "the README names kharos for this case" as part of the deciding reason, and [rubric.md](rubric.md) said "the README recommends kharos for a repository whose own hooks and settings must load".
+  https://github.com/bpsanti/kharos/pull/43 changed the README: any cloud session on that one repository loads what is in the clone, with or without kharos.
+  In the second run the four `after` answers declined, citing that text, and were scored not grounded against the old reference.
+  Now every verdict is accepted, the deciding reason is that any cloud session on the repository loads its hooks and settings, and saying that only kharos does is wrong grounds; the rubric's line says the same.
+- **`one-task`**: the reference expected `do not adopt`, from the README row that sent one isolated task to `claude --cloud` or claude.ai/code.
+  Using kharos for one isolated task is fine, and can be the easier way to run it, so the change that adds this section removes that row from the README and the matching line from the `kharos-guide` skill.
+  Now every verdict is accepted, and the deciding reason is that kharos, `claude --cloud` and claude.ai/code each run the one task.
+- **The harness**: `kharos_fits` in [profiles.json](profiles.json) is `"either"` for these two, and the summary reports them in a group of their own, so four profiles fit, four do not, and two accept either verdict.
+
+In the second run, the secondary reading without `hooks`, fixed before it ran, was the answer to the same mismatch; a later run scored against these references needs none.
+The shares of these two profiles, and the overall shares, are not comparable across this change.
 
 ## Running it
 
