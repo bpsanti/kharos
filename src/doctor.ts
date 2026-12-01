@@ -373,7 +373,8 @@ function checkEnvironment(
         `Set ${open.length === 1 ? 'it' : 'them'} in the settings of ${env} (\`kharos env-guide --profile ${name}\` prints what goes where), then confirm with /kharos:setup.`,
       ]);
     } else add('ok', `${name}: environment needs`, `${declared}; ${manual.length ? `${by} (you confirmed that ${env} has ${manual.length === 1 ? 'it' : 'them'})` : 'nothing to set by hand'}`);
-    if (p.session_setup && noHooks) add('warn', `${name}: in-session setup`, "session_setup is on, but the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook", ['Paste the script once instead: /kharos:setup walks you through it.']);
+    if (p.session_setup && scriptPath === null) add('warn', `${name}: in-session setup`, `session_setup is on, but ${DECLARATION_PATH} of ${slug}@${p.revision} declares no setup script, so there is nothing to run`, ['/kharos:env-draft drafts the script, or set session_setup to false in the profile.']);
+    else if (p.session_setup && noHooks) add('warn', `${name}: in-session setup`, "session_setup is on, but the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook", ['Paste the script once instead: /kharos:setup walks you through it.']);
   } else if (needs.status === 'invalid') {
     add('warn', `${name}: environment needs`, `${DECLARATION_PATH} of ${slug}@${p.revision}: ${needs.error}`, ['Fix the file on that branch; `kharos env-check` checks it in a checkout.']);
   } else if (p.session_setup && needs.status === 'none') {

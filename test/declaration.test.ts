@@ -275,6 +275,7 @@ test('doctor: session_setup without a declaration, or where no repository hook r
   const sb = sandbox();
   setup(sb, deps(branch(LIGHT)), { sessionSetup: true });
   assert.match(check(sb, deps({}), 'in-session setup')?.detail ?? '', /has no \.kharos\/environment\.json/);
+  assert.match(check(sb, deps(branch({ ...LIGHT, setup_script: null })), 'in-session setup')?.detail ?? '', /declares no setup script/);
   assert.match(check(sb, deps(branch(LIGHT), { managedPolicy: () => HOOKS_OFF }), 'in-session setup')?.detail ?? '', /allowManagedHooksOnly/);
   assert.equal(check(sb, deps(branch(LIGHT)), 'in-session setup'), undefined);
   assert.throws(() => parseConfig({ version: 1, profiles: { a: { repo: 'a/b', environment: 'env_1', session_setup: 'yes' } } }), /session_setup must be true or false/);
