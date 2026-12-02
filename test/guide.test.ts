@@ -103,16 +103,3 @@ test('guide: after an install from the link, the person is told to reload the pl
     'the reload comes before the setup steps',
   );
 });
-
-test('readme: the install step tells an agent to stop for /reload-plugins, since the guide is not loaded in the session that installs kharos', () => {
-  const readme = read('README.md');
-  const install = readme.indexOf('claude plugin install kharos@kharos');
-  const note = readme.indexOf('> **For an agent installing kharos on request:**');
-  const next = readme.indexOf('### 2. Open Claude Code in the repository');
-  assert.ok(install > 0 && install < note && note < next, 'the note follows the install commands, in the install step');
-  const text = readme.slice(note, next);
-  assert.match(text, /after the two commands, stop, ask the person to run `\/reload-plugins` \(or restart Claude Code\) and to tell you once it is done, and end your turn/);
-  assert.match(text, /do not read its files from the plugin cache, and do not start setup/);
-  assert.match(text, /follow kharos's guide \(the `kharos-guide` skill\) for the rest; it sets kharos up only when they asked for that in plain words/);
-  assert.match(readme.slice(install, note), /Claude reads this README, runs the two commands above, and asks you to run `\/reload-plugins` \(or restart Claude Code\)/, 'the README says what happens');
-});

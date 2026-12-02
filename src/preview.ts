@@ -116,9 +116,9 @@ export class Pager {
 
   /**
    * Lines inside a fence, the fences repeated on each page they run over and counted: a preview is drawn as
-   * Markdown, and a line such as `+  "defaultMode": "auto"` must keep its sign. A line longer than what is left of a
-   * page goes on in the next one, split at a space, with CONTINUED after the fence, when at least two of its rows fit
-   * here or when it is longer than a page. False when a line cannot be split so (a word longer than a page).
+   * Markdown, and a line such as `+  "defaultMode": "auto"` must keep its sign. A line that fits a page goes whole on
+   * the next page when the rest of this one is too short; only a line longer than a page is split at a space, going
+   * on in the next page, with CONTINUED after the fence. False when a line cannot be split so (a word longer than a page).
    */
   fenced(lines: readonly string[]): boolean {
     const fence = fenceFor(lines.join('\n'));
@@ -133,7 +133,7 @@ export class Pager {
       }
       let continued = false;
       const left = PREVIEW_ROWS - rows - 1;
-      if (queue.length && (left >= 2 || 2 + previewRows(queue[0] as string) > PREVIEW_ROWS)) {
+      if (queue.length && 2 + previewRows(queue[0] as string) > PREVIEW_ROWS) {
         // As much of the line as fits here, CONTINUED's row kept free, and the rest on the next page.
         const split = splitLine(queue[0] as string, left);
         if (split) {

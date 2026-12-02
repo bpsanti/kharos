@@ -269,13 +269,14 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     // The notice of a cut page is in the questions' own text, which always shows, the last one with the folder to open.
     assert.ok(shown.text.includes('picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Show the files whole first" in the last question." Options:'), 'in the page questions');
     assert.ok(
-      shown.text.includes(`Last question (header "Pull request"), its own text: "Open a pull request on example/demo with these 2 files? A page that says "N lines hidden" is cut: pick "Show the files whole first", or open ${dir}." Options in this order:`),
-      'in the last question, short, with the folder',
+      shown.text.includes('Last question (header "Pull request"), its own text: "Open a pull request on example/demo with these 2 files? A page that says "N lines hidden" is cut: pick "Show the files whole first"." Options in this order:'),
+      'in the last question, short',
     );
+    assert.ok(shown.text.includes(`the question and the folder of the files, ${dir}:`), 'the folder is in the message before the call');
     // What the yes makes, which the question's own text leaves out, is in its preview.
     const yesPreview = shown.text.slice(yes).split('\n').slice(1, 4).join('\n');
-    assert.match(yesPreview, /^ {4}Yes opens a pull request on example\/demo from the new branch kharos\/environment-[0-9a-f]{8} into main: one commit with exactly \.kharos\/environment\.json \(\d+ lines\) and tools\/cloud\/bootstrap\.sh \(\d+ lines\)/);
-    assert.match(yesPreview, /\n {4}Your checkout, your branches and main are not changed, and the script is not run\.\n {4}It also turns the in-session setup on for the profile/);
+    assert.match(yesPreview, /^ {4}Yes opens a pull request on example\/demo from the new branch kharos\/environment-[0-9a-f]{8} into main, one commit with exactly \.kharos\/environment\.json \(\d+ lines\) and tools\/cloud\/bootstrap\.sh \(\d+ lines\)/);
+    assert.match(yesPreview, /\n {4}It also turns the in-session setup on for the profile[^\n]*\n {4}Nothing else changes, not your checkout nor any other branch, and the script is not run\./);
     assert.match(shown.text, /Before the AskUserQuestion call, in the same message, write each file above whole/);
     assert.match(shown.text, /Only a pick of the yes option is a yes\. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not/);
     assert.ok(shown.text.indexOf('Ask one AskUserQuestion call') < shown.text.indexOf('Yes runs:'));
@@ -607,6 +608,25 @@ test('env draft: setup offers a draft only for a branch name its commands pass a
     assert.notEqual(r.next.kind, 'ask-env-draft', revision);
     assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision, expect: offerToken('example/demo', revision), now: T0 }, cloneOf({})), /--revision/);
   }
+});
+
+test('env draft: with a long repository, branch and draft folder, the question of the pull request still fits 100 by 30, the in-session setup in the yes', () => {
+  const sb = sandbox();
+  const repo = 'acme-corp/payments-service';
+  const revision = 'release/2026-12-hotfix-ledger';
+  prepare(sb.paths, { repo, revision, expect: offerToken(repo, revision), now: T0 }, cloneOf({ 'package.json': '{}\n' }));
+  const dir = draftFolder(sb.paths, repo, revision);
+  for (const [p, text] of Object.entries({ [DECLARATION_PATH]: DECLARATION, 'tools/cloud/bootstrap.sh': SCRIPT })) {
+    fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+    fs.writeFileSync(path.join(dir, p), text);
+  }
+  const shown = show(sb.paths, { repo, revision, notes: ['the region of the queue: no file says it'] });
+  assert.equal(shown.ok, true, shown.text);
+  assertFitsTerminal(shown.text);
+  const yes = shown.text.slice(shown.text.indexOf('  "Yes, open the pull request" (recommended); preview:')).split('\n').slice(1, 4);
+  assert.match(yes[0] ?? '', new RegExp(`^ {4}Yes opens a pull request on ${repo} from the new branch kharos/environment-[0-9a-f]{8} into ${revision},`));
+  assert.match(yes[1] ?? '', /^ {4}It also turns the in-session setup on for the profile/, 'the side effect of the yes comes right after the pull request');
+  assert.ok(shown.text.includes(`the question and the folder of the files, ${dir}:`), 'the folder is in the message before the call');
 });
 
 test('env draft: a small draft takes one question of pages, an ordinary 80-line script stays a choice, and only a draft past the cap is typed', () => {

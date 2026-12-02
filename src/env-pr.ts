@@ -311,18 +311,13 @@ export function previewPages(files: readonly TreeFile[], notes: readonly string[
   return pager.result();
 }
 
-/** What a page cut short means, and where to read the files whole, said in the last question's own text, which always shows. */
-function cutNotice(dir: string): string {
-  return `A page that says "N lines hidden" is cut: pick "${WHOLE}", or open ${dir}.`;
-}
-
 /** The option that shows the files whole, in the last question and in a question of one page. */
 const WHOLE = 'Show the files whole first';
 
 /** How the second question is asked: one call, the pages first, then the yes or no, yes first; every option has a preview. */
 function askLines(files: readonly TreeFile[], dir: string, pages: string[] | null, notesGiven: boolean, branch: string, slug: string, revision: string, script: boolean): string[] {
   const common = [
-    'Before the AskUserQuestion call, in the same message, write each file above whole, in a code block under its name (a fence longer than any in the file), the Could not determine lines of the reading, the env-check lines and the question: a second way to read them, which Claude Code may fold after long tool use, so it never replaces the pages.',
+    `Before the AskUserQuestion call, in the same message, write each file above whole, in a code block under its name (a fence longer than any in the file), the Could not determine lines of the reading, the env-check lines, the question and the folder of the files, ${dir}: a second way to read them, which Claude Code may fold after long tool use, so it never replaces the pages.`,
     'Only a pick of the yes option is a yes. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not: for a change, fix the files, run kharos env-draft show again, and ask again.',
     'On "Show the files whole first", end the turn with one message that holds what the paragraph above says, and no tool call after it, then ask the questions again once the person answers.',
     'A terminal that draws previews shows no description of any option, so every option has its preview, as printed; a description may repeat it, never hold anything alone.',
@@ -331,11 +326,11 @@ function askLines(files: readonly TreeFile[], dir: string, pages: string[] | nul
   const option = (label: string, preview: string[], recommended = false) => [`  "${label}"${recommended ? ' (recommended)' : ''}; preview:`, ...preview.map((l) => `    ${l}`)];
   const last = [
     // Short, so that each option's preview fits under it (preview.ts); what the yes makes is in the yes's preview.
-    `Last question (header "Pull request"), its own text: "Open a pull request on ${slug} with ${files.length === 1 ? 'this file' : `these ${files.length} files`}? ${cutNotice(dir)}" Options in this order:`,
+    `Last question (header "Pull request"), its own text: "Open a pull request on ${slug} with ${files.length === 1 ? 'this file' : `these ${files.length} files`}? A page that says "N lines hidden" is cut: pick "${WHOLE}"." Options in this order:`,
     ...option('Yes, open the pull request', [
-      `Yes opens a pull request on ${slug} from the new branch ${branch} into ${revision}: one commit with exactly ${files.map((f) => `${f.path} (${f.content.replace(/\n$/, '').split('\n').length} lines)`).join(' and ')}, as shown whole on the pages; the token checks they are the same files.`,
-      `Your checkout, your branches and ${revision} are not changed, and the script is not run.`,
+      `Yes opens a pull request on ${slug} from the new branch ${branch} into ${revision}, one commit with exactly ${files.map((f) => `${f.path} (${f.content.replace(/\n$/, '').split('\n').length} lines)`).join(' and ')}; the token checks they are the files on the pages.`,
       ...(script ? ['It also turns the in-session setup on for the profile, which runs the script in each session once the declaration is on the launch revision.'] : []),
+      'Nothing else changes, not your checkout nor any other branch, and the script is not run.',
     ], true),
     ...option(WHOLE, [whole]),
     ...option('No', ['No keeps the setup as it is: no pull request, no declaration.']),
