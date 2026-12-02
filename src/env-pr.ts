@@ -20,7 +20,7 @@ import { DECLARATION_PATH, readNeeds } from './declaration.ts';
 import { checkDraft } from './draft.ts';
 import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, pullRequestRestReader, type Forge, type Gh, type Outcome, type PullRequestReader, type TreeFile } from './forge.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
-import { fenceFor, Pager, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows } from './preview.ts';
+import { fenceFor, Pager, pageQuestion, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows, TERMINAL_ROWS } from './preview.ts';
 import { pasteTip } from './setup-hook.ts';
 import type { Paths } from './paths.ts';
 
@@ -266,7 +266,7 @@ function shown(record: DraftRecord, dir: string, pick: (base: string) => string,
       `Yes (recommended) makes the new branch ${branch}, one commit on top of ${record.revision} with ${files.map((f) => f.path).join(' and ')} only, and asks to merge it into ${record.revision}; ` +
       `your checkout, your branches and ${record.revision} are not changed, and the script is not run. ` +
       `${script !== null ? 'Yes also turns the in-session setup on for the profile, which runs the script in each session once the declaration is on the launch revision. ' : ''}No keeps the setup as it is.`,
-    ...askLines(files, dir, pages, notes !== null, branch, slug, record.revision),
+    ...askLines(files, dir, pages, notes !== null, branch, slug, record.revision, script !== null),
     `Yes runs: kharos env-draft open --repo ${slug} --revision ${record.revision} --expect ${token}`,
     'next: ask-env-pr',
   );
@@ -311,13 +311,16 @@ export function previewPages(files: readonly TreeFile[], notes: readonly string[
   return pager.result();
 }
 
-/** What a page cut short means, said in the question's own text, which always shows. */
+/** What a page cut short means, and where to read the files whole, said in the last question's own text, which always shows. */
 function cutNotice(dir: string): string {
-  return `A page that says "N lines hidden" did not show all of it (a terminal smaller than 100 columns by 36 rows): pick "Show the files whole first" in the last question, or open ${dir}.`;
+  return `A page that says "N lines hidden" is cut: pick "${WHOLE}", or open ${dir}.`;
 }
 
+/** The option that shows the files whole, in the last question and in a question of one page. */
+const WHOLE = 'Show the files whole first';
+
 /** How the second question is asked: one call, the pages first, then the yes or no, yes first; every option has a preview. */
-function askLines(files: readonly TreeFile[], dir: string, pages: string[] | null, notesGiven: boolean, branch: string, slug: string, revision: string): string[] {
+function askLines(files: readonly TreeFile[], dir: string, pages: string[] | null, notesGiven: boolean, branch: string, slug: string, revision: string, script: boolean): string[] {
   const common = [
     'Before the AskUserQuestion call, in the same message, write each file above whole, in a code block under its name (a fence longer than any in the file), the Could not determine lines of the reading, the env-check lines and the question: a second way to read them, which Claude Code may fold after long tool use, so it never replaces the pages.',
     'Only a pick of the yes option is a yes. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not: for a change, fix the files, run kharos env-draft show again, and ask again.',
@@ -327,11 +330,14 @@ function askLines(files: readonly TreeFile[], dir: string, pages: string[] | nul
   const whole = 'Not an answer: the files come whole as the last message of this turn, and the questions are asked again once you answer.';
   const option = (label: string, preview: string[], recommended = false) => [`  "${label}"${recommended ? ' (recommended)' : ''}; preview:`, ...preview.map((l) => `    ${l}`)];
   const last = [
-    `Last question (header "Pull request"), its own text: the question above, as it is, then: "${cutNotice(dir)}" Options in this order:`,
+    // Short, so that each option's preview fits under it (preview.ts); what the yes makes is in the yes's preview.
+    `Last question (header "Pull request"), its own text: "Open a pull request on ${slug} with ${files.length === 1 ? 'this file' : `these ${files.length} files`}? ${cutNotice(dir)}" Options in this order:`,
     ...option('Yes, open the pull request', [
-      `Yes opens a pull request on ${slug} from the new branch ${branch} into ${revision}, with exactly ${files.map((f) => `${f.path} (${f.content.replace(/\n$/, '').split('\n').length} lines)`).join(' and ')}, as shown whole on the pages; the token checks they are the same files.`,
+      `Yes opens a pull request on ${slug} from the new branch ${branch} into ${revision}: one commit with exactly ${files.map((f) => `${f.path} (${f.content.replace(/\n$/, '').split('\n').length} lines)`).join(' and ')}, as shown whole on the pages; the token checks they are the same files.`,
+      `Your checkout, your branches and ${revision} are not changed, and the script is not run.`,
+      ...(script ? ['It also turns the in-session setup on for the profile, which runs the script in each session once the declaration is on the launch revision.'] : []),
     ], true),
-    ...option('Show the files whole first', [whole]),
+    ...option(WHOLE, [whole]),
     ...option('No', ['No keeps the setup as it is: no pull request, no declaration.']),
   ];
   if (pages === null) {
@@ -345,7 +351,7 @@ function askLines(files: readonly TreeFile[], dir: string, pages: string[] | nul
   for (let i = 0; i < pages.length; i += 4) groups.push(pages.slice(i, i + 4));
   const n = pages.length;
   const out = [
-    `Previews: ${n} page(s) of at most ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, every row counted (names, fences and wrapped lines), for a terminal of 100 columns by 36 rows or larger.`,
+    `Previews: ${n} page(s) of at most ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, every row counted (names, fences and wrapped lines), for a terminal of 100 columns by ${TERMINAL_ROWS} rows or larger.`,
     ...(notesGiven ? [] : ['The Could not determine lines were not given: run this again with --from-reading and those lines on stdin, so a page holds them.']),
     `Ask one AskUserQuestion call with ${groups.length + 1} questions, each single-select, in this order; a page is the preview of its option exactly as printed between its markers:`,
   ];
@@ -353,12 +359,12 @@ function askLines(files: readonly TreeFile[], dir: string, pages: string[] | nul
   groups.forEach((g, q) => {
     const first = k + 1;
     const lastPage = k + g.length;
-    out.push(`Question ${q + 1} (header "Files ${q + 1}"), its own text: "Read the drafted files, pages ${first} to ${lastPage} of ${n}: each option shows one page, and picking one answers nothing. ${cutNotice(dir)}" Options:`);
+    out.push(`Question ${q + 1} (header "Files ${q + 1}"), its own text: "${pageQuestion('the drafted files', first, lastPage, n, WHOLE)}" Options:`);
     for (const _ of g) {
       k++;
       out.push(`  "Page ${k} of ${n}"; preview: page ${k}`);
     }
-    if (g.length === 1) out.push(...option('Show the files whole first', [whole]));
+    if (g.length === 1) out.push(...option(WHOLE, [whole]));
   });
   out.push(...last);
   pages.forEach((page, i) => out.push(`--- page ${i + 1} of ${n} ---`, page, `--- end of page ${i + 1} ---`));

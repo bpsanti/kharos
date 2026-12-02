@@ -16,7 +16,7 @@ import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { RemoteHeads } from '../src/repo.ts';
 import { formatSetup, parseScheduleView, runSetup, type SetupInput } from '../src/setup.ts';
 import { main } from '../src/cli.ts';
-import { captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
+import { assertFitsTerminal, captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -255,9 +255,10 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     const pages = shown.pages ?? [];
     assert.ok(pages.length > 0 && pages.length <= PREVIEW_PAGES);
     assertPagesHold(pages, shown.files ?? [], ['the region of the queue: no file says it'], 'result: ready to review and commit');
+    assertFitsTerminal(shown.text);
     const groups = Math.ceil(pages.length / 4);
     assert.match(shown.text, new RegExp(`Ask one AskUserQuestion call with ${groups + 1} questions, each single-select, in this order`));
-    assert.match(shown.text, new RegExp(`Question 1 \\(header "Files 1"\\), its own text: "Read the drafted files, pages 1 to ${Math.min(4, pages.length)} of ${pages.length}: each option shows one page, and picking one answers nothing\\. A page that says "N lines hidden"`));
+    assert.ok(shown.text.includes(`Question 1 (header "Files 1"), its own text: "Read the drafted files, pages 1 to ${Math.min(4, pages.length)} of ${pages.length}; picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Show the files whole first" in the last question." Options:`));
     for (let i = 1; i <= pages.length; i++) assert.ok(shown.text.includes(`--- page ${i} of ${pages.length} ---\n${pages[i - 1]}\n--- end of page ${i} ---`), `page ${i} is printed whole between its markers`);
     // Every option of the last question has a preview of its own; a terminal that draws previews shows no description.
     const yes = shown.text.indexOf('  "Yes, open the pull request" (recommended); preview:\n    Yes opens a pull request on example/demo from the new branch kharos/environment-');
@@ -265,10 +266,16 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     const no = shown.text.indexOf('  "No"; preview:\n    No keeps the setup as it is');
     assert.ok(yes > 0 && yes < show2 && show2 < no, 'the yes first, recommended, then the files whole first, then no, each with its preview');
     assert.doesNotMatch(shown.text, /description "/, 'nothing is left only in a description');
-    // The notice of a cut page is in the questions' own text, which always shows, with the folder to open.
-    const notice = `A page that says "N lines hidden" did not show all of it (a terminal smaller than 100 columns by 36 rows): pick "Show the files whole first" in the last question, or open ${dir}.`;
-    assert.ok(shown.text.includes(`each option shows one page, and picking one answers nothing. ${notice}"`), 'in the page questions');
-    assert.ok(shown.text.includes(`its own text: the question above, as it is, then: "${notice}"`), 'in the last question');
+    // The notice of a cut page is in the questions' own text, which always shows, the last one with the folder to open.
+    assert.ok(shown.text.includes('picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Show the files whole first" in the last question." Options:'), 'in the page questions');
+    assert.ok(
+      shown.text.includes(`Last question (header "Pull request"), its own text: "Open a pull request on example/demo with these 2 files? A page that says "N lines hidden" is cut: pick "Show the files whole first", or open ${dir}." Options in this order:`),
+      'in the last question, short, with the folder',
+    );
+    // What the yes makes, which the question's own text leaves out, is in its preview.
+    const yesPreview = shown.text.slice(yes).split('\n').slice(1, 4).join('\n');
+    assert.match(yesPreview, /^ {4}Yes opens a pull request on example\/demo from the new branch kharos\/environment-[0-9a-f]{8} into main: one commit with exactly \.kharos\/environment\.json \(\d+ lines\) and tools\/cloud\/bootstrap\.sh \(\d+ lines\)/);
+    assert.match(yesPreview, /\n {4}Your checkout, your branches and main are not changed, and the script is not run\.\n {4}It also turns the in-session setup on for the profile/);
     assert.match(shown.text, /Before the AskUserQuestion call, in the same message, write each file above whole/);
     assert.match(shown.text, /Only a pick of the yes option is a yes\. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not/);
     assert.ok(shown.text.indexOf('Ask one AskUserQuestion call') < shown.text.indexOf('Yes runs:'));
@@ -602,7 +609,7 @@ test('env draft: setup offers a draft only for a branch name its commands pass a
   }
 });
 
-test('env draft: a minimal draft takes one question of pages, an ordinary 80-line script stays a choice, and only a draft past the cap is typed', () => {
+test('env draft: a small draft takes one question of pages, an ordinary 80-line script stays a choice, and only a draft past the cap is typed', () => {
   const sb = sandbox();
   const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
   prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, []), readerOf());
@@ -615,11 +622,12 @@ test('env draft: a minimal draft takes one question of pages, an ordinary 80-lin
     return show(sb.paths, { repo: 'example/demo', revision: 'main', notes });
   };
 
-  // A minimal draft: a 6-line declaration and a 22-line script, lines that wrap at 60 columns included.
-  const small = at(scriptOf(22));
+  // A small draft: a 5-line declaration and a 16-line script, a line that wraps at 60 columns included.
+  const small = at(scriptOf(16));
   assert.equal(small.ok, true, small.text);
   assert.ok(small.pages && small.pages.length <= 4, `one question of pages, not ${small.pages?.length}:\n${small.pages?.join('\n=====\n')}`);
   assertPagesHold(small.pages ?? [], small.files ?? [], ['whether Postgres is needed'], 'result: ready to review and commit');
+  assertFitsTerminal(small.text);
   assert.match(small.text, /Ask one AskUserQuestion call with 2 questions/);
   assert.ok((small.pages?.[0] ?? '').startsWith('.kharos/environment.json, lines 1 to 5 of 5:') && (small.pages?.[0] ?? '').includes('tools/cloud/bootstrap.sh, lines 1 to '), 'a small file shares its page, each under its name');
 
@@ -627,6 +635,7 @@ test('env draft: a minimal draft takes one question of pages, an ordinary 80-lin
   const ordinary = at(scriptOf(80));
   assert.ok(ordinary.pages && ordinary.pages.length <= PREVIEW_PAGES, 'an ordinary script is a choice');
   assertPagesHold(ordinary.pages ?? [], ordinary.files ?? [], ['whether Postgres is needed'], 'result: ready to review and commit');
+  assertFitsTerminal(ordinary.text);
   assert.doesNotMatch(ordinary.text, /do not fit the previews/);
 
   // Past the cap: the typed path, which says so.
@@ -638,8 +647,6 @@ test('env draft: a minimal draft takes one question of pages, an ordinary 80-lin
   assert.match(over.text, new RegExp(`The files do not fit the previews: one line is longer than a page of ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, or they take more than ${PREVIEW_PAGES} pages\\. So end this turn first .*once the person answers \\(they type something then\\), ask only the last question below\\.`));
   assert.match(over.text, /"Yes, open the pull request" \(recommended\); preview:/, 'the choice still comes, in the next turn, yes first');
   assert.match(over.text, /next: ask-env-pr$/);
-  // The typed path only well over 100 lines: 120 lines still fit.
-  assert.ok(at(scriptOf(120)).pages, 'a 120-line script still fits the pages');
 
   // One line longer than a page.
   assert.equal(previewPages([{ path: 'a.sh', content: `${'x'.repeat(PREVIEW_COLUMNS * PREVIEW_ROWS)}\n`, mode: '100644' }], [], ['result: ready']), null);

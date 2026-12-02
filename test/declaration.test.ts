@@ -18,7 +18,7 @@ import type { RemoteSettings } from '../src/permissions.ts';
 import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
-import { captured, frontmatter, HEADS_OK, optionsOf, sandbox, T0, type Sandbox } from './helpers.ts';
+import { assertFitsTerminal, captured, frontmatter, HEADS_OK, optionsOf, sandbox, T0, type Sandbox } from './helpers.ts';
 import { PREVIEW_MAX_CHARS } from '../src/preview.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -184,13 +184,14 @@ test('setup: the in-session setup is offered for a declared script, and picking 
   assert.match(text, /Offer the in-session setup first, as the recommended option/);
   assert.match(text, /trade-off: the script runs at every session start without the platform cache/);
   // Its options draw previews, so what each one does and turns on is in its preview, and the cut notice in the question.
-  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that shows "N lines hidden", or "can't show the full preview" in place of its text, did not show all of it/);
+  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that says "N lines hidden" or "can't show the full preview" is cut: pick "Read all of it first"\."$/m);
   for (const o of optionsOf(text)) assert.ok(o.preview.join('\\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\\n').length}`);
+  assertFitsTerminal(text);
   const opts = optionsOf(text);
   assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['In-session setup', true], ['Yes', false], ['No', false], ['Read all of it first', false]]);
-  assert.match(opts[0]?.preview[0] ?? '', /^Picking it turns the in-session setup on for this profile: each session runs tools\/cloud\/setup\.sh as it starts/);
-  assert.match(opts[0]?.preview[1] ?? '', /^does: kharos puts a SessionStart hook/);
-  assert.match(opts[0]?.preview[2] ?? '', /^trade-off: the script runs at every session start/);
+  assert.match(opts[0]?.preview[0] ?? '', /^Picking it turns the in-session setup on: each session runs tools\/cloud\/setup\.sh as it starts/);
+  assert.match(opts[0]?.preview[1] ?? '', /^does: a hook on the side branch of each launch runs the script as the session starts, unless the environment ran it/);
+  assert.match(opts[0]?.preview[2] ?? '', /^trade-off: no platform cache, so it runs at every session start/);
   for (const o of opts) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
   assert.equal(loadConfig(sb.paths).exists, false);
 

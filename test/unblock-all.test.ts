@@ -8,9 +8,9 @@ import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { loadConfirmation, saveConfirmation } from '../src/org-confirmations.ts';
 import { parseManagedPolicy } from '../src/managed-policy.ts';
 import { describeUnblockAll, readUnblockAll } from '../src/unblock-all.ts';
-import { captured, confirmTextOf, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
-import { PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
-import { UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_DOES, UNBLOCK_ALL_TRADEOFF } from '../src/unblock-all.ts';
+import { assertFitsTerminal, captured, confirmTextOf, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { CONTINUED, PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
+import { UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF } from '../src/unblock-all.ts';
 
 const POLICY_JSON = { permissions: { ask: ['Bash(psql:*)', 'Bash(*.rds.amazonaws.com*)'], deny: ['Bash(rm -rf:*)'] } };
 
@@ -365,13 +365,14 @@ test('unblock-all: once a copy of the managed settings has been read, removing i
 });
 
 test('unblock-all show: it prints the question for /kharos:permissions, each preview short, and the whole text over pages before it', async () => {
-  const notice = 'A preview that shows "N lines hidden", or "can\'t show the full preview" in place of its text, did not show all of it: pick "Read all of it first", which answers nothing.';
+  const notice = 'A preview that says "N lines hidden" or "can\'t show the full preview" is cut: pick "Read all of it first".';
   const check = (out: string) => {
     const text = out.split('\n\nAsk one AskUserQuestion call')[0] as string;
     assert.notEqual(text, out, 'the question follows the text');
     assert.equal(confirmTextOf(pagesOf(out)), text, 'the pages put the text back whole');
     for (const p of pagesOf(out)) assert.ok(p.split('\n').reduce((n, l) => n + previewRows(l), 0) <= PREVIEW_ROWS);
     for (const o of optionsOf(out)) assert.ok(o.preview.join('\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\n').length}`);
+    assertFitsTerminal(out);
     assert.ok(out.includes(`" ${notice}"`) || out.includes(` ${notice}"`), 'the notice names both');
     return optionsOf(out);
   };
@@ -381,7 +382,7 @@ test('unblock-all show: it prints the question for /kharos:permissions, each pre
   writeConfig(sb);
   const on = check((await kharos(sb, 'permissions', 'unblock-all', 'show')).out);
   assert.deepEqual(on.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false], ['No', false]]);
-  assert.deepEqual(on[0]?.preview, ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`]);
+  assert.deepEqual(on[0]?.preview, ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF]);
   for (const o of on) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
 
   // on, with no copy: the parts left out in the note, and the statement option with its check.
@@ -389,10 +390,10 @@ test('unblock-all show: it prints the question for /kharos:permissions, each pre
   writeConfig(none);
   const nc = check((await kharos(none, 'permissions', 'unblock-all', 'show')).out);
   assert.deepEqual(nc.map((o) => o.label), ['Yes, unblock all', 'Yes, no org settings', 'Read all of it first', 'No']);
-  assert.deepEqual(nc[0]?.preview.slice(0, 4), ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`]);
-  assert.match(nc[0]?.preview[4] ?? '', /^note: here it leaves out: /, 'the note last');
+  assert.deepEqual(nc[0]?.preview.slice(0, 4), ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF]);
+  assert.match(nc[0]?.preview[4] ?? '', /^note: here it leaves out .*; the pages say why$/, 'the note last, the parts by their short names');
   assert.equal(nc[1]?.preview[1], UNBLOCK_ALL_CONFIRMS);
-  assert.match(nc[1]?.preview[2] ?? '', /kharos cannot check that statement/);
+  assert.match(nc[1]?.preview[2] ?? '', /which kharos cannot check: pick it only when you know it/);
   assert.match(nc[1]?.preview[3] ?? '', /^Check first: /);
   assert.equal(nc[1]?.recommended, false);
 
@@ -418,6 +419,7 @@ test('unblock-all show: the pages are fenced, so a line of the settings diff kee
   const page = pages.find((p) => p.includes(added as string)) as string;
   const lines = page.split('\n');
   const at = lines.indexOf(added as string);
-  assert.ok(at > 1 && at < lines.length - 1 && lines.slice(2, at).every((l) => l !== lines[1]), 'the diff line is inside the fence of its page');
-  assert.equal(lines.at(-1), lines[1]);
+  const end = lines.at(-1) === CONTINUED ? lines.length - 2 : lines.length - 1;
+  assert.ok(at > 0 && at < end && lines.slice(1, at).every((l) => l !== lines[0]), 'the diff line is inside the fence of its page');
+  assert.equal(lines[end], lines[0]);
 });

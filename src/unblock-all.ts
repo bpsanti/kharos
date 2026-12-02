@@ -37,22 +37,45 @@ export const UNBLOCK_ALL_UNDO = 'kharos permissions unblock-all show off';
 /** The short command a person types in Claude Code. */
 export const UNBLOCK_ALL_SKILL = '/kharos:permissions';
 
-/** What unblock all does and costs, in one line each: the head of every preview of an option that turns it on. */
+/** What unblock all does and costs, in one line each, in the list of permission modes setup prints. */
 export const UNBLOCK_ALL_DOES =
   "one confirmation frees every prompt kharos can free: the unblock preset, confirmed for the organization's settings, goes on a side branch of each launch (no checkout changes), and this account's sessions start in auto mode, so launches need no approval prompt";
 export const UNBLOCK_ALL_TRADEOFF = `${UNBLOCK_RISK}, at every launch, while your confirmation matches the organization's settings; and ${ACCOUNT_AUTO_EFFECT}; \`${UNBLOCK_ALL_UNDO}\` takes back what it turned on`;
 /** What picking an option that turns unblock all on confirms. */
-export const UNBLOCK_ALL_CONFIRMS = 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.';
-/** The head of the preview of the option with the statement that this account has no organization settings. */
+export const UNBLOCK_ALL_CONFIRMS = 'Picking it confirms all that the pages before show, at once, auto mode for this account included.';
+/**
+ * What unblock all does and costs, in the preview of an option that turns it on: short, so that the preview fits
+ * under its question in a terminal of 100 by 30 (preview.ts), since the pages before it hold the whole text.
+ */
+export const UNBLOCK_ALL_PREVIEW_DOES = 'does: frees every prompt kharos can free, so launches need no approval prompt';
+export const UNBLOCK_ALL_PREVIEW_TRADEOFF = `trade-off: ${UNBLOCK_RISK}, and every session of this account starts in auto mode`;
+/** The first line of the preview of the option with the statement that this account has no organization settings. */
+export const NO_ORG_SETTINGS_TITLE = 'Unblock all, with the statement of no organization settings';
+/** What picking that option states, and the check to make first. */
 export const NO_ORG_SETTINGS_STATEMENT = [
-  'Picking it states that this account has no organization settings. kharos cannot check that statement: choose it only when you know it.',
-  'Check first: open an interactive Claude Code session with this account (it downloads the organization\'s settings when it starts, and keeps a copy when there are any), then show this again.',
+  'Picking it also states that this account has no organization settings, which kharos cannot check: pick it only when you know it.',
+  'Check first: open an interactive Claude Code session with this account (it keeps a copy of those settings when there are any), then show this again.',
 ];
 
 /** The parts unblock all leaves out here, with why, or null when it leaves none out. */
 export function leftOut(parts: readonly Part[]): string | null {
   const out = parts.filter((p) => p.unavailable && !p.on);
   return out.length && out.length < parts.length ? `here it leaves out: ${out.map((p) => `${p.title} (${p.unavailable})`).join('; ')}` : null;
+}
+
+/** The same in a preview: the parts by their short names, since the pages before it say why each is left out. */
+export function leftOutShort(parts: readonly Part[]): string | null {
+  const out = parts.filter((p) => p.unavailable && !p.on);
+  return out.length && out.length < parts.length ? `here it leaves out ${out.map((p) => SHORT[p.id]).join(' and ')}; the pages say why` : null;
+}
+
+/**
+ * The preview of an option that turns unblock all on, under its first line: what picking it confirms, what it does
+ * and costs, then the note, if any. The option with the statement that this account has no organization settings
+ * says the statement and its check in place of what it does and costs, which the pages hold.
+ */
+export function unblockAllPreview(head: string, note: string | null, statement = false): string[] {
+  return [head, UNBLOCK_ALL_CONFIRMS, ...(statement ? NO_ORG_SETTINGS_STATEMENT : [UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF]), ...(note ? [`note: ${note}`] : [])];
 }
 
 export interface Part {
@@ -391,20 +414,19 @@ export function confirmQuestion(p: { text: string; token: string | null; parts: 
       ],
     });
   } else {
-    const note = leftOut(p.parts);
     if (p.token) {
       options.push({
         label: 'Yes, unblock all',
         recommended: true,
         runs: `kharos permissions unblock-all on --expect ${p.token}`,
-        preview: ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`, ...(note ? [`note: ${note}`] : [])],
+        preview: unblockAllPreview('Yes: unblock all, for this Claude account.', leftOutShort(p.parts)),
       });
     }
     if (p.noOrgSettings) {
       options.push({
         label: 'Yes, no org settings',
         runs: `kharos permissions unblock-all on --no-org-settings --expect ${p.noOrgSettings}`,
-        preview: ['Unblock all, with the statement "this account has no organization settings"', UNBLOCK_ALL_CONFIRMS, ...NO_ORG_SETTINGS_STATEMENT, `does: ${UNBLOCK_ALL_DOES}`, `trade-off: ${UNBLOCK_ALL_TRADEOFF}`],
+        preview: unblockAllPreview(NO_ORG_SETTINGS_TITLE, null, true),
       });
     }
   }

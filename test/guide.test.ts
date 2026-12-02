@@ -91,10 +91,10 @@ test('strategy: the explicit-authorization exception covers setup, with its ques
   );
 });
 
-test('guide: after an install from the link, the person is told to reload the plugins, and setup follows only when asked', () => {
+test('guide: after an install from the link, the person is told to reload the plugins and the turn ends, and setup follows only when asked', () => {
   const r = rule('After you install kharos');
-  assert.match(r, /tell the person to run \/reload-plugins, or restart Claude Code, so the plugin loads/);
-  assert.match(r, /when the request was to install and set it up, go on straight into the setup steps/);
+  assert.match(r, /tell the person to run \/reload-plugins, or restart Claude Code, so the plugin loads, and end your turn/);
+  assert.match(r, /Once they tell you it is done, when the request was to install and set it up, go on into the setup steps/);
   assert.match(r, /When the request was only to install kharos, finish there and offer the next step as one question, "Want me to set it up now\?"/);
   assert.match(r, /follow the setup steps only on a yes to it, never without asking/);
   const lines = guide.split('\n');
@@ -102,4 +102,17 @@ test('guide: after an install from the link, the person is told to reload the pl
     lines.findIndex((l) => l.startsWith('- After you install kharos')) < lines.findIndex((l) => l.startsWith('- Set kharos up')),
     'the reload comes before the setup steps',
   );
+});
+
+test('readme: the install step tells an agent to stop for /reload-plugins, since the guide is not loaded in the session that installs kharos', () => {
+  const readme = read('README.md');
+  const install = readme.indexOf('claude plugin install kharos@kharos');
+  const note = readme.indexOf('> **For an agent installing kharos on request:**');
+  const next = readme.indexOf('### 2. Open Claude Code in the repository');
+  assert.ok(install > 0 && install < note && note < next, 'the note follows the install commands, in the install step');
+  const text = readme.slice(note, next);
+  assert.match(text, /after the two commands, stop, ask the person to run `\/reload-plugins` \(or restart Claude Code\) and to tell you once it is done, and end your turn/);
+  assert.match(text, /do not read its files from the plugin cache, and do not start setup/);
+  assert.match(text, /follow kharos's guide \(the `kharos-guide` skill\) for the rest; it sets kharos up only when they asked for that in plain words/);
+  assert.match(readme.slice(install, note), /Claude reads this README, runs the two commands above, and asks you to run `\/reload-plugins` \(or restart Claude Code\)/, 'the README says what happens');
 });

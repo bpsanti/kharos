@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- When Claude installs kharos from its link, it now stops after the install and asks you to run `/reload-plugins` (or restart Claude Code), then goes on once you tell it you did. The README, which Claude reads before it installs, says so, since kharos's guide loads only with the plugin; before, Claude could go on by reading the plugin's files from its cache, with a prompt to read outside the folder.
+- The questions of `/kharos:setup` and `/kharos:permissions` fit a terminal of 100 columns by 30 rows with no "N lines hidden" (the budget was 100 by 36). Pages of the drafted files and of what unblock all frees hold 12 rows, each question's own text is shorter, the previews of unblock all and of the in-session setup are shorter (the pages keep the whole text), and a line too long for the rest of a page goes on in the next one. Drafted files that take more than 12 pages (a script of about 90 lines or more) come whole in a message first, as before.
+
 ## 0.5.0
 
 kharos now works with several Claude accounts on one machine, finds them for you, knows the cloud environment a repository declares, and sets all of it up from one command.

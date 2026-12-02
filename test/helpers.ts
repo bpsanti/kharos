@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reportAsk } from '../src/body.ts';
+import { CONTINUED, PAGE_QUESTION_ROWS, previewHeight, QUESTION_ROOM, questionRows } from '../src/preview.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { Ctx } from '../src/hook.ts';
 import type { RemoteHeads } from '../src/repo.ts';
@@ -162,19 +163,77 @@ export function pagesOf(text: string): string[] {
 }
 
 /**
- * The text a set of confirm pages holds, each page's title and fences taken off: what the pages put back together.
- * Each page must be its title, then one fence, the text, and the same fence, longer than any run of backticks in it.
+ * The text a set of confirm pages holds, each page's fences taken off: what the pages put back together. Each page
+ * must be one fence, the text, and the same fence, longer than any run of backticks in it;
+ * a page whose last line goes on in the next one says CONTINUED after its fence, and the two parts are joined at a space.
  */
 export function confirmTextOf(pages: readonly string[]): string {
-  return pages
-    .flatMap((p) => {
-      const lines = p.split('\n');
-      const fence = lines[1] as string;
-      if (!/^`{3,}$/.test(fence) || lines.at(-1) !== fence) throw new Error(`a confirm page is not fenced:\n${p}`);
-      const inside = lines.slice(2, -1);
-      const longest = Math.max(0, ...inside.flatMap((l) => [...l.matchAll(/`+/g)].map((m) => m[0].length)));
-      if (fence.length <= longest) throw new Error(`the fence of a confirm page is not longer than a run of backticks in it:\n${p}`);
-      return inside;
-    })
-    .join('\n');
+  const out: string[] = [];
+  let joinNext = false;
+  for (const p of pages) {
+    const lines = p.split('\n');
+    const continued = lines.at(-1) === CONTINUED;
+    if (continued) lines.pop();
+    const fence = lines[0] as string;
+    if (!/^`{3,}$/.test(fence) || lines.length < 3 || lines.at(-1) !== fence) throw new Error(`a confirm page is not fenced:\n${p}`);
+    const inside = lines.slice(1, -1);
+    const longest = Math.max(0, ...inside.flatMap((l) => [...l.matchAll(/`+/g)].map((m) => m[0].length)));
+    if (fence.length <= longest) throw new Error(`the fence of a confirm page is not longer than a run of backticks in it:\n${p}`);
+    if (joinNext) out.push(`${out.pop()} ${inside.shift()}`);
+    out.push(...inside);
+    joinNext = continued;
+  }
+  return out.join('\n');
+}
+
+/**
+ * Every question of an AskUserQuestion call as kharos prints it: its own text, and the preview of each option, a page
+ * included. It reads the questions of pages (`Question k (header ...)`), the last question of a draft (`Last question
+ * (header ...)`), and the question that is answered (`The question, its own text`).
+ */
+export function questionsOf(text: string): Array<{ text: string; pages: boolean; previews: string[][] }> {
+  const lines = text.split('\n');
+  const pages = pagesOf(text);
+  const out: Array<{ text: string; pages: boolean; previews: string[][] }> = [];
+  /** The options listed under a question, each `  "Label"; preview: ...` with its preview inline, a page, or on the lines under it. */
+  const listed = (from: number): string[][] => {
+    const previews: string[][] = [];
+    for (let i = from; i < lines.length && /^ {2}"/.test(lines[i] as string); i++) {
+      const m = /; preview:(?: (.*))?$/.exec(lines[i] as string);
+      assert.ok(m, `an option with its preview: ${lines[i]}`);
+      const page = /^page (\d+)$/.exec(m[1] ?? '');
+      if (page) previews.push((pages[Number(page[1]) - 1] as string).split('\n'));
+      else if (m[1] !== undefined) previews.push([m[1]]);
+      else {
+        const under: string[] = [];
+        for (; i + 1 < lines.length && (lines[i + 1] as string).startsWith('    '); i++) under.push((lines[i + 1] as string).slice(4));
+        previews.push(under);
+      }
+    }
+    return previews;
+  };
+  lines.forEach((line, i) => {
+    const asked = /^(Question \d+|Last question) \(header "[^"]+"\), its own text: "(.*)" Options(?: in this order)?:$/.exec(line);
+    const answered = /^The question, its own text: "(.*)"$/.exec(line);
+    if (asked) out.push({ text: asked[2] as string, pages: asked[1] !== 'Last question', previews: listed(i + 1) });
+    else if (answered) out.push({ text: answered[1] as string, pages: false, previews: optionsOf(text).map((o) => o.preview) });
+  });
+  return out;
+}
+
+/**
+ * Every question printed in the text fits a terminal of 100 columns by TERMINAL_ROWS rows: its own text and the
+ * preview of each of its options together, and a question of pages in at most PAGE_QUESTION_ROWS rows of its own.
+ */
+export function assertFitsTerminal(text: string): void {
+  const questions = questionsOf(text);
+  assert.ok(questions.length > 0, 'a question is printed');
+  for (const q of questions) {
+    const rows = questionRows(q.text);
+    if (q.pages) assert.ok(rows <= PAGE_QUESTION_ROWS, `a question of pages takes ${rows} rows: "${q.text}"`);
+    assert.ok(q.previews.length > 0, `every option has a preview: "${q.text}"`);
+    for (const p of q.previews) {
+      assert.ok(rows + previewHeight(p) <= QUESTION_ROOM, `a question of ${rows} rows with a preview of ${previewHeight(p)} rows, over ${QUESTION_ROOM}: "${q.text}"\n${p.join('\n')}`);
+    }
+  }
 }
