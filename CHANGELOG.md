@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+kharos now works with several Claude accounts on one machine, finds them for you, knows the cloud environment a repository declares, and sets all of it up from one command.
+Nothing is removed: with no account and no declaration, everything is as in 0.4.0.
 
 ### Setup on request in plain words
 
