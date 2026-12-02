@@ -592,7 +592,7 @@ test('setup: the question that saves the environment fits a terminal of 100 colu
         fs.writeFileSync(path.join(dir, p), text);
       }
       const forge: Forge = { ...fakeForge(repoFiles) };
-      const shown = showDraft(sb.paths, { repo, revision, notes: ['whether Postgres is needed'] }, { forge, refusal: () => refusal });
+      const shown = showDraft(sb.paths, { repo, revision, notes: ['whether Postgres is needed'], account: ME }, { forge, refusal: () => refusal });
       assert.equal(shown.ok, true, shown.text);
       // Every question of the call, the save question and any of pages, fits 100 by 30 (preview.ts's budget).
       assertFitsTerminal(shown.text);
@@ -628,7 +628,7 @@ test('env draft: a script the reading changed never takes the path of the reposi
   const sb = sandbox();
   draftOver(sb, repoFiles, { [DECLARATION_PATH]: declaration, 'tools/setup.sh': SCRIPT });
   const deps = { forge: fakeForge(repoFiles), refusal: () => null };
-  const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [] }, deps);
+  const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [], account: ME }, deps);
   assert.equal(shown.ok, true, shown.text);
   assert.ok(Array.isArray(shown.pages), 'the drafted script is paged whole before the yes');
   assert.match(shown.text, /--- \.kharos\/setup\.sh, drafted by kharos \(the reading changed the repository's tools\/setup\.sh, which stays as it is; this version goes to \.kharos\/setup\.sh, which the declaration names\) ---/);
@@ -659,7 +659,7 @@ test('env draft: a script the reading changed never takes the path of the reposi
   const full = sandbox();
   const taken = { ...repoFiles, '.kharos/setup.sh': theirs, ...Object.fromEntries([2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`.kharos/setup-${n}.sh`, theirs])) };
   draftOver(full, taken, { [DECLARATION_PATH]: declaration, 'tools/setup.sh': SCRIPT });
-  const refused = showDraft(full.paths, { repo: 'example/demo', revision: 'main', notes: [] }, { forge: fakeForge(taken), refusal: () => null });
+  const refused = showDraft(full.paths, { repo: 'example/demo', revision: 'main', notes: [], account: ME }, { forge: fakeForge(taken), refusal: () => null });
   assert.equal(refused.ok, false);
   assert.match(refused.text, /problem: the reading changed the repository's tools\/setup\.sh, and the repository already has every path kharos keeps a drafted script at/);
   assert.match(refused.text, /next: fix-draft$/);
@@ -673,8 +673,8 @@ test('local environment: the drafts folder and the saved environments stay apart
   assert.equal(fs.existsSync(draftFolder(sb.paths, 'example/demo', 'main')), false);
 });
 
-/** Drafts and saves the environment of example/demo through the commands setup runs, with a script kharos drafted; the save output. */
-function draftAndSave(sb: Sandbox, account: string | null): string {
+/** Drafts and saves the environment of example/demo through the commands setup runs, with a script kharos drafted; the question shown and the save output. */
+function draftAndSave(sb: Sandbox, account: string | null): { shown: string; said: string } {
   const repoFiles = { 'package.json': '{}\n' };
   prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, (_s, _r, dir) => {
     fs.mkdirSync(dir, { recursive: true });
@@ -687,8 +687,8 @@ function draftAndSave(sb: Sandbox, account: string | null): string {
     fs.writeFileSync(path.join(dir, p), text);
   }
   const d = { forge: fakeForge(repoFiles), refusal: () => null };
-  const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [] }, d);
-  return saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account }, d);
+  const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [], account }, d);
+  return { shown: shown.text, said: saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account }, d) };
 }
 
 test('local environment: the yes that saves it records the in-session setup in the profiles of the repository, once per account and profile, and a later off stands', () => {
@@ -702,7 +702,7 @@ test('local environment: the yes that saves it records the in-session setup in t
       other: { repo: 'https://github.com/example/other', environment: 'env_01DEMO', revision: 'main', account: ME },
     },
   });
-  const said = draftAndSave(sb, ME);
+  const { said } = draftAndSave(sb, ME);
   assert.match(said, /The in-session setup is on now for profile\(s\) demo, earlier, and setup turns it on for the profile it writes next, once per profile/);
   let profiles = loadConfig(sb.paths).config.profiles;
   assert.equal(profiles.demo?.session_setup, true, 'the yes is recorded in the profile');
@@ -747,7 +747,7 @@ test('local environment: the yes that saves it records the in-session setup in t
     fs.writeFileSync(path.join(dir, p), text);
   }
   const refused = { forge: fakeForge({}), refusal: () => 'your GitHub login cannot push to example/demo, so kharos cannot make the side branch of a launch' };
-  const shown = showDraft(ro.paths, { repo: 'example/demo', revision: 'main', notes: [] }, refused);
+  const shown = showDraft(ro.paths, { repo: 'example/demo', revision: 'main', notes: [], account: ME }, refused);
   assert.match(shown.text, /^ {4}Yes saves it on this machine, outside the repository\.$/m, 'the yes does not claim it turns the in-session setup on');
   saveDraft(ro.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account: ME }, refused);
   assert.equal(loadConfig(ro.paths).config.profiles.demo?.session_setup, undefined);
@@ -755,7 +755,11 @@ test('local environment: the yes that saves it records the in-session setup in t
   const anon = sandbox();
   writeConfig(anon, { profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME }, mine: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main' } } });
   const before = fs.readFileSync(anon.paths.config, 'utf8');
-  assert.match(draftAndSave(anon, null), /^Setup turns the in-session setup on for the profile it writes next/m);
+  const anonDraft = draftAndSave(anon, null);
+  assert.match(anonDraft.shown, /outside the repository: setup turns the in-session setup on for the profile it writes next \(once per profile; a later "off" stands\)/);
+  assert.doesNotMatch(anonDraft.shown, /turns the in-session setup on in (the|its) profiles/, 'the question promises nothing the yes does not do');
+  assert.match(anonDraft.shown, /^ {4}Yes saves it on this machine, outside the repository\.$/m);
+  assert.match(anonDraft.said, /^Setup turns the in-session setup on for the profile it writes next/m);
   assert.equal(fs.readFileSync(anon.paths.config, 'utf8'), before);
   const anonSaved = loadLocal(anon.paths, 'example/demo');
   assert.equal(anonSaved.status === 'saved' && anonSaved.env.session_setup_applied_to, undefined);

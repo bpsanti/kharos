@@ -258,7 +258,7 @@ const DRAFTED_SCRIPT_PATHS = ['.kharos/setup.sh', ...[2, 3, 4, 5, 6, 7, 8, 9].ma
  * and env-check describes that pair. A repository's own script is summarized, by path and number of lines, and its
  * SHA-256 is part of the token, so a yes holds for the version the summary counted.
  */
-function drafted(paths: Paths, record: DraftRecord, dir: string, deps: DraftDeps, notes: string[] | null): Drafted {
+function drafted(paths: Paths, record: DraftRecord, dir: string, deps: DraftDeps, notes: string[] | null, account: string | null): Drafted {
   const slug = record.repo;
   let check = checkDraft(dir, dir, 'save');
   let declaration = readText(path.join(dir, DECLARATION_PATH));
@@ -337,10 +337,11 @@ function drafted(paths: Paths, record: DraftRecord, dir: string, deps: DraftDeps
   const file = shownFile(paths, localFile(paths, slug));
   const summary = summaryLines(needs.declaration, origin);
   const question = `Save this environment of ${slug} on this machine? ${startLine(script, refusal)}`;
+  const turnsOn = script !== null && !refusal && account !== null;
   lines.push(
     '',
-    `${question} Yes (recommended) keeps it in ${file}, outside the repository: ${refusal || script === null ? 'setup, /kharos:doctor and kharos env-guide then read it' : `it turns the in-session setup on in the profiles of ${slug} (once per profile; a later "off" stands), so each launch carries it to the cloud on its side branch, and the branch you launch from never changes`}; nothing is pushed, and nothing runs now. No keeps the setup as it is.`,
-    ...saveAsk({ slug, question, summary, script: origin, turnsOn: script !== null && !refusal, pages, notesGiven: notes !== null, dir }),
+    `${question} Yes (recommended) keeps it in ${file}, outside the repository: ${refusal || script === null ? 'setup, /kharos:doctor and kharos env-guide then read it' : `${turnsOn ? `it turns the in-session setup on in the profiles of ${slug}` : 'setup turns the in-session setup on for the profile it writes next'} (once per profile; a later "off" stands), so each launch carries it to the cloud on its side branch, and the branch you launch from never changes`}; nothing is pushed, and nothing runs now. No keeps the setup as it is.`,
+    ...saveAsk({ slug, question, summary, script: origin, turnsOn, pages, notesGiven: notes !== null, dir }),
     `Yes runs: kharos env-draft save --repo ${slug} --revision ${record.revision} --expect ${token}`,
     ...(scriptFile && own ? [`--- ${scriptFile.path}, the repository's own, for "${WHOLE_SCRIPT}" only ---`, scriptFile.content.replace(/\n$/, ''), `--- end of ${scriptFile.path} ---`] : []),
     'next: ask-env-save',
@@ -478,10 +479,10 @@ function saveAsk(o: { slug: string; question: string; summary: string[]; script:
   ];
 }
 
-export function showDraft(paths: Paths, opts: { repo: string; revision: string; notes?: string[] }, deps: DraftDeps): { ok: boolean; text: string; files?: TreeFile[]; pages?: string[] | null } {
+export function showDraft(paths: Paths, opts: { repo: string; revision: string; notes?: string[]; account: string | null }, deps: DraftDeps): { ok: boolean; text: string; files?: TreeFile[]; pages?: string[] | null } {
   const { record, dir } = current(paths, opts.repo, opts.revision);
   if (!fs.existsSync(dir)) throw new CommandError(`the draft folder ${dir} is gone: run /kharos:setup again`);
-  const d = drafted(paths, record, dir, deps, opts.notes ?? null);
+  const d = drafted(paths, record, dir, deps, opts.notes ?? null, opts.account);
   return { ok: d.ok, text: d.text, files: d.files, ...(d.pages !== undefined ? { pages: d.pages } : {}) };
 }
 
@@ -490,7 +491,7 @@ export function saveDraft(paths: Paths, opts: { repo: string; revision: string; 
   const { record, dir } = current(paths, opts.repo, opts.revision);
   const slug = record.repo;
   if (!fs.existsSync(dir)) throw new CommandError(`the draft folder ${dir} is gone: run /kharos:setup again`);
-  const d = drafted(paths, record, dir, deps, null);
+  const d = drafted(paths, record, dir, deps, null, opts.account ?? null);
   if (!d.ok || d.token === null || d.env === null) throw new CommandError('the draft is not ready: run kharos env-draft show, and fix what env-check calls a problem');
   if (opts.expect !== d.token) throw new CommandError('the token is not the one of the environment shown (it changed since, or it is another draft): nothing was saved. Run kharos env-draft show again, and ask again.');
   const file = saveLocal(paths, { ...d.env, saved_at: new Date(opts.now).toISOString() });

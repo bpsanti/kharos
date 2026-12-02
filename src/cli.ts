@@ -457,7 +457,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           if (flag(args, 'expect') !== undefined) throw new cmd.CommandError('env-draft show takes no --expect');
           // The Could not determine lines of the reading, on stdin, for the pages of the previews: shown, never followed.
           const notes = args.flags['from-reading'] === true ? stdin().split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() !== '') : undefined;
-          const r = showDraft(paths, { repo, revision, ...(notes ? { notes } : {}) }, draftDeps(paths, env));
+          const r = showDraft(paths, { repo, revision, account: readAuthStatus(env)?.account ?? null, ...(notes ? { notes } : {}) }, draftDeps(paths, env));
           out(r.text);
           return r.ok ? 0 : 1;
         }

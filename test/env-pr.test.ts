@@ -121,8 +121,9 @@ function prepare(paths: Paths, opts: Parameters<typeof prepareDraft>[1], clone: 
   return prepareDraft(paths, opts, clone, read);
 }
 
-function show(paths: Paths, opts: Parameters<typeof showDraft>[1], d: DraftDeps = draftDeps()): ReturnType<typeof showDraft> {
-  return showDraft(paths, opts, d);
+/** `kharos env-draft show` as an account that is known, unless `opts.account` says otherwise. */
+function show(paths: Paths, opts: Omit<Parameters<typeof showDraft>[1], 'account'> & { account?: string | null }, d: DraftDeps = draftDeps()): ReturnType<typeof showDraft> {
+  return showDraft(paths, { account: ME, ...opts }, d);
 }
 
 /** Every page fits its rows, and the pages put back together hold each file whole, the notes and the result line. */
@@ -323,7 +324,7 @@ test('env draft: with a script kharos drafted, it is paged whole before one ques
     assert.doesNotMatch(shown.text, /description "/, 'nothing is left only in a description');
     assert.ok(shown.text.includes(`the question and the folder of the files, ${dir}:`), 'the folder is in the message before the call');
     assert.match(shown.text, /Only a pick of the yes option is a yes\./);
-    saved = saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs: kharos env-draft save'), now: T0 }, d);
+    saved = saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs: kharos env-draft save'), now: T0, account: ME }, d);
   } finally {
     process.chdir(cwd);
   }
