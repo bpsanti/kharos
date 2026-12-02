@@ -59,7 +59,7 @@ The person wants this done once, with as few questions as possible: never ask wh
      A call holds at most 4 questions: when the pages and this question leave no room for another question of this step (the environment, its setup script, open sessions), ask that one in a call of its own first.
      When the output does not offer `unblock-all` (it has nothing to change without the statement), do not offer it: the output's options are as-is, recommended, and the option with the statement.
      Write the whole text of every preview before the question too. "Read all of it first" is not a yes: end the turn with that text as the last message, and ask again once the person answers.
-     When the output offers no mode (unblock-all is picked already), its question is only whether to confirm what unblock all frees, with the yes first, labeled (recommended).
+     When the output offers no mode (unblock-all is picked already), its question is only whether to confirm what unblock all frees, with the yes first, labeled (recommended), and No last, which keeps the rules as they are: on No, run step 3 again with `--permissions as-is`.
      The option with the statement "this account has no organization settings" comes after the others and is never labeled recommended; never pick it for the person.
      The label changes only the order and the wording: it never answers for the person, and nothing is turned on until they pick it and setup runs with its token.
      Then run step 3 again with the flags the output names for the option picked (`--permissions <mode>`, and, for unblock all, `--unblock-expect <the token it printed>`, with `--no-org-settings` for the option with the statement); setup then turns all of it on itself, and only with that token.
@@ -67,6 +67,7 @@ The person wants this done once, with as few questions as possible: never ask wh
    - `next: ask-max-open`: ask one AskUserQuestion with the numbers the output offers, the recommended one first, and its trade-off in the description; then run step 3 again with `--max-open <n>`.
    - Whenever the output has a line that starts with `Ask too: open sessions:`, add that question to the AskUserQuestion call of this step when the call has room for it (at most 4 questions), otherwise ask it in a call of its own first, with the numbers it offers, and pass `--max-open <n>` from then on.
    - `next: ready`: the summary is the end of the setup.
+     When it has a line that starts with `tip, for faster session starts`, write that line word for word, never shortened, as a paragraph of its own in your last message of the setup, after the accounts of step 6: Claude Code may fold the output of a command, so that message is where the person reads it.
      When its `Next:` line starts with `/kharos:permissions`, carry it out now: run `kharos action permissions --session ${CLAUDE_SESSION_ID}` and follow the instructions it prints exactly, with `on` as their request.
      Otherwise stop.
    - `next: not-ready`: show the fix it names, say whose step it is, and stop.

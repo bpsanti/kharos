@@ -302,8 +302,11 @@ test('doctor: with the in-session setup on, a tip says to paste the same script 
   assert.match(tip?.detail ?? '', /1\. run kharos env-guide --profile demo --copy, which copies tools\/cloud\/setup\.sh with one line more/);
   assert.match(tip?.detail ?? '', /https:\/\/claude\.ai\/code .*paste it under Setup script/);
   assert.match(tip?.detail ?? '', /kharos never pastes it/);
-  // Setup's next line does not change: the tip is not a step.
-  assert.equal(setup(sb, d).next.kind, 'ready');
+  // Setup's next line does not change: the tip is not a step. Its summary carries the same tip, for the person to read.
+  const done = setup(sb, d).next;
+  if (done.kind !== 'ready') return assert.fail(done.kind);
+  assert.ok(done.summary.includes(tip?.detail ?? ''), 'the summary has the tip, whole');
+  assert.match(done.summary.at(-1) ?? '', /^Next: /, 'the tip comes before the next step');
 
   // Off, there is no hook to skip it: no tip.
   const off = sandbox();
@@ -314,6 +317,8 @@ test('doctor: with the in-session setup on, a tip says to paste the same script 
   setup(off, d, { sessionSetup: true });
   assert.equal(off && loadConfig(off.paths).config.profiles.demo?.session_setup, true);
   assert.equal(check(off, d, 'in-session setup'), undefined);
+  const known = setup(off, d).next;
+  assert.ok(known.kind === 'ready' && !known.summary.some((l) => l.startsWith('tip, ')), 'nor in the summary');
   // Once the script changes, the environment no longer runs that same script: the tip is back.
   const changed = deps(branch(LIGHT, { 'tools/cloud/setup.sh': 'echo other\n' }));
   assert.equal(check(off, changed, 'in-session setup')?.level, 'info');

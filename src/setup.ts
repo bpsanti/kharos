@@ -16,7 +16,7 @@ import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
-import { SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
+import { pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
@@ -252,6 +252,9 @@ export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSetti
   ];
 }
 
+/** Why unblock all is not offered when everything it can turn on is on already. */
+const ALREADY_IN_PLACE = 'already in place';
+
 /** Everything kharos can free for this account, in one step: available while any of its parts is, or while the statement that this account has no organization settings would make them available. */
 function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean): PermissionOption {
   const out = parts?.filter((p) => p.unavailable && !p.on) ?? [];
@@ -261,7 +264,7 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
     if (option.unavailable) {
       return {
         ...option,
-        unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === 'already in place' ? 'what it can turn on without that statement is on' : option.unavailable})`,
+        unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === ALREADY_IN_PLACE ? 'what it can turn on without that statement is on' : option.unavailable})`,
       };
     }
     return { ...option, note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it` };
@@ -276,7 +279,7 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
       : out.length === parts.length
         ? out.map((p) => p.unavailable).join('; ')
         : describeUnblockAll(parts).overall === 'on' || parts.every((p) => p.on || p.unavailable)
-          ? 'already in place'
+          ? ALREADY_IN_PLACE
           : null,
   };
   return out.length && out.length < (parts?.length ?? 0) ? { ...option, note: `here it leaves out: ${out.map((p) => `${p.title} (${p.unavailable})`).join('; ')}` } : option;
@@ -525,7 +528,11 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     const wanted = input.permissions === 'default' ? 'as-is' : (permissionChoice(input.permissions) ?? input.permissions);
     const picked = options.find((o) => o.id === wanted);
     if (!picked || !isPermissionChoice(picked.id)) throw new SetupError(`--permissions must be one of ${PERMISSION_CHOICES.join(', ')} (default is as-is)`);
-    if (picked.unavailable && !/already in place/.test(picked.unavailable)) throw new SetupError(`${picked.title} is not available here: ${picked.unavailable}`);
+    // Unblock all already in place stays a valid answer for a profile that holds it, as when setup runs again with the flags
+    // of a confirmed unblock all, also when only the statement that this account has no organization settings would free more.
+    // Picked for the first time there, it would only write the mode with nothing turned on, so it is refused.
+    const inPlace = picked.id === 'unblock-all' && permissionOptions(ua.parts)[0]?.unavailable === ALREADY_IN_PLACE && (existing?.permissions === 'unblock-all' || !ua.noOrgSettings);
+    if (picked.unavailable && !inPlace) throw new SetupError(`${picked.title} is not available here: ${picked.unavailable}`);
     choice = picked.id;
   } else if (existing?.permissions) choice = existing.permissions;
   // Unblock all, picked now: its one confirmation is the token of what it frees, asked with the mode when it is missing.
@@ -633,6 +640,12 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const todo = choice ? permissionAction(choice, unblockAllOn || unblockNow) : null;
   // A permissions warning that the next action fixes is that action, not a second thing to look at.
   const open = warns.filter((c) => !(todo && c.name === `${name}: permissions`));
+  // The tip to paste the script into the environment as well, for faster session starts: for a script the in-session
+  // setup will run from the drafted pull request, or the doctor's own tip for a declared one the environment is not known to run.
+  const tip =
+    sessionSetup && drafted?.setup_script
+      ? pasteTip(drafted.setup_script, `kharos env-guide --repo ${slug} --revision ${drafted.branch} --copy (the same script as on ${revision} once ${drafted.url} is merged)`, envLabel)
+      : (checks.find((c) => c.level === 'info' && c.name === `${name}: in-session setup`)?.detail ?? null);
   const summary = [
     `Ready: profile ${name}${isDefault ? ' (default)' : ''} launches on ${where} in ${env.name ? `"${env.name}"` : env.id}.${drafted ? ` ${DECLARATION_PATH} is in ${drafted.url}${unchecked}: ${whenLaunchesUse(drafted, revision)}${sessionSetup && drafted.setup_script ? ', and the in-session setup is on for this profile' : ''}.` : ''}`,
     confirmed ? `GitHub: Claude reaches ${slug}.` : `GitHub: not confirmed for ${slug} yet; the first launch checks it before any session starts, at no cost.`,
@@ -643,6 +656,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
       : open.length
         ? [`Check: ${open.length} warning(s) in /kharos:doctor; the first: ${(open[0] as Check).name}: ${clean((open[0] as Check).detail, 160)}`]
         : []),
+    ...(tip ? [tip] : []),
     `Next: ${todo ?? '/kharos:run "<instruction>"'}`,
   ];
   return result({ kind: 'ready', summary });
@@ -699,6 +713,8 @@ function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo:
     });
   }
   if (ua) options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'] });
+  // Only whether to confirm is asked: the person can still decline it, as in /kharos:permissions, and keep the rules as they are.
+  if (confirmOnly) options.push({ label: 'No', runs: 'step 3 with --permissions as-is', preview: ['No: nothing changes; the rules stay as they are (as-is).'] });
   options.forEach((o, i) => (o.recommended = i === 0));
   const question = confirmOnly ? `Unblock all for this account, with everything the pages before show, for ${repo}?` : `How should kharos handle permission prompts for ${repo}?`;
   const out = confirmCall(question, options, ua ? ua.text : null, 'what unblock all frees');
