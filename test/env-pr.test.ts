@@ -390,6 +390,18 @@ test('env draft: the repository\'s own script is only summarized, by path and li
   }
 });
 
+test('env draft: when GitHub cannot be read, the repository\'s own script is not taken for one kharos drafted, and nothing is saved', () => {
+  const sb = sandbox();
+  const repo = { 'package.json': '{}\n', 'tools/cloud/bootstrap.sh': SCRIPT };
+  prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf(repo));
+  draft(sb, { [DECLARATION_PATH]: DECLARATION });
+  const token = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }, draftDeps(repo)).text, 'Yes runs');
+  const down: DraftDeps = { forge: { ...repoAt(repo), snapshot: () => ({ ok: false, error: 'gh: HTTP 502' }) }, refusal: () => null };
+  assert.throws(() => show(sb.paths, { repo: 'example/demo', revision: 'main' }, down), (e: unknown) => e instanceof CommandError && /could not be read with gh \(gh: HTTP 502\)/.test(e.message) && /env-draft show again/.test(e.message));
+  assert.throws(() => saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, down), /could not be read with gh \(gh: HTTP 502\)/);
+  assert.equal(loadLocal(sb.paths, 'example/demo').status, 'none', 'nothing was saved');
+});
+
 test('env draft: each step needs the token of what the person saw; another token, or files changed since, change nothing', () => {
   const sb = sandbox();
   const clone: string[] = [];

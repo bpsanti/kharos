@@ -402,7 +402,7 @@ export function setupLine(s: Session): string | null {
   if (!e.local) return `environment setup: a hook on the side branch ${e.branch} (from ${e.base}) ${runs}`;
   const slug = repoSlug(s.repo);
   const changed = e.local.script_changed
-    ? ` Note: ${e.script} changed on ${e.base} since you saved that environment on ${e.local.saved_at.slice(0, 10)}, and the session runs it as it is now; kharos env review ${slug} shows it and asks to keep it.`
+    ? ` Note: ${e.script} changed on ${e.base} since you saved that environment on ${e.local.saved_at.slice(0, 10)}, and the session runs it as it is now; kharos env review ${slug} --revision ${e.base} shows it and asks to keep it.`
     : '';
   return `environment setup: ${localLabel(s.repo)} goes on the side branch ${e.branch} (from ${e.base}), with a hook that ${runs}${changed}`;
 }

@@ -136,7 +136,7 @@ test('local environment: a repository script is read from the branch at the laun
   const s2 = launch(sb2, moved);
   assert.ok(s2.session_setup?.status === 'applied' && s2.session_setup.local?.script_changed === true);
   assert.deepEqual(readSetupConfig(JSON.parse(moved.created[0]!.files[SETUP_CONFIG_PATH]!)).sha256, sha(changed), 'the session runs the script as it is now');
-  assert.match(setupLine(s2) ?? '', / Note: tools\/cloud\/bootstrap\.sh changed on main since you saved that environment on 2026-11-25, and the session runs it as it is now; kharos env review example\/demo shows it and asks to keep it\.$/);
+  assert.match(setupLine(s2) ?? '', / Note: tools\/cloud\/bootstrap\.sh changed on main since you saved that environment on 2026-11-25, and the session runs it as it is now; kharos env review example\/demo --revision main shows it and asks to keep it\.$/);
 
   // Gone from the branch: the launch goes on without the in-session setup, and says why.
   const sb3 = sandbox();
@@ -259,7 +259,7 @@ test('doctor: the repository script a saved environment names changed since it w
   const changed = checks.find((c) => c.name === 'demo: local environment');
   assert.equal(changed?.level, 'warn');
   assert.match(changed?.detail ?? '', /^the repository's tools\/cloud\/bootstrap\.sh changed on main since you saved the environment on 2026-11-25, and each session runs it as it is now$/);
-  assert.deepEqual(changed?.fix, ['Review it: kharos env review example/demo shows it whole and asks to keep it (/kharos:doctor offers it).']);
+  assert.deepEqual(changed?.fix, ['Review it: kharos env review example/demo --revision main shows it whole and asks to keep it (/kharos:doctor offers it).']);
 
   // A file that cannot be used is a warning, with the fix.
   fs.writeFileSync(localFile(sb.paths, 'example/demo'), '{ broken');

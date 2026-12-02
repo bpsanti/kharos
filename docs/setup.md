@@ -284,7 +284,7 @@ When `gh` cannot read its state, it counts as open, setup and `/kharos:doctor` s
 
 The saved environment is a file of kharos's configuration folder, next to the profiles and the declared accounts: `~/.config/kharos/environments/<owner>/<name>.json`, one per repository, the same for every account (`environments/` under `KHAROS_HOME` when it is set).
 It holds the declaration as you saw it, and the setup script: the repository's own by its path and SHA-256, read from the launch branch at each launch, or the one kharos drafted, whole, since the repository does not have it.
-kharos checks the file as it checks a declaration, and a file changed by hand that no longer matches what you saw is not used, which `/kharos:doctor` says.
+kharos checks the file at each launch: it must still be a valid record with a valid declaration, and a script kharos drafted must still have the SHA-256 it was saved with; otherwise it is not used, and `/kharos:doctor` says so.
 
 At each launch from a branch with no `.kharos/environment.json`, kharos puts the saved declaration, and the script it drafted, in the commit of the launch's side branch `kharos/<id>`, with the [in-session setup](#the-in-session-setup) hook, and the session starts there: the same side branch, and the same commit, that unblock all uses, so the branch you launch from never changes.
 A script of the repository is not written again: the branch has it.
@@ -295,7 +295,7 @@ The saved environment turns the in-session setup on for its repository by itself
 |---|---|---|
 | a `.kharos/environment.json` | the branch's, and its script runs in the session only with `session_setup` on in the profile, as before | `/kharos:doctor` says the saved one is ignored, and offers to delete it (`kharos env delete <owner/repo>`) |
 | none, and a saved environment | the saved one, on the side branch | `/kharos:list` marks the session `(local environment)` |
-| none, and a saved environment whose repository script changed since you saved it | the saved one, with the script as it is now | the launch and `/kharos:doctor` say it changed, and offer `kharos env review <owner/repo>`, which shows it whole and, on your yes, records that version |
+| none, and a saved environment whose repository script changed since you saved it | the saved one, with the script as it is now | the launch and `/kharos:doctor` say it changed, and offer `kharos env review <owner/repo> --revision <branch>`, which shows it whole and, on your yes, records that version |
 | none, and nothing saved | nothing, as before | setup offers to draft it |
 
 It works from the first launch, with no pull request to wait for.
@@ -351,8 +351,8 @@ The hook skips only when the stamp has the SHA-256 of the exact script on the la
 It is a tip, not a step: nothing waits on it, setup asks nothing more, kharos never pastes it, and it is not shown once you confirmed in setup that the environment runs that same script.
 
 It is not available when the organization allows only managed hooks, or when your GitHub login cannot push to the repository.
-A launch it cannot set up (no `gh`, no declaration on that branch and none saved, a branch whose own declaration outranks the saved one while the profile has `session_setup` off, a side branch that could not be made) goes on without it, and its `environment setup:` line says why.
-`/kharos:setup` with `--session-setup off`, or `"session_setup": false` in the profile, turns it off.
+A launch it cannot set up (no `gh`, no declaration on that branch and none saved, a branch whose own declaration outranks the saved one while the profile has no `session_setup` answer, a side branch that could not be made) goes on without it, and its `environment setup:` line says why.
+`/kharos:setup` with `--session-setup off`, or `"session_setup": false` in the profile, turns it off: nothing is then read or written for it, and the launch prints no such line.
 
 ## What kharos knows about an environment
 
@@ -381,7 +381,7 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 | `environment` | warning, when the environment was not confirmed for the repository and either the repository ships `tools/cloud/bootstrap.sh` while the environment was only picked by name or used on other repositories, or the account has routines, none use it, and it was not picked by name; or when the setup script changed on the profile's revision since you confirmed ("the setup script changed on <revision>; paste it again"). With no routine yet, information only | `/kharos:setup`, which picks it by name and asks about the setup script; for a changed script, `kharos env-guide --profile <name> --copy`, paste it into the environment, and confirm it with `/kharos:setup` |
 | `environment needs` | what `.kharos/environment.json` declares and what of it is still manual; a warning when you have not confirmed that the environment has the manual part (or it changed since), when the file cannot be used, or when it declares a script that is not on the branch | set it on https://claude.ai/code and confirm it with `/kharos:setup`; a broken file or a missing script is fixed on the branch |
 | `in-session setup` | `session_setup` is on, but the branch declares no script and none is saved, or the organization allows only managed hooks (warning); with an open pull request of the declaration, it names it. While it runs a declared script, the tip to paste that script into the environment too (information), unless you confirmed the environment runs that same script | merge that pull request, or draft one (`/kharos:setup` keeps it on this machine, `/kharos:env-draft` in a checkout), paste the script instead, or turn it off |
-| `local environment` | the environment saved on this machine for the repository: in use (ok); ignored because the launch branch has its own declaration (warning); the repository's script it names changed since you saved it (warning); a file that cannot be used, or a login that cannot push the side branch (warning) | delete the ignored one (`kharos env delete <owner/repo>`, which the doctor offers); review the script (`kharos env review <owner/repo>`, which the doctor offers); draft it again with `/kharos:setup` |
+| `local environment` | the environment saved on this machine for the repository: in use (ok); ignored because the launch branch has its own declaration (warning); the repository's script it names changed since you saved it (warning); a file that cannot be used, or a login that cannot push the side branch (warning) | delete the ignored one (`kharos env delete <owner/repo>`, which the doctor offers); review the script (`kharos env review <owner/repo> --revision <branch>`, which the doctor offers); draft it again with `/kharos:setup` |
 | `account files` | profiles or sessions of this account still sit in the files every account shared (warning) | `/kharos:setup` once on this account |
 | `profile <name>` | the profile was set up on another Claude account (information, or a failure when named with `--profile`) | `/kharos:setup` on this account |
 | `commits` | (information) how cloud commits are authored | see [Commit identity](#commit-identity) |
