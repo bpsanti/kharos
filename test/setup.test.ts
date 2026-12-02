@@ -11,10 +11,10 @@ import { accountKey, resolvePaths, sharedPaths } from '../src/paths.ts';
 import { updateRegistry } from '../src/registry.ts';
 import { result as showResult } from '../src/commands.ts';
 import { saveEnvironments } from '../src/state.ts';
-import { applyUnblockAll, preview } from '../src/unblock-all.ts';
+import { applyUnblockAll, preview, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF } from '../src/unblock-all.ts';
 import { formatSetup, parseScheduleView, readGitHub, runSetup, type SetupInput } from '../src/setup.ts';
-import { confirmTextOf, HEADS_EMPTY, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
-import { CONFIRM_PAGE_TITLE, PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
+import { assertFitsTerminal, confirmTextOf, HEADS_EMPTY, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
 
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -605,8 +605,8 @@ test('setup: the permission question puts unblock all first, as the recommended 
   const confirm = optionsOf(formatSetup(picked));
   assert.deepEqual(confirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false], ['No', false]], 'the yes first, recommended, and a no that keeps the rules as they are');
   assert.match(formatSetup(picked), /--- option 3: "No"; it runs step 3 with --permissions as-is ---\nNo: nothing changes; the rules stay as they are \(as-is\)\./);
-  assert.deepEqual(confirm[0]?.preview.slice(0, 2), ['Yes: unblock all, for this Claude account.', 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.'], 'what picking it confirms comes right after the title');
-  assert.match(formatSetup(picked), /The question, its own text: "Unblock all for this account, with everything the pages before show, for example\/demo\? A preview that shows "N lines hidden", or "can't show the full preview"/);
+  assert.deepEqual(confirm[0]?.preview.slice(0, 2), ['Yes: unblock all, for this Claude account.', 'Picking it confirms all that the pages before show, at once, auto mode for this account included.'], 'what picking it confirms comes right after the title');
+  assert.match(formatSetup(picked), /The question, its own text: "Unblock all for this account, with everything the pages before show, for example\/demo\? A preview that says "N lines hidden" or "can't show the full preview" is cut/);
   assertDrawable(formatSetup(picked));
   assert.equal(confirmTextOf(pagesOf(formatSetup(picked))), r.next.unblockAll.text, 'the confirmation pages hold the whole text');
   assert.deepEqual(loadConfig(sb.paths).config.profiles, {});
@@ -674,7 +674,11 @@ test('setup: with no copy of the managed settings, plain unblock all is recommen
   assert.match(eText, new RegExp(`--permissions unblock-all --unblock-expect ${e.next.unblockAll.token} ---`));
   const eUnblock = optionsOf(eText)[0];
   assert.equal(eUnblock?.label, 'Unblock all');
-  assert.match(eUnblock?.preview[4] ?? '', /^note: here it leaves out: the unblock preset/, 'the parts it leaves out are in its preview, last');
+  assert.equal(
+    eUnblock?.preview[4],
+    'note: here it leaves out the confirmation of the unblock preset and automatic unblock; the pages say why; with the statement of no organization settings, it frees all of it',
+    'the parts it leaves out are in its preview, last, by their short names',
+  );
   // Picked without its token, only whether to confirm is asked, and the person can still say no.
   const eConfirm = optionsOf(formatSetup(edits.ask({ permissions: 'unblock-all' })));
   assert.deepEqual(eConfirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Unblock all, no org settings', false], ['Read all of it first', false], ['No', false]]);
@@ -714,6 +718,7 @@ test('setup: with no copy of the managed settings, plain unblock all is recommen
 function assertDrawable(text: string): void {
   for (const o of optionsOf(text)) assert.ok(o.preview.join('\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\n').length} characters`);
   for (const p of pagesOf(text)) assert.ok(p.split('\n').reduce((n, l) => n + previewRows(l), 0) <= PREVIEW_ROWS, `a page over ${PREVIEW_ROWS} rows:\n${p}`);
+  assertFitsTerminal(text);
 }
 
 test('setup: in the permission question, the preview of each option holds what it does, costs, leaves out and confirms, short enough to draw, and the text it confirms is on pages before it', () => {
@@ -726,26 +731,26 @@ test('setup: in the permission question, the preview of each option holds what i
   if (r.next.kind !== 'ask-permissions' || !r.next.unblockAll?.noOrgSettings) return assert.fail('the permission question, with the statement');
   const text = formatSetup(r);
   // The notice names both things a person may see, in each question's own text.
-  const notice = 'A preview that shows "N lines hidden", or "can\'t show the full preview" in place of its text, did not show all of it: pick "Read all of it first", which answers nothing.';
+  const notice = 'A preview that says "N lines hidden" or "can\'t show the full preview" is cut: pick "Read all of it first".';
   assert.ok(text.includes(`The question, its own text: "How should kharos handle permission prompts for example/demo? ${notice}"`));
-  assert.ok(text.includes(`each option shows one page, and picking one answers nothing. ${notice}"`), 'in the page questions too');
+  assert.ok(text.includes('picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Read all of it first" in the last question." Options:'), 'in the page questions too');
   const opts = optionsOf(text);
   assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['Unblock all', true], ['As-is', false], ['Unblock all, no org settings', false], ['Read all of it first', false]]);
   const [unblock, asIs, statement, read] = opts;
   const ua = r.next.options.find((o) => o.id === 'unblock-all');
   const keep = r.next.options.find((o) => o.id === 'as-is');
-  const confirms = 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.';
-  assert.deepEqual(unblock?.preview, [ua?.title, confirms, `does: ${ua?.does}`, `trade-off: ${ua?.tradeoff}`, `note: ${ua?.note}`], 'title, what picking it confirms, does, trade-off, then the note');
+  const confirms = 'Picking it confirms all that the pages before show, at once, auto mode for this account included.';
+  assert.deepEqual(unblock?.preview, [ua?.title, confirms, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF, `note: ${ua?.previewNote}`], 'title, what picking it confirms, does, trade-off, then the note');
   assert.deepEqual(asIs?.preview, [keep?.title, `does: ${keep?.does}`, `trade-off: ${keep?.tradeoff}`]);
   assert.equal(statement?.preview[1], confirms, 'what picking it confirms comes right after the title');
-  assert.match(statement?.preview[2] ?? '', /states that this account has no organization settings\. kharos cannot check that statement/);
+  assert.match(statement?.preview[2] ?? '', /states that this account has no organization settings, which kharos cannot check/);
   assert.match(statement?.preview[3] ?? '', /^Check first: open an interactive Claude Code session with this account/);
   assert.match(read?.preview[0] ?? '', /^Not an answer/);
   assertDrawable(text);
   assert.ok((unblock?.preview.join('\n').length ?? 0) < PREVIEW_MAX_CHARS);
   // The whole text it confirms, every line, over pages in questions before it.
   const pages = pagesOf(text);
-  assert.ok(pages.length > 0 && pages.every((p) => p.startsWith(`${CONFIRM_PAGE_TITLE}\n`)));
+  assert.ok(pages.length > 0 && pages.every((p) => p.startsWith('```')), 'each page is fenced');
   assert.equal(confirmTextOf(pages), r.next.unblockAll.text);
   assert.ok(text.indexOf('Question 1 (header "Frees 1")') < text.indexOf('The question, its own text:'), 'the pages come before the question that is answered');
   assert.match(text, /A call holds at most 4 questions: ask any other question of this step \(the environment, its setup script, open sessions\) in a call of its own, before this one, when it does not fit\./);

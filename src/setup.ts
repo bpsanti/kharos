@@ -11,12 +11,12 @@ import path from 'node:path';
 import { migrate } from './accounts.ts';
 import { ACCOUNT_AUTO_CAVEAT, ACCOUNT_AUTO_EFFECT, readAccountMode } from './account-mode.ts';
 import { CommandError } from './commands.ts';
-import { applyUnblockAll, approveUnblockAll, describeUnblockAll, NO_ORG_SETTINGS_STATEMENT, preview, readUnblockAll, UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_DOES, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_TRADEOFF, withNoOrgSettings, type Part } from './unblock-all.ts';
+import { applyUnblockAll, approveUnblockAll, describeUnblockAll, leftOut, leftOutShort, NO_ORG_SETTINGS_TITLE, preview, readUnblockAll, UNBLOCK_ALL_DOES, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_TRADEOFF, unblockAllPreview, withNoOrgSettings, type Part } from './unblock-all.ts';
 import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
-import { pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
+import { pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
@@ -124,6 +124,8 @@ export interface PermissionOption {
   unavailable: string | null;
   /** Something the person should know before choosing it, such as a part left out here. */
   note?: string;
+  /** The same, short, for the option's preview, whose pages say the rest. */
+  previewNote?: string;
 }
 
 export interface EnvironmentChoice {
@@ -267,7 +269,11 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
         unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === ALREADY_IN_PLACE ? 'what it can turn on without that statement is on' : option.unavailable})`,
       };
     }
-    return { ...option, note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it` };
+    return {
+      ...option,
+      note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it`,
+      previewNote: `${option.previewNote ? `${option.previewNote}; ` : ''}with the statement of no organization settings, it frees all of it`,
+    };
   }
   const option: PermissionOption = {
     id: 'unblock-all',
@@ -282,7 +288,9 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
           ? ALREADY_IN_PLACE
           : null,
   };
-  return out.length && out.length < (parts?.length ?? 0) ? { ...option, note: `here it leaves out: ${out.map((p) => `${p.title} (${p.unavailable})`).join('; ')}` } : option;
+  const note = parts ? leftOut(parts) : null;
+  const previewNote = parts ? leftOutShort(parts) : null;
+  return note && previewNote ? { ...option, note, previewNote } : option;
 }
 
 const CHOICE_TEXT: Record<PermissionChoice, string> = {
@@ -699,7 +707,7 @@ function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo:
       options.push({
         label: confirmOnly ? 'Yes, unblock all' : 'Unblock all',
         runs: `step 3 with --permissions unblock-all --unblock-expect ${ua?.token ?? ''}`,
-        preview: [confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, UNBLOCK_ALL_CONFIRMS, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`, ...(unblock.note ? [`note: ${unblock.note}`] : [])],
+        preview: unblockAllPreview(confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, unblock.previewNote ?? null),
       });
     } else {
       options.push({ label: 'As-is', runs: 'step 3 with --permissions as-is', preview: [o.title, `does: ${o.does}`, `trade-off: ${o.tradeoff}`] });
@@ -709,7 +717,7 @@ function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo:
     options.push({
       label: 'Unblock all, no org settings',
       runs: `step 3 with --permissions unblock-all --no-org-settings --unblock-expect ${ua.noOrgSettings}`,
-      preview: ['Unblock all, with the statement "this account has no organization settings"', UNBLOCK_ALL_CONFIRMS, ...NO_ORG_SETTINGS_STATEMENT, `does: ${unblock.does}`, `trade-off: ${unblock.tradeoff}`],
+      preview: unblockAllPreview(NO_ORG_SETTINGS_TITLE, null, true),
     });
   }
   if (ua) options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'] });
@@ -758,9 +766,9 @@ export function formatSetup(r: SetupResult): string {
       const what = [...(n.script ? [`runs ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual.replace(/^have /, 'has ')] : [])].join(', and ');
       const opts: Array<[string, string, string[]]> = [
         ['In-session setup', '--session-setup on', [
-          `Picking it turns the in-session setup on for this profile: each session runs ${n.script ?? 'the declared setup script'} as it starts, with nothing pasted.`,
-          `does: ${SESSION_SETUP_DOES}`,
-          `trade-off: ${SESSION_SETUP_COST}`,
+          `Picking it turns the in-session setup on: each session runs ${n.script ?? 'the declared setup script'} as it starts, nothing pasted.`,
+          SESSION_SETUP_PREVIEW_DOES,
+          SESSION_SETUP_PREVIEW_COST,
           ...(n.manual.length ? [`still yours to set on claude.ai/code: ${n.manual.join('; ')}`] : []),
         ]],
         ['Yes', '--confirmed', [`Yes: ${label} ${what}; setup records it, and the setup script is not run in the sessions.`]],

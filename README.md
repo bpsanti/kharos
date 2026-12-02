@@ -117,7 +117,14 @@ claude plugin install kharos@kharos
 When the plugin is there already, they say `already on disk` and `already installed`, and you can go on.
 The install prints `1 userConfig option not yet set`: that is the Slack webhook, which you can ignore.
 Inside Claude Code, the same two steps are `/plugin marketplace add bpsanti/kharos` and `/plugin install kharos@kharos`; restart Claude Code afterwards.
-Asked in plain words to install kharos from its link, Claude installs it and tells you to run `/reload-plugins` (or restart Claude Code); it goes on into setup only when you asked for that too, and otherwise asks "Want me to set it up now?" first.
+The plugin's commands and its guide load in a session only after `/reload-plugins` or a restart, and only you can run either.
+
+Asked in plain words to install kharos from its link, Claude reads this README, runs the two commands above, and asks you to run `/reload-plugins` (or restart Claude Code).
+Once you have run it and tell Claude to go on, kharos's guide is loaded: Claude goes on into setup when you asked for that too, and otherwise asks "Want me to set it up now?" first.
+
+> **For an agent installing kharos on request:** after the two commands, stop, ask the person to run `/reload-plugins` (or restart Claude Code) and to tell you once it is done, and end your turn.
+> Until then the plugin is not loaded in this session: do not read its files from the plugin cache, and do not start setup.
+> Once they tell you, follow kharos's guide (the `kharos-guide` skill) for the rest; it sets kharos up only when they asked for that in plain words.
 
 ### 2. Open Claude Code in the repository
 
