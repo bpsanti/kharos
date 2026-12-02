@@ -759,6 +759,16 @@ test('local environment: the yes that saves it records the in-session setup in t
   assert.equal(fs.readFileSync(anon.paths.config, 'utf8'), before);
   const anonSaved = loadLocal(anon.paths, 'example/demo');
   assert.equal(anonSaved.status === 'saved' && anonSaved.env.session_setup_applied_to, undefined);
+  // Sharing with no account known turns nothing on either, not even another account's unanswered profile.
+  writeConfig(anon, { profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main' }, theirs: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' } } });
+  const anonGh = github({ 'package.json': '{}\n' }).gh;
+  const shareShown = shareLocal(anon.paths, { repo: 'example/demo', revision: 'main', now: T0, account: null }, shareDeps(anonGh));
+  assert.doesNotMatch(shareShown.text, /turns the in-session setup on/);
+  const anonOpened = shareLocal(anon.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shareShown.text, 'kharos env share example/demo --revision main'), now: T0, account: null }, shareDeps(anonGh));
+  assert.doesNotMatch(anonOpened.text, /is on now/);
+  const anonProfiles = loadConfig(anon.paths).config.profiles;
+  assert.deepEqual([anonProfiles.demo?.session_setup, anonProfiles.theirs?.session_setup], [undefined, undefined]);
+  assert.equal(readDraft(anon.paths, 'example/demo', 'main')?.pull_request?.session_setup_applied_to, undefined);
 });
 
 test('local environment: save, share, the merged declaration wins and the saved one is deleted, and a launch still runs the script in the session', () => {

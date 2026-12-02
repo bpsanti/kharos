@@ -501,7 +501,7 @@ export function saveDraft(paths: Paths, opts: { repo: string; revision: string; 
   // The yes said each session runs the script: it is recorded in this account's profiles of the repository, once each,
   // and setup records it in the profile it is writing; a later answer of the person stands.
   const account = opts.account ?? null;
-  const { turned, covered } = script !== null && !refusal && account !== null ? turnOnSessionSetup(paths, slug, account, false) : { turned: [], covered: [] };
+  const { turned, covered } = script !== null && !refusal ? turnOnSessionSetup(paths, slug, account, false) : { turned: [], covered: [] };
   if (covered.length) markSessionSetupLocal(paths, slug, covered.map((n) => profileKey(account, n)));
   return [
     `Saved the environment of ${slug} on this machine: ${shownFile(paths, file)}. Nothing went to the repository, and nothing ran.`,
@@ -592,9 +592,11 @@ function savedOrFail(paths: Paths, repo: string): { env: LocalEnvironment } {
 /**
  * Turns the in-session setup on for this account's profiles of the repository: with `unanswered`, only those that
  * have no answer of their own; otherwise every one that does not have it on already. `turned` names the profiles it
- * changed, `covered` every profile of this account and repository, on already or turned on now.
+ * changed, `covered` every profile of this account and repository, on already or turned on now. With no known
+ * account it changes none: a profile cannot be told apart from another account's.
  */
 function turnOnSessionSetup(paths: Paths, slug: string, account: string | null, unanswered: boolean): { turned: string[]; covered: string[] } {
+  if (account === null) return { turned: [], covered: [] };
   const loaded = loadConfig(paths);
   if (!loaded.exists) return { turned: [], covered: [] };
   const mine = Object.entries(loaded.config.profiles).filter(([, p]) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase() && !otherAccount(p, account));
@@ -644,7 +646,7 @@ export function shareLocal(paths: Paths, opts: { repo: string; revision?: string
   const free = freeBranch(forge, slug, `kharos/environment-${token.slice(0, 8)}`);
   if (!free.ok) nameError = free.error;
   const branch = free.ok ? free.branch : `kharos/environment-${token.slice(0, 8)}`;
-  const turnsOn = script !== null && deps.refusal(slug) === null;
+  const turnsOn = script !== null && opts.account !== null && deps.refusal(slug) === null;
 
   if (opts.expect === undefined) {
     const pages = previewPages(files, null, null);
