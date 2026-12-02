@@ -17,7 +17,7 @@ import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
 import { cannotPush, MANAGED_HOOKS_ONLY, pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
-import { effective, loadLocal, localLabel, scriptOf } from './local-env.ts';
+import { draftedInTheWay, effective, loadLocal, localLabel, scriptOf } from './local-env.ts';
 import type { RemoteSettings } from './permissions.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
@@ -440,6 +440,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const declaredBy = local ? localLabel(url) : `${DECLARATION_PATH} of ${slug}`;
   const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
   const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : scriptOf(local, scriptPath, (f) => deps.setupScript(url, revision, f))) : null;
+  const blocked = draftedInTheWay(local, `${slug}@${revision}`, (f) => deps.setupScript(url, revision, f).status === 'found');
   const managed = accountPolicy(paths, deps.managedPolicy());
   // A declaration drafted by an earlier run of setup, in a pull request the person said yes to, that is still open
   // (or whose state gh could not read); closed, or merged while the branch has none, it no longer counts.
@@ -449,15 +450,17 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const who = profileKey(account, name);
   // The in-session setup: for a declared script only, where a repository hook runs, and with a login that can push a side branch.
   const sessionRefusal = () =>
-    (needs.status !== 'declared' || script?.status !== 'found') && !drafted?.setup_script
-      ? local
-        ? `${declaredBy} declares no setup script that kharos can read`
-        : `${slug}@${revision} has no ${DECLARATION_PATH} that declares a setup script`
-      : hooksBlocked(managed)
-        ? MANAGED_HOOKS_ONLY
-        : deps.repoRole(url) === 'read'
-          ? cannotPush(slug)
-          : null;
+    blocked
+      ? `${blocked.reason}; ${blocked.fix}`
+      : (needs.status !== 'declared' || script?.status !== 'found') && !drafted?.setup_script
+        ? local
+          ? `${declaredBy} declares no setup script that kharos can read`
+          : `${slug}@${revision} has no ${DECLARATION_PATH} that declares a setup script`
+        : hooksBlocked(managed)
+          ? MANAGED_HOOKS_ONLY
+          : deps.repoRole(url) === 'read'
+            ? cannotPush(slug)
+            : null;
   if (input.sessionSetup && readable) {
     const refusal = sessionRefusal();
     if (refusal) throw new SetupError(`--session-setup on is not available here: ${refusal}`);
@@ -482,7 +485,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   }
   const inSession = sessionSetup && needs.status === 'declared' && !hooksBlocked(managed);
   const confirmedSetup = findSetup(loadSetups(paths), account, slug, revision);
-  if (environment && !input.confirmed && !draftQuestion) {
+  if (environment && !input.confirmed && !draftQuestion && !blocked) {
     const open = openNeeds(needs, script?.status === 'found' && !inSession ? script.text : null, confirmedSetup, environment.id);
     if (open.script || open.manual.length) {
       const label = environment.name ? `"${environment.name}"` : environment.id;
@@ -503,7 +506,8 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     }
   }
   // A declaration that cannot be used settles nothing, and does not stop a launch: the doctor keeps saying it.
-  if (steps[3]?.state === 'ok' && needs.status === 'invalid') steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} of ${slug}@${revision}: ${needs.error}`, action: 'Fix the file on that branch; kharos env-check checks it in a checkout.' };
+  if (steps[3] && blocked) steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${blocked.reason}`, action: `${blocked.fix.replace(/^d/, 'D')}.` };
+  else if (steps[3]?.state === 'ok' && needs.status === 'invalid') steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} of ${slug}@${revision}: ${needs.error}`, action: 'Fix the file on that branch; kharos env-check checks it in a checkout.' };
   else if (steps[3]?.state === 'ok' && needs.status === 'declared' && scriptPath !== null && script?.status === 'absent') {
     steps[3] = local
       ? { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${declaredBy} names the repository's ${scriptPath}, which is not on ${revision}`, action: `Add the script on that branch, or delete the saved environment (kharos env delete ${slug}) and draft it again with /kharos:setup.` }

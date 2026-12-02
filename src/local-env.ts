@@ -210,6 +210,19 @@ export function scriptOf(local: (LocalState & { status: 'saved' }) | null, file:
   return s && s.from === 'kharos' && s.path === file && s.text !== undefined ? { status: 'found', text: s.text } : read(file);
 }
 
+/**
+ * A script kharos drafted that the launch branch `where` now has a file of its own at: kharos never writes the copy
+ * over it, so the saved environment cannot be used there. `has` says whether the branch has a file at a path.
+ */
+export function draftedInTheWay(local: (LocalState & { status: 'saved' }) | null, where: string, has: (file: string) => boolean): { reason: string; fix: string } | null {
+  const s = local?.env.script;
+  if (!local || s?.from !== 'kharos' || !has(s.path)) return null;
+  return {
+    reason: `${where} has a file at ${s.path} now, which the script kharos drafted for ${localLabel(local.env.repo)} would replace`,
+    fix: `delete the saved environment (kharos env delete ${repoSlug(local.env.repo)}) and draft it again with /kharos:setup`,
+  };
+}
+
 /** How a person reads the saved environment, in one phrase. */
 export function localLabel(repo: string): string {
   return `the environment of ${repoSlug(repo)} saved on this machine`;

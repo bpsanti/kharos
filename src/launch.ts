@@ -16,7 +16,7 @@ import { buildEvent, enqueue } from './events.ts';
 import { hooksBlocked, mirrorRefusal, readManagedPolicy, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy } from './org-confirmations.ts';
 import { DECLARATION_PATH, readNeeds, type Needs } from './declaration.ts';
-import { loadLocal, localLabel, type LocalState } from './local-env.ts';
+import { draftedInTheWay, loadLocal, localLabel, type LocalState } from './local-env.ts';
 import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, parseRulesText, planHook, type FileChange } from './permission-hook.ts';
 import { SETTINGS_PATH, SettingsError } from './settings.ts';
@@ -369,9 +369,8 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   const path = needs.declaration.setup_script;
   if (path === null) return { skipped: `${label} declares no setup script, so there is nothing to run` };
   const kept = use?.env.script?.from === 'kharos' ? use.env.script : null;
-  if (kept && read.snapshot.paths.includes(path)) {
-    return { skipped: `${where} has a file at ${path} now, which the script kharos drafted for ${localLabel(profile.repo)} would replace; delete the saved environment (kharos env delete ${repoSlug(profile.repo)}) and draft it again with /kharos:setup; ${without}` };
-  }
+  const blocked = draftedInTheWay(use, where, (f) => read.snapshot.paths.includes(f));
+  if (blocked) return { skipped: `${blocked.reason}; ${blocked.fix}; ${without}` };
   let script: string;
   if (kept?.text !== undefined) script = kept.text;
   else {

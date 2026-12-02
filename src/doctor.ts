@@ -5,7 +5,7 @@ import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStat
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { cannotPush as cannotPushText, pasteTip } from './setup-hook.ts';
 import { liveDraft, whenLaunchesUse } from './env-pr.ts';
-import { effective, loadLocal, localLabel, scriptOf, shownFile } from './local-env.ts';
+import { draftedInTheWay, effective, loadLocal, localLabel, scriptOf, shownFile } from './local-env.ts';
 import { sha256 } from './body.ts';
 import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
@@ -478,10 +478,9 @@ function checkLocal(
   if (!saved) return;
   const since = (saved.env.reviewed_at ?? saved.env.saved_at).slice(0, 10);
   const script = saved.env.script;
-  if (script?.from === 'kharos' && deps.setupScript(p.repo, p.revision, script.path).status === 'found') {
-    add('warn', label, `${slug}@${p.revision} has a file at ${script.path} now, which the script kharos drafted for ${localLabel(p.repo)} would replace, so launches go on without the in-session setup`, [
-      `Delete the saved environment (kharos env delete ${slug}, which /kharos:doctor offers) and draft it again with /kharos:setup.`,
-    ]);
+  const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => deps.setupScript(p.repo, p.revision, f).status === 'found');
+  if (blocked) {
+    add('warn', label, `${blocked.reason}, so launches go on without the in-session setup`, [`${blocked.fix.replace(/^d/, 'D')} (/kharos:doctor offers to delete it).`]);
     return;
   }
   const now = script?.from === 'repository' ? read() : null;

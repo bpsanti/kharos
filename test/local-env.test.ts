@@ -130,6 +130,16 @@ test('local environment: a script kharos drafted is not written over a file the 
   assert.deepEqual(forge.created, [], 'no side branch, so the repository file is never replaced');
   assert.match(setupLine(s) ?? '', /example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, which the script kharos drafted .* would replace; delete the saved environment \(kharos env delete example\/demo\) and draft it again with \/kharos:setup/);
 
+  // Setup says the same, and never turns the in-session setup on for it.
+  const theirsDeps = doctorDeps({ setupScript: () => ({ status: 'found', text: theirs }) });
+  assert.throws(() => runSetup(sb.paths, setupInput(sb, { sessionSetup: true }), theirsDeps), /--session-setup on is not available here: example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, .*kharos env delete example\/demo/);
+  const r = runSetup(sb.paths, setupInput(sb), theirsDeps);
+  assert.equal(r.steps[3]?.state, 'check');
+  assert.match(r.steps[3]?.detail ?? '', /example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, which the script kharos drafted for .* would replace/);
+  assert.match(r.steps[3]?.action ?? '', /^Delete the saved environment \(kharos env delete example\/demo\) and draft it again with \/kharos:setup\.$/);
+  assert.notEqual(r.next.kind, 'ask-environment-ready', 'the drafted copy is not offered as the environment\'s script');
+  assert.notEqual(loadConfig(sb.paths).config.profiles.demo?.session_setup, true);
+
   runSetup(sb.paths, setupInput(sb, { confirmed: true }), doctorDeps());
   const line = doctor(sb, { setupScript: () => ({ status: 'found', text: theirs }) }).find((c) => c.name === 'demo: local environment');
   assert.equal(line?.level, 'warn');

@@ -19,7 +19,7 @@ import {
 } from './environment.ts';
 import { checkDraft } from './draft.ts';
 import { listLocalText, prepareDraft, realClone, reviewLocal, saveDraft, shareLocal, showDraft, showLocal, type DraftDeps } from './env-pr.ts';
-import { deleteLocal, effective, listLocal, loadLocal, localFile, localLabel, repoKey, scriptOf, shownFile } from './local-env.ts';
+import { deleteLocal, draftedInTheWay, effective, listLocal, loadLocal, localFile, localLabel, repoKey, scriptOf, shownFile } from './local-env.ts';
 import { DECLARATION_PATH } from './declaration.ts';
 import { hooksBlocked, readManagedPolicy } from './managed-policy.ts';
 import { cannotPush, MANAGED_HOOKS_ONLY } from './setup-hook.ts';
@@ -607,6 +607,8 @@ function envGuide(args: Args, paths: Paths, env: NodeJS.ProcessEnv): string {
   // The environment saved on this machine stands in for a declaration the branch does not have.
   const branch = (file: string) => readRemoteFile(url, revision as string, file, env);
   const chosen = effective(branch(DECLARATION_PATH), loadLocal(paths, url));
+  const blocked = draftedInTheWay(chosen.local, `${repoSlug(url)}@${revision}`, (f) => branch(f).status === 'found');
+  if (blocked) throw new cmd.CommandError(`${blocked.reason}: ${blocked.fix}`);
   const built = buildGuide(url, revision, (file) => (file === DECLARATION_PATH ? chosen.file : scriptOf(chosen.local, file, branch)));
   const guide = chosen.local ? { ...built, saved: { label: localLabel(url), drafted: chosen.local.env.script?.from === 'kharos' } } : built;
   return formatGuide(guide, {

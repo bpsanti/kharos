@@ -288,7 +288,7 @@ kharos checks the file at each launch: it must still be a valid record with a va
 
 At each launch from a branch with no `.kharos/environment.json`, kharos puts the saved declaration, and the script it drafted, in the commit of the launch's side branch `kharos/<id>`, with the [in-session setup](#the-in-session-setup) hook, and the session starts there: the same side branch, and the same commit, that unblock all uses, so the branch you launch from never changes.
 A script of the repository is not written again: the branch has it.
-A script kharos drafted is not written over a file the launch branch has at that path now: the launch goes on without the in-session setup, and the launch line and `/kharos:doctor` say to delete the saved environment (`kharos env delete <owner/repo>`) and draft it again.
+A script kharos drafted is not written over a file the launch branch has at that path now: the launch goes on without the in-session setup, and the launch line, `/kharos:setup`, `kharos env-guide` and `/kharos:doctor` say to delete the saved environment (`kharos env delete <owner/repo>`) and draft it again.
 The saved environment turns the in-session setup on for its repository by itself, since that is what your yes said, unless a profile has `"session_setup": false`.
 `/kharos:list` marks such a session `(local environment)`, and the launch's `environment setup:` line says so.
 
