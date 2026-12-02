@@ -15,14 +15,14 @@ import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { draftFolder, offerToken, prepareDraft, readDraft, reviewLocal, saveDraft, shareLocal, showDraft, type ShareDeps } from '../src/env-pr.ts';
 import type { Forge, Gh, GhResult, RepoSnapshot } from '../src/forge.ts';
 import { buildGuide, formatGuide } from '../src/environment.ts';
-import { effective, loadLocal, localFile, saveLocal, scriptOf, type LocalEnvironment } from '../src/local-env.ts';
+import { deleteLocal, effective, loadLocal, localFile, saveLocal, scriptOf, type LocalEnvironment } from '../src/local-env.ts';
+import { readAuthStatus } from '../src/account.ts';
 import { prepare, setupLine } from '../src/launch.ts';
 import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { SETUP_CONFIG_PATH, SETUP_HOOK_PATH, shippedSetupHook } from '../src/setup-hook.ts';
-import { wrappedRows } from '../src/preview.ts';
 import { main } from '../src/cli.ts';
 import { parseScheduleView, runSetup, type SetupInput } from '../src/setup.ts';
-import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { assertFitsTerminal, captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
 
 const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -76,7 +76,8 @@ function fakeForge(files: Record<string, string>): FakeForge {
   return f;
 }
 
-function launch(sb: Sandbox, forge: Forge, profile: Record<string, unknown> = {}) {
+/** A launch of profile demo; its in-session setup is on, as the yes that saved the environment records it, unless `profile` says otherwise. */
+function launch(sb: Sandbox, forge: Forge, profile: Record<string, unknown> = { session_setup: true }) {
   writeConfig(sb, { profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01TESTENVIRONMENT', ...profile } } });
   return prepare(sb.paths, {
     instruction: 'Fix the failing test in src/parse.test.ts.',
@@ -116,7 +117,7 @@ test('local environment: with no declaration on the branch, a launch carries the
   assert.match(setupLine(s) ?? '', /^environment setup: the environment of example\/demo saved on this machine goes on the side branch kharos\/k-0001 \(from main\), with a hook that runs tools\/cloud\/bootstrap\.sh as the session starts, unless the environment ran that same script\. main is not changed; \/kharos:close deletes the branch\.$/);
   assert.match(list(sb.paths, { all: false, now: T0 }), /^k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
   assert.match(show(sb.paths, 'k-0001'), /with the environment saved on this machine \(local environment\)/);
-  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, undefined, 'the profile is not changed');
+  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true, 'the launch does not change the profile');
 });
 
 test('local environment: a script kharos drafted is not written over a file the launch branch has at that path now, and the doctor says why', () => {
@@ -130,7 +131,10 @@ test('local environment: a script kharos drafted is not written over a file the 
   assert.deepEqual(forge.created, [], 'no side branch, so the repository file is never replaced');
   assert.match(setupLine(s) ?? '', /example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, which the script kharos drafted .* would replace; delete the saved environment \(kharos env delete example\/demo\) and draft it again with \/kharos:setup/);
 
-  // Setup says the same, and never turns the in-session setup on for it.
+  // Setup says the same, and never turns the in-session setup on for it, on a profile with no answer yet.
+  const unanswered = JSON.parse(fs.readFileSync(sb.paths.config, 'utf8'));
+  delete unanswered.profiles.demo.session_setup;
+  fs.writeFileSync(sb.paths.config, JSON.stringify(unanswered));
   const theirsDeps = doctorDeps({ setupScript: () => ({ status: 'found', text: theirs }) });
   assert.throws(() => runSetup(sb.paths, setupInput(sb, { sessionSetup: true }), theirsDeps), /--session-setup on is not available here: example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, .*kharos env delete example\/demo/);
   const r = runSetup(sb.paths, setupInput(sb), theirsDeps);
@@ -205,7 +209,7 @@ test('local environment: a repository script is read from the branch at the laun
   assert.match(setupLine(s3) ?? '', /the environment of example\/demo saved on this machine declares tools\/cloud\/bootstrap\.sh, which is not there on main; the session starts without the in-session setup/);
 });
 
-test('local environment: a declaration on the launch branch wins, the saved one is left out of the commit, and the profile decides on the in-session setup as before', () => {
+test('local environment: a declaration on the launch branch wins, the saved one is left out of the commit, and only the profile turns the in-session setup on', () => {
   const branch = { [DECLARATION_PATH]: JSON.stringify({ setup_script: 'tools/setup.sh' }), 'tools/setup.sh': SCRIPT };
   // session_setup on: the branch's declaration and script, exactly as before, and nothing of the saved one.
   const sb = sandbox();
@@ -216,15 +220,17 @@ test('local environment: a declaration on the launch branch wins, the saved one 
   assert.deepEqual(Object.keys(forge.created[0]!.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
   assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }), /local environment/);
 
-  // No answer in the profile: the saved one does not turn on the branch's script, and the launch says why.
+  // No answer in the profile: the saved environment turns nothing on by itself, so nothing is read or written for it.
   const sb2 = sandbox();
   saved(sb2, 'kharos');
   const forge2 = fakeForge(branch);
-  const s2 = launch(sb2, forge2);
-  assert.equal(s2.revision, 'main');
-  assert.equal(s2.session_setup?.status, 'skipped');
-  assert.match(setupLine(s2) ?? '', /example\/demo@main declares its own environment in \.kharos\/environment\.json, which wins over the environment of example\/demo saved on this machine/);
-  assert.deepEqual(forge2.created, []);
+  const s2 = launch(sb2, forge2, {});
+  assert.deepEqual([s2.session_setup, s2.revision, forge2.reads, forge2.created], [undefined, 'main', [], []]);
+  const sb2b = sandbox();
+  saved(sb2b, 'kharos');
+  const forge2b = fakeForge({});
+  const s2b = launch(sb2b, forge2b, {});
+  assert.deepEqual([s2b.session_setup, s2b.revision, forge2b.reads, forge2b.created], [undefined, 'main', [], []], 'with no declaration on the branch either');
 
   // Off in the profile: nothing is read or written for it.
   const sb3 = sandbox();
@@ -235,7 +241,7 @@ test('local environment: a declaration on the launch branch wins, the saved one 
 
   // Neither: as before, nothing.
   const forge4 = fakeForge({});
-  const s4 = launch(sandbox(), forge4);
+  const s4 = launch(sandbox(), forge4, {});
   assert.deepEqual([s4.session_setup, s4.revision, forge4.reads], [undefined, 'main', []]);
 });
 
@@ -563,29 +569,6 @@ test('cli: env lists, shows and deletes the saved environments, and share and re
   assert.equal(r.value, 1);
 });
 
-// The room of a question in a terminal of 100 columns by 30 rows, as Claude Code draws it: its frame takes 16 rows,
-// and the question's own text (wrapped at 96 columns) and the preview of the option in focus (wrapped at 60) share
-// the other 14, a word that does not fit a row moving to the next.
-const QUESTION_ROOM = 30 - 16;
-const wrapped = wrappedRows;
-
-/** The last question that show prints fits a terminal of 100 by 30: its own text and the preview of each option together. */
-function assertSaveFits(text: string): void {
-  const lines = text.split('\n');
-  const at = lines.findIndex((l) => l.startsWith('Last question (header "Environment"), its own text: "'));
-  assert.ok(at >= 0, 'the save question is printed');
-  const own = /its own text: "(.*)" Options in this order:$/.exec(lines[at] as string)?.[1] ?? '';
-  const qRows = wrapped(own, 96);
-  let previews = 0;
-  for (let i = at + 1; i < lines.length && /^ {2}"/.test(lines[i] as string); i++) {
-    let rows = 0;
-    for (; i + 1 < lines.length && (lines[i + 1] as string).startsWith('    '); i++) rows += wrapped((lines[i + 1] as string).slice(4), 60);
-    previews++;
-    assert.ok(qRows + rows <= QUESTION_ROOM, `a question of ${qRows} rows with a preview of ${rows}, over ${QUESTION_ROOM}: ${lines[at]}`);
-  }
-  assert.ok(previews >= 2, 'every option has a preview');
-}
-
 test('setup: the question that saves the environment fits a terminal of 100 columns by 30 rows, with long names and many variables', () => {
   const repo = 'acme-corp/payments-service-with-a-long-name';
   const revision = 'release/2026-12-hotfix-ledger-and-reports';
@@ -611,7 +594,8 @@ test('setup: the question that saves the environment fits a terminal of 100 colu
       const forge: Forge = { ...fakeForge(repoFiles) };
       const shown = showDraft(sb.paths, { repo, revision, notes: ['whether Postgres is needed'] }, { forge, refusal: () => refusal });
       assert.equal(shown.ok, true, shown.text);
-      assertSaveFits(shown.text);
+      // Every question of the call, the save question and any of pages, fits 100 by 30 (preview.ts's budget).
+      assertFitsTerminal(shown.text);
       // The summary says the network, the hosts and the variables it cuts, and how many more there are.
       assert.match(shown.text, /^ {4}network: Limited; hosts: .*$/m);
       assert.match(shown.text, /^ {4}network: Limited; hosts: cdn\.playwright\.dev, and 3 more$/m);
@@ -688,3 +672,136 @@ test('local environment: the drafts folder and the saved environments stay apart
   assert.throws(() => localFile(sb.paths, 'example/..'), /not a GitHub repository/);
   assert.equal(fs.existsSync(draftFolder(sb.paths, 'example/demo', 'main')), false);
 });
+
+/** Drafts and saves the environment of example/demo through the commands setup runs, with a script kharos drafted; the save output. */
+function draftAndSave(sb: Sandbox, account: string | null): string {
+  const repoFiles = { 'package.json': '{}\n' };
+  prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, (_s, _r, dir) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}\n');
+    return { ok: true, commit: C, tree: T };
+  }, () => ({ ok: false, error: 'none' }));
+  const dir = draftFolder(sb.paths, 'example/demo', 'main');
+  for (const [p, text] of Object.entries({ [DECLARATION_PATH]: DECLARATION, 'tools/cloud/bootstrap.sh': SCRIPT })) {
+    fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+    fs.writeFileSync(path.join(dir, p), text);
+  }
+  const d = { forge: fakeForge(repoFiles), refusal: () => null };
+  const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [] }, d);
+  return saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account }, d);
+}
+
+test('local environment: the yes that saves it records the in-session setup in the profiles of the repository, once per account and profile, and a later off stands', () => {
+  const sb = sandbox();
+  writeConfig(sb, {
+    profiles: {
+      demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME },
+      earlier: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME, session_setup: false },
+      theirs: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
+      other: { repo: 'https://github.com/example/other', environment: 'env_01DEMO', revision: 'main', account: ME },
+    },
+  });
+  const said = draftAndSave(sb, ME);
+  assert.match(said, /The in-session setup is on now for profile\(s\) demo, earlier, and setup turns it on for the profile it writes next, once per profile/);
+  let profiles = loadConfig(sb.paths).config.profiles;
+  assert.equal(profiles.demo?.session_setup, true, 'the yes is recorded in the profile');
+  assert.equal(profiles.earlier?.session_setup, true, 'the yes is newer than an earlier off');
+  assert.equal(profiles.theirs?.session_setup, undefined, "another account's profile is left to that account");
+  assert.equal(profiles.other?.session_setup, undefined, "another repository's profile is not touched");
+  const l = loadLocal(sb.paths, 'example/demo');
+  assert.deepEqual(l.status === 'saved' && l.env.session_setup_applied_to, [`${ME}/demo`, `${ME}/earlier`]);
+
+  // A later off stands: setup records the answer, and does not turn it on again. The branch has no file at the script's path.
+  const noFile = doctorDeps({ setupScript: () => ({ status: 'absent' }) });
+  runSetup(sb.paths, setupInput(sb, { profile: 'demo', sessionSetup: false, confirmed: true }), noFile);
+  runSetup(sb.paths, setupInput(sb, { profile: 'demo', confirmed: true }), noFile);
+  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, false);
+  // A profile setup writes later gets it once, from the same yes.
+  const second = runSetup(sb.paths, setupInput(sb, { profile: 'second', confirmed: true }), noFile);
+  assert.equal(second.next.kind, 'ready', formatJson(second.next));
+  profiles = loadConfig(sb.paths).config.profiles;
+  assert.equal(profiles.second?.session_setup, true);
+  const after = loadLocal(sb.paths, 'example/demo');
+  assert.deepEqual(after.status === 'saved' && after.env.session_setup_applied_to, [`${ME}/demo`, `${ME}/earlier`, `${ME}/second`]);
+  // Where sessions could not run it, nothing is turned on.
+  const ro = sandbox();
+  writeConfig(ro, { profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME } } });
+  prepareDraft(ro.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, () => ({ ok: true, commit: C, tree: T }), () => ({ ok: false, error: 'none' }));
+  const dir = draftFolder(ro.paths, 'example/demo', 'main');
+  for (const [p, text] of Object.entries({ [DECLARATION_PATH]: DECLARATION, 'tools/cloud/bootstrap.sh': SCRIPT })) {
+    fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+    fs.writeFileSync(path.join(dir, p), text);
+  }
+  const refused = { forge: fakeForge({}), refusal: () => 'your GitHub login cannot push to example/demo, so kharos cannot make the side branch of a launch' };
+  const shown = showDraft(ro.paths, { repo: 'example/demo', revision: 'main', notes: [] }, refused);
+  assert.match(shown.text, /^ {4}Yes saves it on this machine, outside the repository\.$/m, 'the yes does not claim it turns the in-session setup on');
+  saveDraft(ro.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account: ME }, refused);
+  assert.equal(loadConfig(ro.paths).config.profiles.demo?.session_setup, undefined);
+});
+
+test('local environment: save, share, the merged declaration wins and the saved one is deleted, and a launch still runs the script in the session', () => {
+  const sb = sandbox();
+  // The account the sandbox's Claude Code is logged in with, so the profile setup writes is the one a launch uses.
+  const me = readAuthStatus(sb.env)?.account ?? null;
+  assert.ok(me);
+  const as = (over: Partial<DoctorDeps> = {}) => doctorDeps({ auth: () => ({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max', account: me, email: 'person@example.com' }), setupScript: () => ({ status: 'absent' }), ...over });
+
+  // 1. Save: setup drafts the environment, the person says yes, and setup's next run records the in-session setup.
+  draftAndSave(sb, me);
+  const r = runSetup(sb.paths, setupInput(sb, { confirmed: true }), as());
+  assert.equal(r.next.kind, 'ready', formatJson(r));
+  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true);
+  // A launch now carries the saved environment, the script kharos drafted with it.
+  const before = fakeForge({ 'package.json': '{}\n' });
+  const first = prepare(sb.paths, launchOptions(sb, before));
+  assert.ok(first.session_setup?.status === 'applied' && first.session_setup.local, 'the saved environment is carried');
+  assert.equal(before.created[0]?.files['tools/cloud/bootstrap.sh'], SCRIPT);
+
+  // 2. Share: the pull request holds the saved files.
+  const { gh, calls } = github({ 'package.json': '{}\n' });
+  const shown = shareLocal(sb.paths, { repo: 'example/demo', now: T0, account: me }, shareDeps(gh));
+  shareLocal(sb.paths, { repo: 'example/demo', expect: tokenOf(shown.text, 'kharos env share'), now: T0, account: me }, shareDeps(gh));
+  const tree = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/trees')) && c.args.includes('POST'))?.input ?? '{}');
+  const merged: Record<string, string> = Object.fromEntries(tree.tree.map((f: { path: string; content: string }) => [f.path, f.content]));
+  assert.deepEqual(Object.keys(merged).sort(), [DECLARATION_PATH, 'tools/cloud/bootstrap.sh']);
+
+  // 3. Merged: the launch branch has the declaration, which wins; the doctor says the saved one is ignored, and it is deleted.
+  const branch: Record<string, string> = { 'package.json': '{}\n', ...merged };
+  const ignored = runDoctor(sb.paths, { profile: 'demo', noRemoteTool: false, now: T0, env: sb.env }, as({ declaration: () => ({ status: 'found', text: merged[DECLARATION_PATH] as string }), setupScript: (_r, _v, f) => (branch[f] === undefined ? { status: 'absent' } : { status: 'found', text: branch[f] as string }) }));
+  assert.match(ignored.find((c) => c.name === 'demo: local environment')?.fix?.[0] ?? '', /kharos env delete example\/demo/);
+  assert.equal(deleteLocalFor(sb), true);
+  assert.equal(loadLocal(sb.paths, 'example/demo').status, 'none');
+
+  // 4. Launch: the profile's in-session setup runs the branch's script in the session, with nothing of the saved one.
+  const after = fakeForge(branch);
+  const s = prepare(sb.paths, launchOptions(sb, after));
+  assert.equal(s.session_setup?.status, 'applied');
+  assert.ok(s.session_setup?.status === 'applied' && !s.session_setup.local, 'not the saved environment any more');
+  assert.equal(s.revision, `kharos/${s.id}`);
+  const written = after.created[0]!;
+  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
+  assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
+  assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/[^ ]+ \(from main\) runs tools\/cloud\/bootstrap\.sh as the session starts/);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }).split('\n').find((l) => l.startsWith(s.id)) ?? '', /local environment/);
+});
+
+function launchOptions(sb: Sandbox, forge: Forge): Parameters<typeof prepare>[1] {
+  return {
+    instruction: 'Fix the failing test in src/parse.test.ts.',
+    claude_session: null,
+    now: T0,
+    env: sb.env,
+    heads: () => HEADS_OK,
+    hookFiles: () => ({ status: 'found', files: { settings: null, script: null, rules: null } }),
+    managedPolicy: () => NO_POLICY,
+    forge,
+  };
+}
+
+function deleteLocalFor(sb: Sandbox): boolean {
+  return deleteLocal(sb.paths, 'example/demo');
+}
+
+function formatJson(v: unknown): string {
+  return JSON.stringify(v, null, 2);
+}

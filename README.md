@@ -256,7 +256,7 @@ The ideal path is an environment on https://claude.ai/code whose setup script is
 The platform caches what that script writes, so later sessions do not run it again ([the tip](docs/setup.md#the-in-session-setup)).
 Network access other than Limited and the values of variables exist only there, so those stay yours to set ([docs/setup.md](docs/setup.md#declaring-what-the-environment-needs)).
 
-The shortcut is the in-session setup, which an environment saved by `/kharos:setup` turns on, and which setup offers for a declaration on the branch: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
+The shortcut is the in-session setup, which your yes to save an environment in `/kharos:setup` turns on in the repository's profiles, and which setup offers for a declaration on the branch: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
 It lets you start with no manual step when the project fits Limited network and needs no variables.
 Its cost is that the script runs at every session start, without the platform's cache.
 When that gets slow, paste the script once as above: the hook finds that the environment ran that same script and does nothing.

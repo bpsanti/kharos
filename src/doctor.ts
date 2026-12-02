@@ -367,8 +367,8 @@ function checkEnvironment(
   const needs = readNeeds(chosen.file);
   const declaredBy = saved ? localLabel(p.repo) : `${DECLARATION_PATH} of ${slug}@${p.revision}`;
   const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
-  // The saved environment turns the in-session setup on by itself, unless the profile says off.
-  const sessionOn = p.session_setup === true || (saved !== null && p.session_setup !== false);
+  // The in-session setup is the profile's own answer; the yes that saved an environment records it there.
+  const sessionOn = p.session_setup === true;
   // The in-session setup runs the script by itself, so the environment does not have to; only a declared script, and only where hooks run.
   const branchRead = readOnce((f) => deps.setupScript(p.repo, p.revision, f));
   const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => branchRead(f).status === 'found');
@@ -494,6 +494,15 @@ function checkLocal(
   }
   if (carried && script && deps.repoRole(p.repo) === 'read') {
     add('warn', label, `${localLabel(p.repo)} cannot reach the sessions: ${cannotPushText(slug)}`, [`Ask for push access to ${slug}, or paste the script into the environment (\`kharos env-guide --profile ${name} --copy\`).`]);
+    return;
+  }
+  // Its script reaches the sessions only with the in-session setup on in the profile, which the yes that saved it records.
+  if (script && p.session_setup === undefined) {
+    add('warn', label, `${localLabel(p.repo)} is not carried by launches of profile ${name}: the in-session setup is not on for this profile yet`, [`Run /kharos:setup, which turns it on for this profile, as your yes to save the environment asked; or paste the script into the environment instead (\`kharos env-guide --profile ${name} --copy\`).`]);
+    return;
+  }
+  if (script && p.session_setup === false) {
+    add('ok', label, `${localLabel(p.repo)}, saved on ${saved.env.saved_at.slice(0, 10)} (${shownFile(paths, saved.file)}); launches of profile ${name} do not carry it, since its in-session setup is off ("session_setup": false)`);
     return;
   }
   add('ok', label, `${localLabel(p.repo)}, saved on ${saved.env.saved_at.slice(0, 10)} (${shownFile(paths, saved.file)})${carried && script ? ': each launch carries it on its side branch' : ''}; kharos env share ${slug} shares it with the team`);

@@ -53,7 +53,7 @@ Set `"update": { "notify": false }` in the configuration to turn the line off.
 `~/.config/kharos/config.json` ([schema](../schema/config.schema.json)) holds the profiles, the `watch` thresholds, the outputs, and the permission switches.
 Setup writes the profiles and `watch.max_open`, and unblock all the permission switches.
 The rest is yours to edit, such as the `model`, `allowed_tools` and `connectors` of a profile.
-A profile's `session_setup`, which setup writes when you pick it, is the [in-session setup](setup.md#the-in-session-setup).
+A profile's `session_setup`, which setup writes when you pick it, or when you save an environment on this machine, is the [in-session setup](setup.md#the-in-session-setup).
 
 ## Files
 

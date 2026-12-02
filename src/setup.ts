@@ -17,7 +17,7 @@ import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
 import { cannotPush, MANAGED_HOOKS_ONLY, pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
-import { draftedInTheWay, effective, loadLocal, localLabel, readOnce, scriptOf } from './local-env.ts';
+import { draftedInTheWay, effective, loadLocal, localLabel, markSessionSetupLocal, readOnce, scriptOf, sessionSetupAppliedLocal } from './local-env.ts';
 import type { RemoteSettings } from './permissions.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
@@ -468,9 +468,10 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   }
   // The yes to that pull request turns the in-session setup on for each profile of the branch, once; a later answer stands.
   const sessionFromDraft = input.sessionSetup === undefined && !!drafted?.setup_script && !sessionSetupApplied(drafted, who) && sessionRefusal() === null;
-  // The environment saved on this machine turns it on by itself, since its yes said each session runs the script,
-  // unless the profile has an answer of its own, and only where it can run; the profile is not written for it.
-  const sessionSetup = input.sessionSetup ?? (sessionFromDraft ? true : existing?.session_setup) ?? (local !== null && sessionRefusal() === null);
+  // So does the yes that saved the environment on this machine, which said each session runs its script: it is
+  // recorded in the profile, once per account and profile, where the in-session setup can run; a later answer stands.
+  const sessionFromLocal = input.sessionSetup === undefined && local !== null && !sessionSetupAppliedLocal(local, who) && sessionRefusal() === null;
+  const sessionSetup = input.sessionSetup ?? (sessionFromDraft || sessionFromLocal ? true : existing?.session_setup) ?? false;
   // No declaration on the branch: setup offers to draft one and keep it on this machine, unless they said no.
   let draftQuestion: Next | null = null;
   if (environment && readable && needs.status === 'none' && !drafted && input.envDraft !== false && heads.branch === true && isDraftRevision(revision)) {
@@ -618,10 +619,11 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     ...(env.name ? { environment_name: env.name } : {}),
     ...(choice ? { permissions: choice } : {}),
     ...(account ? { account } : {}),
-    ...(input.sessionSetup !== undefined ? { session_setup: input.sessionSetup } : sessionFromDraft ? { session_setup: true } : {}),
+    ...(input.sessionSetup !== undefined ? { session_setup: input.sessionSetup } : sessionFromDraft || sessionFromLocal ? { session_setup: true } : {}),
   });
   // Whatever turned it on or off for this profile while the draft is live, setup turned on, or the person answered: it stands.
   if (drafted && (sessionFromDraft || input.sessionSetup !== undefined)) markSessionSetupApplied(paths, url, revision, who);
+  if (local && (sessionFromLocal || input.sessionSetup !== undefined)) markSessionSetupLocal(paths, url, [who]);
   if (input.confirmed && account) {
     recordSetup(paths, {
       account,

@@ -293,14 +293,14 @@ test('env draft: with a script kharos drafted, it is paged whole before one ques
     assert.deepEqual(reads, [C], 'the repository is read at the commit the draft was made on');
     assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files are in the output whole');
     assert.match(shown.text, /--- tools\/cloud\/bootstrap\.sh, drafted by kharos/);
-    assert.match(shown.text, /result: ready to review and commit/);
-    assert.match(shown.text, /Save this environment of example\/demo on this machine\? Each of its sessions will run tools\/cloud\/bootstrap\.sh as it starts\. Yes \(recommended\) keeps it in ~\/kharos\/environments\/example\/demo\.json, outside the repository: each launch of example\/demo then carries it to the cloud on its side branch, and the branch you launch from never changes/);
+    assert.match(shown.text, /result: ready to review and save/);
+    assert.match(shown.text, /Save this environment of example\/demo on this machine\? Each of its sessions will run tools\/cloud\/bootstrap\.sh as it starts\. Yes \(recommended\) keeps it in ~\/kharos\/environments\/example\/demo\.json, outside the repository: it turns the in-session setup on in the profiles of example\/demo \(once per profile; a later "off" stands\), so each launch carries it to the cloud on its side branch, and the branch you launch from never changes/);
     assert.match(shown.text, /next: ask-env-save$/);
     assert.doesNotMatch(shown.text, /pull request/i, 'setup opens no pull request');
     // The drafted script is paged whole, then the one question.
     const pages = shown.pages ?? [];
     assert.ok(pages.length > 0 && pages.length <= PREVIEW_PAGES);
-    assertPagesHold(pages, shown.files ?? [], ['the region of the queue: no file says it'], 'result: ready to review and commit');
+    assertPagesHold(pages, shown.files ?? [], ['the region of the queue: no file says it'], 'result: ready to review and save');
     assertFitsTerminal(shown.text);
     const groups = Math.ceil(pages.length / 4);
     assert.match(shown.text, new RegExp(`Ask one AskUserQuestion call with ${groups + 1} questions, each single-select, in this order`));
@@ -316,7 +316,7 @@ test('env draft: with a script kharos drafted, it is paged whole before one ques
         'script: tools/cloud/bootstrap.sh (drafted by kharos, on the pages before, 3 lines)',
       ], `${o.label}: the summary in every preview`);
     }
-    assert.equal(opts[0]?.preview[3], 'Yes saves it on this machine, outside the repository.');
+    assert.equal(opts[0]?.preview[3], 'Yes saves it on this machine, outside the repository, and turns the in-session setup on in its profiles.');
     assert.equal(opts[0]?.preview[4], 'Share it later: kharos env share example/demo');
     assert.match(opts[1]?.preview[3] ?? '', /^Not an answer: the script comes whole as the last message of this turn/);
     assert.equal(opts[2]?.preview[3], 'No: nothing is saved, and setup goes on without it.');
@@ -328,7 +328,8 @@ test('env draft: with a script kharos drafted, it is paged whole before one ques
     process.chdir(cwd);
   }
   assert.equal(checkout.state(), was, "the person's checkout, index, branch and stash are as they were");
-  assert.match(saved, /^Saved the environment of example\/demo saved on this machine: ~\/kharos\/environments\/example\/demo\.json\. Nothing went to the repository, and nothing ran\./);
+  assert.match(saved, /^Saved the environment of example\/demo on this machine: ~\/kharos\/environments\/example\/demo\.json\. Nothing went to the repository, and nothing ran\./);
+  assert.match(saved, /Setup turns the in-session setup on for the profile it writes next, once per profile/, 'no profile yet: setup records it next');
   assert.match(saved, /To share it with the team, as a pull request: kharos env share example\/demo/);
   assert.equal(fs.existsSync(draftFolder(sb.paths, 'example/demo', 'main')), false, 'the copy is gone once the environment is kept');
   assert.equal(readDraft(sb.paths, 'example/demo', 'main'), null);
@@ -352,7 +353,7 @@ test('env draft: with a script kharos drafted, it is paged whole before one ques
   if (done.next.kind === 'ready') {
     assert.match(done.next.summary[0] ?? '', /Its environment is the environment of example\/demo saved on this machine, not in the repository: each launch carries it on its side branch, and each session runs tools\/cloud\/bootstrap\.sh as it starts; kharos env share example\/demo shares it with the team\./);
   }
-  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, undefined, 'the saved environment turns it on, not the profile');
+  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true, 'the yes that saved it is recorded in the profile setup wrote');
 });
 
 test('env draft: the repository\'s own script is only summarized, by path and lines, and its SHA-256 is part of the yes', () => {
@@ -660,7 +661,7 @@ test('env draft: a small draft takes one question of pages, an ordinary 80-line 
   const small = at(scriptOf(16));
   assert.equal(small.ok, true, small.text);
   assert.ok(small.pages && small.pages.length <= 4, `one question of pages, not ${small.pages?.length}:\n${small.pages?.join('\n=====\n')}`);
-  assertPagesHold(small.pages ?? [], small.files ?? [], ['whether Postgres is needed'], 'result: ready to review and commit');
+  assertPagesHold(small.pages ?? [], small.files ?? [], ['whether Postgres is needed'], 'result: ready to review and save');
   assertFitsTerminal(small.text);
   assert.match(small.text, /Ask one AskUserQuestion call with 2 questions/);
   assert.ok((small.pages?.[0] ?? '').startsWith('.kharos/environment.json, lines 1 to 5 of 5:') && (small.pages?.[0] ?? '').includes('tools/cloud/bootstrap.sh, lines 1 to '), 'a small file shares its page, each under its name');
@@ -668,7 +669,7 @@ test('env draft: a small draft takes one question of pages, an ordinary 80-line 
   // An ordinary script of about 80 lines: still a choice, no typed answer.
   const ordinary = at(scriptOf(80));
   assert.ok(ordinary.pages && ordinary.pages.length <= PREVIEW_PAGES, 'an ordinary script is a choice');
-  assertPagesHold(ordinary.pages ?? [], ordinary.files ?? [], ['whether Postgres is needed'], 'result: ready to review and commit');
+  assertPagesHold(ordinary.pages ?? [], ordinary.files ?? [], ['whether Postgres is needed'], 'result: ready to review and save');
   assertFitsTerminal(ordinary.text);
   assert.doesNotMatch(ordinary.text, /do not fit the previews/);
 

@@ -135,11 +135,11 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   const model = opts.model ?? profile.model;
   const title = (opts.title?.trim() || defaultTitle(instruction)).slice(0, 120);
   const createdAt = new Date(opts.now).toISOString();
-  // The environment saved on this machine for the repository stands in for a declaration the branch does not have,
-  // and turns the in-session setup on by itself (the person's yes when they saved it), unless the profile says off.
+  // The in-session setup is the profile's own answer (the yes that saved an environment on this machine records it
+  // there); the saved environment stands in for a declaration the branch does not have.
   const local = loadLocal(paths, profile.repo);
   const saved = local.status === 'saved' ? local : null;
-  const setupOn = profile.session_setup === true || (saved !== null && profile.session_setup !== false);
+  const setupOn = profile.session_setup === true;
   // With the opt-in permission hook, the rules on the branch now are the ones the session's hook uses,
   // so kharos can attribute its decisions. An unreadable branch gives no rules, and no attribution;
   // nor does a managed policy that runs no repository hook.
@@ -346,7 +346,7 @@ type SetupPlan = { spec: SetupSpec; files: TreeFile[]; base: { commit: string; t
  * on top of the settings automatic preflight leaves. Anything it cannot tell leaves the launch without it.
  * A branch with no declaration takes the environment saved on this machine, when there is one: its declaration,
  * and the script kharos drafted, go in the same commit, so the session has what the hook runs. A branch's own
- * declaration wins over it, and its script runs only with session_setup on in the profile, as before.
+ * declaration wins over it.
  */
 function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outcome<{ snapshot: RepoSnapshot }>, forge: Forge, written: { path: string; content: string }[], saved: (LocalState & { status: 'saved' }) | null): SetupPlan {
   const without = 'the session starts without the in-session setup';
@@ -359,9 +359,7 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   const bad = [SETTINGS_PATH, DECLARATION_PATH].find((p) => unreadable.has(p));
   if (bad) return { skipped: `${bad} of ${where} could not be read as text; ${without}` };
   const text = files.get(DECLARATION_PATH);
-  if (text !== undefined && profile.session_setup !== true) {
-    return { skipped: `${where} declares its own environment in ${DECLARATION_PATH}, which wins over ${localLabel(profile.repo)}, and the in-session setup of a branch's declaration is on only with session_setup in the profile (/kharos:setup offers it); ${without}` };
-  }
+  // The branch's own declaration wins over the saved environment.
   const use = text === undefined ? saved : null;
   const label = use ? localLabel(profile.repo) : `${DECLARATION_PATH} of ${where}`;
   const needs: Needs = use ? { status: 'declared', declaration: use.declaration } : readNeeds(text === undefined ? { status: 'absent' } : { status: 'found', text });

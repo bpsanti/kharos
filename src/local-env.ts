@@ -1,9 +1,11 @@
 // The cloud environment of a repository, saved on this machine. /kharos:setup drafts it and, on the person's yes,
 // keeps it in kharos's configuration folder, next to the profiles and the declared accounts, one file per
 // repository, and never in the repository. At each launch whose branch declares nothing, kharos carries it to the
-// cloud in the commit of the launch's side branch, with the in-session setup hook (launch.ts): the branch the launch
-// starts from never changes. A .kharos/environment.json on the launch branch wins over it. Sharing it with the team
-// is a step of its own, the pull request `kharos env share` opens (env-pr.ts).
+// cloud in the commit of the launch's side branch, with the in-session setup hook (launch.ts), for a profile whose
+// in-session setup is on: the yes that saves it turns that on in the profiles of the repository, once per account and
+// profile, and a later answer of the person stands. The branch the launch starts from never changes. A
+// .kharos/environment.json on the launch branch wins over it. Sharing it with the team is a step of its own, the pull
+// request `kharos env share` opens (env-pr.ts).
 //
 // The file holds the declaration as it was shown, and the setup script: by its path and SHA-256 when it is the
 // repository's own, which each launch reads from the repository, or whole when kharos drafted it, since the
@@ -18,7 +20,7 @@ import { DECLARATION_PATH, LEVEL, MAX_SCRIPT_BYTES, parseDeclaration, type Decla
 import { isObject, writeJsonAtomic } from './fsutil.ts';
 import type { Paths } from './paths.ts';
 import type { RemoteSettings } from './permissions.ts';
-import { PREVIEW_COLUMNS, wrappedRows } from './preview.ts';
+import { previewRows } from './preview.ts';
 
 /** The setup script of a saved environment. */
 export interface LocalScript {
@@ -45,6 +47,11 @@ export interface LocalEnvironment {
   /** The text of .kharos/environment.json, as it was shown. */
   declaration: string;
   script: LocalScript | null;
+  /**
+   * The profiles the yes that saved it turned the in-session setup on for, as `<account>/<profile>`, each once, so a
+   * later "off" on one of them stands. The file is shared by every account, hence the account in the key.
+   */
+  session_setup_applied_to?: string[];
 }
 
 export type LocalState =
@@ -91,6 +98,9 @@ function checkRecord(v: unknown, repo: string): { env: LocalEnvironment; declara
   str(on.revision, '"drafted_on.revision"');
   str(on.commit, '"drafted_on.commit"');
   if (v.reviewed_at !== undefined) str(v.reviewed_at, '"reviewed_at"');
+  if (v.session_setup_applied_to !== undefined && (!Array.isArray(v.session_setup_applied_to) || v.session_setup_applied_to.some((x) => typeof x !== 'string'))) {
+    throw new Error('"session_setup_applied_to" must be a list of profiles');
+  }
   const text = str(v.declaration, '"declaration"');
   let declaration: Declaration;
   try {
@@ -154,6 +164,20 @@ export function saveLocal(paths: Paths, env: LocalEnvironment): string {
   const file = localFile(paths, env.repo);
   writeJsonAtomic(file, env);
   return file;
+}
+
+/** Whether the yes that saved this environment turned the in-session setup on for this profile already. */
+export function sessionSetupAppliedLocal(local: LocalState & { status: 'saved' }, who: string): boolean {
+  return local.env.session_setup_applied_to?.includes(who) === true;
+}
+
+/** Records that the in-session setup was turned on for these profiles, once each, in the saved environment. */
+export function markSessionSetupLocal(paths: Paths, repo: string, who: readonly string[]): void {
+  const l = loadLocal(paths, repo);
+  if (l.status !== 'saved') return;
+  const known = l.env.session_setup_applied_to ?? [];
+  const added = who.filter((w) => !known.includes(w));
+  if (added.length) saveLocal(paths, { ...l.env, session_setup_applied_to: [...known, ...added] });
 }
 
 /** Deletes the saved environment of a repository; false when there was none. */
@@ -256,7 +280,7 @@ function capped(label: string, items: readonly string[], rows: number): string {
   for (let n = items.length; n > 0; n--) {
     const rest = items.length - n;
     const line = `${label}${items.slice(0, n).join(', ')}${rest ? `, and ${rest} more` : ''}`;
-    if (wrappedRows(line, PREVIEW_COLUMNS) <= rows) return line;
+    if (previewRows(line) <= rows) return line;
   }
   return `${label}${items.length}, in the message above`;
 }

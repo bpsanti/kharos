@@ -463,7 +463,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         }
         if (args.flags['from-reading'] === true) throw new cmd.CommandError(`env-draft ${sub} takes no --from-reading`);
         const opts = { repo, revision, expect: flag(args, 'expect'), now };
-        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env), pullRequestRestReader(realGh(env))) : saveDraft(paths, opts, draftDeps(paths, env)));
+        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env), pullRequestRestReader(realGh(env))) : saveDraft(paths, { ...opts, account: readAuthStatus(env)?.account ?? null }, draftDeps(paths, env)));
         return 0;
       }
       case 'env': {

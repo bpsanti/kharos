@@ -22,7 +22,7 @@ import { DECLARATION_PATH, readNeeds } from './declaration.ts';
 import { checkDraft } from './draft.ts';
 import { ghForge, ghSpawnError, isEnvironmentBranchName, openPullRequest, pullRequestRestReader, type Forge, type Gh, type Outcome, type PullRequestReader, type TreeFile } from './forge.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
-import { lineCount, localFile, localLabel, loadLocal, repoKey, saveLocal, shownFile, startLine, summaryLines, type LocalEnvironment, type ScriptOrigin } from './local-env.ts';
+import { lineCount, localFile, localLabel, loadLocal, markSessionSetupLocal, repoKey, saveLocal, shownFile, startLine, summaryLines, type LocalEnvironment, type ScriptOrigin } from './local-env.ts';
 import { fenceFor, Pager, pageQuestion, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewRows, TERMINAL_ROWS } from './preview.ts';
 import type { RemoteSettings } from './permissions.ts';
 import type { Paths } from './paths.ts';
@@ -255,11 +255,12 @@ const DRAFTED_SCRIPT_PATHS = ['.kharos/setup.sh', ...[2, 3, 4, 5, 6, 7, 8, 9].ma
  * the copy holds it unchanged at the commit it was drafted on (GitHub says so); otherwise kharos drafted it, and it
  * is paged whole before the question, as it would be saved. A drafted script never takes the path of a file the
  * repository has: a version the reading changed goes to a path of kharos's own, which the declaration then names,
- * and env-check describes that pair. A repository's own script is summarized, by path and number of lines, and its SHA-256 is part of the token, so a yes holds for the version the summary counted.
+ * and env-check describes that pair. A repository's own script is summarized, by path and number of lines, and its
+ * SHA-256 is part of the token, so a yes holds for the version the summary counted.
  */
 function drafted(paths: Paths, record: DraftRecord, dir: string, deps: DraftDeps, notes: string[] | null): Drafted {
   const slug = record.repo;
-  let check = checkDraft(dir);
+  let check = checkDraft(dir, dir, 'save');
   let declaration = readText(path.join(dir, DECLARATION_PATH));
   let needs = declaration === null ? null : readNeeds({ status: 'found', text: declaration });
   let script = needs?.status === 'declared' ? needs.declaration.setup_script : null;
@@ -338,8 +339,8 @@ function drafted(paths: Paths, record: DraftRecord, dir: string, deps: DraftDeps
   const question = `Save this environment of ${slug} on this machine? ${startLine(script, refusal)}`;
   lines.push(
     '',
-    `${question} Yes (recommended) keeps it in ${file}, outside the repository: ${refusal || script === null ? 'setup, /kharos:doctor and kharos env-guide then read it' : `each launch of ${slug} then carries it to the cloud on its side branch, and the branch you launch from never changes`}; nothing is pushed, and nothing runs now. No keeps the setup as it is.`,
-    ...saveAsk({ slug, question, summary, script: origin, pages, notesGiven: notes !== null, dir }),
+    `${question} Yes (recommended) keeps it in ${file}, outside the repository: ${refusal || script === null ? 'setup, /kharos:doctor and kharos env-guide then read it' : `it turns the in-session setup on in the profiles of ${slug} (once per profile; a later "off" stands), so each launch carries it to the cloud on its side branch, and the branch you launch from never changes`}; nothing is pushed, and nothing runs now. No keeps the setup as it is.`,
+    ...saveAsk({ slug, question, summary, script: origin, turnsOn: script !== null && !refusal, pages, notesGiven: notes !== null, dir }),
     `Yes runs: kharos env-draft save --repo ${slug} --revision ${record.revision} --expect ${token}`,
     ...(scriptFile && own ? [`--- ${scriptFile.path}, the repository's own, for "${WHOLE_SCRIPT}" only ---`, scriptFile.content.replace(/\n$/, ''), `--- end of ${scriptFile.path} ---`] : []),
     'next: ask-env-save',
@@ -355,7 +356,7 @@ function checkFiles(files: readonly TreeFile[], dir: string): ReturnType<typeof 
       fs.mkdirSync(path.dirname(path.join(root, f.path)), { recursive: true });
       fs.writeFileSync(path.join(root, f.path), f.content, { mode: f.mode === '100755' ? 0o755 : 0o644 });
     }
-    return checkDraft(root, dir);
+    return checkDraft(root, dir, 'save');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -453,12 +454,12 @@ function pagedCall(o: { what: string; pages: string[] | null; whole: string; las
  * does, and every option's preview the summary, then what the option does. A script kharos drafted is paged whole
  * in questions before it, in the same call; the repository's own script is only summarized.
  */
-function saveAsk(o: { slug: string; question: string; summary: string[]; script: ScriptOrigin; pages: string[] | null | undefined; notesGiven: boolean; dir: string }): string[] {
+function saveAsk(o: { slug: string; question: string; summary: string[]; script: ScriptOrigin; turnsOn: boolean; pages: string[] | null | undefined; notesGiven: boolean; dir: string }): string[] {
   const options: Choice[] = [
     {
       label: 'Yes, save it',
       recommended: true,
-      preview: [...o.summary, 'Yes saves it on this machine, outside the repository.', `Share it later: kharos env share ${o.slug}`],
+      preview: [...o.summary, o.turnsOn ? 'Yes saves it on this machine, outside the repository, and turns the in-session setup on in its profiles.' : 'Yes saves it on this machine, outside the repository.', `Share it later: kharos env share ${o.slug}`],
     },
     ...(o.script ? [{ label: WHOLE_SCRIPT, preview: [...o.summary, 'Not an answer: the script comes whole as the last message of this turn, and this question is asked again.'] }] : []),
     { label: 'No', preview: [...o.summary, 'No: nothing is saved, and setup goes on without it.'] },
@@ -485,7 +486,7 @@ export function showDraft(paths: Paths, opts: { repo: string; revision: string; 
 }
 
 /** After the yes to the summary: exactly the environment `show` showed, kept on this machine; nothing goes to GitHub. */
-export function saveDraft(paths: Paths, opts: { repo: string; revision: string; expect: string | undefined; now: number }, deps: DraftDeps): string {
+export function saveDraft(paths: Paths, opts: { repo: string; revision: string; expect: string | undefined; now: number; account?: string | null }, deps: DraftDeps): string {
   const { record, dir } = current(paths, opts.repo, opts.revision);
   const slug = record.repo;
   if (!fs.existsSync(dir)) throw new CommandError(`the draft folder ${dir} is gone: run /kharos:setup again`);
@@ -497,13 +498,21 @@ export function saveDraft(paths: Paths, opts: { repo: string; revision: string; 
   if (!record.pull_request) fs.rmSync(recordFile(paths, slug, record.revision), { force: true });
   const script = d.env.script;
   const refusal = script === null ? null : deps.refusal(slug);
+  // The yes said each session runs the script: it is recorded in this account's profiles of the repository, once each,
+  // and setup records it in the profile it is writing; a later answer of the person stands.
+  const account = opts.account ?? null;
+  const turned = script !== null && !refusal ? turnOnSessionSetup(paths, slug, account, false) : [];
+  if (turned.length) markSessionSetupLocal(paths, slug, turned.map((n) => profileKey(account, n)));
   return [
-    `Saved ${localLabel(slug)}: ${shownFile(paths, file)}. Nothing went to the repository, and nothing ran.`,
-    script === null
-      ? `It declares no setup script: setup, /kharos:doctor and kharos env-guide read what it asks of the environment.`
+    `Saved the environment of ${slug} on this machine: ${shownFile(paths, file)}. Nothing went to the repository, and nothing ran.`,
+    ...(script === null
+      ? ['It declares no setup script: setup, /kharos:doctor and kharos env-guide read what it asks of the environment.']
       : refusal
-        ? `Sessions of ${slug} do not run ${script.path} by themselves here (${refusal}); kharos env-guide prepares it to paste into the environment.`
-        : `Each launch of ${slug} now carries it to the cloud on its side branch kharos/<id>, with the hook that runs ${script.path} as the session starts; the branch you launch from never changes. A ${DECLARATION_PATH} on the launch branch wins over it once there is one.`,
+        ? [`Sessions of ${slug} do not run ${script.path} by themselves here (${refusal}); kharos env-guide prepares it to paste into the environment.`]
+        : [
+            `${turned.length ? `The in-session setup is on now for profile(s) ${turned.join(', ')}, and setup turns it on for the profile it writes next` : 'Setup turns the in-session setup on for the profile it writes next'}, once per profile: each launch from a branch with no ${DECLARATION_PATH} then carries this environment to the cloud on its side branch kharos/<id>, with the hook that runs ${script.path} as the session starts. The branch you launch from never changes.`,
+            `A ${DECLARATION_PATH} on the launch branch wins over it, and a later --session-setup off, or "session_setup": false in a profile, stands.`,
+          ]),
     `To share it with the team, as a pull request: kharos env share ${slug}`,
     'Next: run step 3 of setup again with the same flags.',
   ].join('\n');
@@ -580,12 +589,15 @@ function savedOrFail(paths: Paths, repo: string): { env: LocalEnvironment } {
   return l;
 }
 
-/** Turns the in-session setup on for this account's profiles of the repository that have no answer of their own; the names it turned it on for. */
-function turnOnSessionSetup(paths: Paths, slug: string, account: string | null): string[] {
+/**
+ * Turns the in-session setup on for this account's profiles of the repository, the names it turned it on for: with
+ * `unanswered`, only those that have no answer of their own; otherwise every one that does not have it on already.
+ */
+function turnOnSessionSetup(paths: Paths, slug: string, account: string | null, unanswered: boolean): string[] {
   const loaded = loadConfig(paths);
   if (!loaded.exists) return [];
   const names = Object.entries(loaded.config.profiles)
-    .filter(([, p]) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase() && !otherAccount(p, account) && p.session_setup === undefined)
+    .filter(([, p]) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase() && !otherAccount(p, account) && (unanswered ? p.session_setup === undefined : p.session_setup !== true))
     .map(([n]) => n);
   if (!names.length) return [];
   for (const n of names) loaded.config.profiles[n] = { ...loaded.config.profiles[n]!, session_setup: true };
@@ -686,7 +698,7 @@ export function shareLocal(paths: Paths, opts: { repo: string; revision?: string
     const gone = tip.ok && tip.tip === made.commit && forge.deleteBranch(slug, branch).ok;
     throw new CommandError(`the pull request was not opened: ${pr.error}; ${gone ? `the branch ${branch} was deleted again` : `the branch ${branch} stays on ${slug}`}`);
   }
-  const turned = turnsOn ? turnOnSessionSetup(paths, slug, opts.account) : [];
+  const turned = turnsOn ? turnOnSessionSetup(paths, slug, opts.account, true) : [];
   const opened: DraftPullRequest = {
     url: pr.url,
     branch,
