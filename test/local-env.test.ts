@@ -141,7 +141,19 @@ test('local environment: a script kharos drafted is not written over a file the 
   assert.notEqual(loadConfig(sb.paths).config.profiles.demo?.session_setup, true);
 
   runSetup(sb.paths, setupInput(sb, { confirmed: true }), doctorDeps());
-  const line = doctor(sb, { setupScript: () => ({ status: 'found', text: theirs }) }).find((c) => c.name === 'demo: local environment');
+  // A profile with the in-session setup on: neither setup nor the doctor says the session runs the script, nor offers to paste it.
+  const config = JSON.parse(fs.readFileSync(sb.paths.config, 'utf8'));
+  config.profiles.demo.session_setup = true;
+  fs.writeFileSync(sb.paths.config, JSON.stringify(config));
+  const ready = runSetup(sb.paths, setupInput(sb, { confirmed: true }), theirsDeps);
+  assert.ok(ready.next.kind === 'ready' || ready.next.kind === 'not-ready');
+  const said = 'summary' in ready.next ? ready.next.summary.join('\n') : '';
+  assert.doesNotMatch(said, /each session runs tools\/cloud\/bootstrap\.sh/);
+  assert.doesNotMatch(said, /kharos env-guide --profile demo --copy/);
+  const checks = doctor(sb, { setupScript: () => ({ status: 'found', text: theirs }) });
+  assert.doesNotMatch(checks.find((c) => c.name === 'demo: environment needs')?.detail ?? '', /the in-session setup runs the script/);
+  assert.equal(checks.find((c) => c.name === 'demo: in-session setup' && c.level === 'info'), undefined, 'no tip pointing at an env-guide that refuses');
+  const line = checks.find((c) => c.name === 'demo: local environment');
   assert.equal(line?.level, 'warn');
   assert.match(line?.detail ?? '', /^example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, which the script kharos drafted for .* would replace/);
   assert.match(line?.fix?.[0] ?? '', /kharos env delete example\/demo/);
@@ -166,6 +178,12 @@ test('local environment: a repository script is read from the branch at the laun
   assert.ok(s2.session_setup?.status === 'applied' && s2.session_setup.local?.script_changed === true);
   assert.deepEqual(readSetupConfig(JSON.parse(moved.created[0]!.files[SETUP_CONFIG_PATH]!)).sha256, sha(changed), 'the session runs the script as it is now');
   assert.match(setupLine(s2) ?? '', / Note: tools\/cloud\/bootstrap\.sh changed on main since you saved that environment on 2026-11-25, and the session runs it as it is now; kharos env review example\/demo --revision main shows it and asks to keep it\.$/);
+
+  // After a review, the date is the one of the version the person last kept.
+  const sb4 = sandbox();
+  saved(sb4, 'repository', { reviewed_at: '2026-11-28T10:00:00.000Z' });
+  const s4 = launch(sb4, fakeForge({ 'tools/cloud/bootstrap.sh': changed }));
+  assert.match(setupLine(s4) ?? '', / Note: tools\/cloud\/bootstrap\.sh changed on main since you last kept it on 2026-11-28, and the session runs it as it is now;/);
 
   // Gone from the branch: the launch goes on without the in-session setup, and says why.
   const sb3 = sandbox();

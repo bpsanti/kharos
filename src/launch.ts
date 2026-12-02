@@ -387,7 +387,7 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   try {
     const settings = written.find((f) => f.path === SETTINGS_PATH)?.content ?? files.get(SETTINGS_PATH) ?? null;
     const hook = planSetupHook(settings, spec).flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }]));
-    return { spec, base, files: [...hook, ...own], ...(use ? { local: { saved_at: use.env.saved_at, script_changed: use.env.script?.from === 'repository' && sha256(script) !== use.env.script.sha256 } } : {}) };
+    return { spec, base, files: [...hook, ...own], ...(use ? { local: { saved_at: use.env.saved_at, ...(use.env.reviewed_at ? { reviewed_at: use.env.reviewed_at } : {}), script_changed: use.env.script?.from === 'repository' && sha256(script) !== use.env.script.sha256 } } : {}) };
   } catch (err) {
     if (err instanceof SettingsError) return { skipped: `${err.message}; ${without}` };
     throw err;
@@ -404,7 +404,7 @@ export function setupLine(s: Session): string | null {
   if (!e.local) return `environment setup: a hook on the side branch ${e.branch} (from ${e.base}) ${runs}`;
   const slug = repoSlug(s.repo);
   const changed = e.local.script_changed
-    ? ` Note: ${e.script} changed on ${e.base} since you saved that environment on ${e.local.saved_at.slice(0, 10)}, and the session runs it as it is now; kharos env review ${slug} --revision ${e.base} shows it and asks to keep it.`
+    ? ` Note: ${e.script} changed on ${e.base} since ${e.local.reviewed_at ? `you last kept it on ${e.local.reviewed_at.slice(0, 10)}` : `you saved that environment on ${e.local.saved_at.slice(0, 10)}`}, and the session runs it as it is now; kharos env review ${slug} --revision ${e.base} shows it and asks to keep it.`
     : '';
   return `environment setup: ${localLabel(s.repo)} goes on the side branch ${e.branch} (from ${e.base}), with a hook that ${runs}${changed}`;
 }

@@ -199,10 +199,11 @@ export type SessionSetup =
 
 /**
  * The environment saved on this machine, when the launch carried it because its branch declares none: when it was
- * saved, and whether the repository's script it names changed since the person saw it.
+ * saved, when the person last kept a new version of the repository's script it names, and whether that script changed since.
  */
 export interface LocalUse {
   saved_at: string;
+  reviewed_at?: string;
   script_changed: boolean;
 }
 

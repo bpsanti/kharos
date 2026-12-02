@@ -370,9 +370,10 @@ function checkEnvironment(
   // The saved environment turns the in-session setup on by itself, unless the profile says off.
   const sessionOn = p.session_setup === true || (saved !== null && p.session_setup !== false);
   // The in-session setup runs the script by itself, so the environment does not have to; only a declared script, and only where hooks run.
-  const inSession = sessionOn && needs.status === 'declared' && scriptPath !== null && !noHooks;
+  const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => deps.setupScript(p.repo, p.revision, f).status === 'found');
+  const inSession = sessionOn && needs.status === 'declared' && scriptPath !== null && !noHooks && !blocked;
   const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, scriptPath, (f) => deps.setupScript(p.repo, p.revision, f))));
-  checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths);
+  checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths, blocked);
   const shipped = () => {
     if (inSession) return null;
     const found = read();
@@ -463,6 +464,7 @@ function checkLocal(
   carried: boolean,
   read: () => RemoteSettings,
   paths: Paths,
+  blocked: ReturnType<typeof draftedInTheWay>,
 ): void {
   const label = `${name}: local environment`;
   const slug = repoSlug(p.repo);
@@ -478,7 +480,6 @@ function checkLocal(
   if (!saved) return;
   const since = (saved.env.reviewed_at ?? saved.env.saved_at).slice(0, 10);
   const script = saved.env.script;
-  const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => deps.setupScript(p.repo, p.revision, f).status === 'found');
   if (blocked) {
     add('warn', label, `${blocked.reason}, so launches go on without the in-session setup`, [`${blocked.fix.replace(/^d/, 'D')} (/kharos:doctor offers to delete it).`]);
     return;

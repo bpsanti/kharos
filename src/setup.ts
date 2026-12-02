@@ -483,7 +483,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     const offRefusal = hooksBlocked(managed) ? MANAGED_HOOKS_ONLY : deps.repoRole(url) === 'read' ? cannotPush(slug) : null;
     draftQuestion = { kind: 'ask-env-draft', question: offerQuestion(url, revision), command: prepareCommand(url, revision), session: offRefusal ? `${offRefusal}, so sessions would not run its setup script by themselves` : null };
   }
-  const inSession = sessionSetup && needs.status === 'declared' && !hooksBlocked(managed);
+  const inSession = sessionSetup && needs.status === 'declared' && !hooksBlocked(managed) && !blocked;
   const confirmedSetup = findSetup(loadSetups(paths), account, slug, revision);
   if (environment && !input.confirmed && !draftQuestion && !blocked) {
     const open = openNeeds(needs, script?.status === 'found' && !inSession ? script.text : null, confirmedSetup, environment.id);
