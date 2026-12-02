@@ -12,7 +12,7 @@ import { list, show } from '../src/commands.ts';
 import { loadConfig } from '../src/config.ts';
 import { DECLARATION_PATH } from '../src/declaration.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
-import { draftFolder, offerToken, prepareDraft, readDraft, reviewLocal, shareLocal, showDraft, type ShareDeps } from '../src/env-pr.ts';
+import { draftFolder, offerToken, prepareDraft, readDraft, reviewLocal, saveDraft, shareLocal, showDraft, type ShareDeps } from '../src/env-pr.ts';
 import type { Forge, Gh, GhResult, RepoSnapshot } from '../src/forge.ts';
 import { buildGuide, formatGuide } from '../src/environment.ts';
 import { effective, loadLocal, localFile, saveLocal, scriptOf, type LocalEnvironment } from '../src/local-env.ts';
@@ -619,6 +619,63 @@ test('setup: the question that saves the environment fits a terminal of 100 colu
       assert.match(shown.text, new RegExp(`^ {4}script: ${scriptPath.replaceAll('/', '\\/').replaceAll('.', '\\.')} \\(${own ? "the repository's" : 'drafted by kharos(?:, on the pages before)?'}, 3 lines\\)$`, 'm'));
     }
   }
+});
+
+/** A draft of example/demo on main: the copy of the repository's files, then what the reading leaves in it. */
+function draftOver(sb: Sandbox, repoFiles: Record<string, string>, reading: Record<string, string>): void {
+  prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, (_s, _r, dir) => {
+    for (const [p, text] of Object.entries(repoFiles)) {
+      fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+      fs.writeFileSync(path.join(dir, p), text);
+    }
+    return { ok: true, commit: C, tree: T };
+  }, () => ({ ok: false, error: 'none' }));
+  const dir = draftFolder(sb.paths, 'example/demo', 'main');
+  for (const [p, text] of Object.entries(reading)) {
+    fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+    fs.writeFileSync(path.join(dir, p), text);
+  }
+}
+
+test('env draft: a script the reading changed never takes the path of the repository\'s own; it goes to .kharos/setup.sh, which launches carry', () => {
+  const theirs = '#!/bin/bash\nmake setup\n';
+  const repoFiles = { 'package.json': '{}\n', 'tools/setup.sh': theirs };
+  const declaration = `${JSON.stringify({ ...JSON.parse(DECLARATION), setup_script: 'tools/setup.sh' }, null, 2)}\n`;
+  const sb = sandbox();
+  draftOver(sb, repoFiles, { [DECLARATION_PATH]: declaration, 'tools/setup.sh': SCRIPT });
+  const deps = { forge: fakeForge(repoFiles), refusal: () => null };
+  const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [] }, deps);
+  assert.equal(shown.ok, true, shown.text);
+  assert.ok(Array.isArray(shown.pages), 'the drafted script is paged whole before the yes');
+  assert.match(shown.text, /--- \.kharos\/setup\.sh, drafted by kharos \(the reading changed the repository's tools\/setup\.sh, which stays as it is; this version goes to \.kharos\/setup\.sh, which the declaration names\) ---/);
+  assert.match(shown.text, /Each of its sessions will run \.kharos\/setup\.sh as it starts\./);
+  const token = /Yes runs: kharos env-draft save .* --expect ([0-9a-f]{12})/.exec(shown.text)?.[1];
+  assert.ok(token);
+
+  saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, deps);
+  const local = loadLocal(sb.paths, 'example/demo');
+  assert.ok(local.status === 'saved');
+  if (local.status === 'saved') {
+    assert.equal(JSON.parse(local.env.declaration).setup_script, '.kharos/setup.sh');
+    assert.deepEqual([local.env.script?.path, local.env.script?.from, local.env.script?.text], ['.kharos/setup.sh', 'kharos', SCRIPT]);
+  }
+
+  const forge = fakeForge(repoFiles);
+  const s = launch(sb, forge);
+  assert.equal(s.session_setup?.status, 'applied', setupLine(s) ?? '');
+  const written = forge.created[0]!.files;
+  assert.equal(written['.kharos/setup.sh'], SCRIPT);
+  assert.equal(written['tools/setup.sh'], undefined, "the repository's own script is never written over");
+  assert.equal(readSetupConfig(JSON.parse(written[SETUP_CONFIG_PATH]!)).script, '.kharos/setup.sh');
+
+  // Every path kharos keeps a drafted script at is the repository's: the draft is not ready, and says why.
+  const full = sandbox();
+  const taken = { ...repoFiles, '.kharos/setup.sh': theirs, ...Object.fromEntries([2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`.kharos/setup-${n}.sh`, theirs])) };
+  draftOver(full, taken, { [DECLARATION_PATH]: declaration, 'tools/setup.sh': SCRIPT });
+  const refused = showDraft(full.paths, { repo: 'example/demo', revision: 'main', notes: [] }, { forge: fakeForge(taken), refusal: () => null });
+  assert.equal(refused.ok, false);
+  assert.match(refused.text, /problem: the reading changed the repository's tools\/setup\.sh, and the repository already has every path kharos keeps a drafted script at/);
+  assert.match(refused.text, /next: fix-draft$/);
 });
 
 test('local environment: the drafts folder and the saved environments stay apart, and saving removes the draft', () => {
