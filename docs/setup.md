@@ -36,7 +36,7 @@ Every option keeps its whole explanation, what it does and what it costs.
 | Open a pull request with the drafted files | Yes | the declaration reaches the launch branch only through it; only your pick of yes opens it |
 | Whether the environment runs the setup script | the in-session setup, when it is offered | nothing to paste; yes and no say what the environment has, which only you know, so neither is recommended |
 | Permission mode | `unblock-all`, whenever it has something to change of its own; otherwise `as-is` | it frees every prompt kharos can free, and its note says which parts it leaves out; it is still turned on only with its one confirmation. When it would change nothing without the statement below (an account in auto mode with no copy of the organization's settings), it is not offered, and `as-is` is recommended |
-| Confirm unblock all (the mode is picked already) | Yes | the same confirmation, with the whole text of what it frees |
+| Confirm unblock all (the mode is picked already) | Yes | the same confirmation, with the whole text of what it frees; No, last, keeps the rules as they are |
 | Unblock all with the statement "this account has no organization settings" | none, and always after the other options | it is your statement, which kharos cannot check |
 | "Read all of it first", next to an option that carries text to confirm | none | it is not an answer: it shows the whole text, which a preview cut short does not, and the question comes again |
 | Sessions open at once | 10, as before | no number is easier: a higher cap only spends more usage at once |

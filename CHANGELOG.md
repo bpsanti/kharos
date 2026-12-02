@@ -10,6 +10,7 @@
 - When unblock all would change nothing without the statement that the account has no organization settings (an account already in auto mode, with no copy of those settings), setup no longer offers it, and refuses `--permissions unblock-all` without that statement: picking it wrote the mode with nothing turned on. As-is is the recommended mode then, and the option with the statement stays, never recommended. When unblock all leaves parts out for lack of that copy, its note says which, in the option's preview.
 - A tip, for faster session starts: when the drafted pull request opens with a setup script, and in `/kharos:doctor` while the in-session setup runs one, kharos recommends pasting that same script, as `kharos env-guide --copy` gives it, as the setup script of the environment on claude.ai/code, with the steps and the script's path. The platform caches what it writes, and the in-session setup skips a script the environment ran. Nothing waits on it, and it is not shown once you confirmed that the environment runs that same script.
 - The README opens with what kharos is for: orchestrating your cloud sessions from your own machine.
+- The setup question that only confirms unblock all (its mode picked already) ends with No, which keeps the rules as they are, as the same confirmation in `/kharos:permissions` does.
 
 ### The cloud environment a repository declares
 

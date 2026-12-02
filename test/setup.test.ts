@@ -603,7 +603,8 @@ test('setup: the permission question puts unblock all first, as the recommended 
   const picked = ask({ permissions: 'unblock-all' });
   assert.equal(picked.next.kind, 'ask-permissions', 'picked without its token: asked again');
   const confirm = optionsOf(formatSetup(picked));
-  assert.deepEqual(confirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false]], 'the yes first, recommended');
+  assert.deepEqual(confirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false], ['No', false]], 'the yes first, recommended, and a no that keeps the rules as they are');
+  assert.match(formatSetup(picked), /--- option 3: "No"; it runs step 3 with --permissions as-is ---\nNo: nothing changes; the rules stay as they are \(as-is\)\./);
   assert.deepEqual(confirm[0]?.preview.slice(0, 2), ['Yes: unblock all, for this Claude account.', 'Picking it confirms all of what unblock all frees, as the pages before show it, at once, auto mode for every session of this account included; nothing else is asked.'], 'what picking it confirms comes right after the title');
   assert.match(formatSetup(picked), /The question, its own text: "Unblock all for this account, with everything the pages before show, for example\/demo\? A preview that shows "N lines hidden", or "can't show the full preview"/);
   assertDrawable(formatSetup(picked));
@@ -674,6 +675,16 @@ test('setup: with no copy of the managed settings, plain unblock all is recommen
   const eUnblock = optionsOf(eText)[0];
   assert.equal(eUnblock?.label, 'Unblock all');
   assert.match(eUnblock?.preview[4] ?? '', /^note: here it leaves out: the unblock preset/, 'the parts it leaves out are in its preview, last');
+  // Picked without its token, only whether to confirm is asked, and the person can still say no.
+  const eConfirm = optionsOf(formatSetup(edits.ask({ permissions: 'unblock-all' })));
+  assert.deepEqual(eConfirm.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Unblock all, no org settings', false], ['Read all of it first', false], ['No', false]]);
+  // Confirmed with its token, it turns on what it can without the statement; setup run again with the same flags, as after
+  // a step left for the person, keeps that answer rather than refusing an unblock all that is in place.
+  const confirmed = { permissions: 'unblock-all', unblockExpect: e.next.unblockAll.token ?? undefined } as Partial<SetupInput>;
+  assert.equal(edits.ask(confirmed).next.kind, 'ready');
+  const again = edits.ask(confirmed);
+  assert.equal(again.next.kind, 'ready', 'the same flags again: still ready');
+  assert.equal(loadConfig(edits.sb.paths).config.profiles.demo?.permissions, 'unblock-all');
 
   // auto: without the statement there is nothing to change, so plain unblock all is neither offered nor recommended.
   const auto = account('auto');
