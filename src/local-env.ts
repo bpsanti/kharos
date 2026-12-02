@@ -204,10 +204,15 @@ export function effective(branch: RemoteSettings, local: LocalState): { file: Re
   return { file: branch, local: null, ignored: branch.status === 'found' ? saved : null };
 }
 
-/** The setup script at `file`: the one kharos drafted, kept in the saved environment, or else the repository's. */
-export function scriptOf(local: (LocalState & { status: 'saved' }) | null, file: string, read: (file: string) => RemoteSettings): RemoteSettings {
+/**
+ * The setup script at `file` of the launch branch `where`: the one kharos drafted, kept in the saved environment, or
+ * else the repository's. A drafted one the branch now has a file of its own in place of cannot be used, and says why.
+ */
+export function scriptOf(local: (LocalState & { status: 'saved' }) | null, where: string, file: string, read: (file: string) => RemoteSettings): RemoteSettings {
   const s = local?.env.script;
-  return s && s.from === 'kharos' && s.path === file && s.text !== undefined ? { status: 'found', text: s.text } : read(file);
+  if (!s || s.from !== 'kharos' || s.path !== file || s.text === undefined) return read(file);
+  const blocked = draftedInTheWay(local, where, (f) => read(f).status === 'found');
+  return blocked ? { status: 'unreadable', error: `${blocked.reason}; ${blocked.fix}` } : { status: 'found', text: s.text };
 }
 
 /**

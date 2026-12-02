@@ -160,6 +160,18 @@ test('local environment: a script kharos drafted is not written over a file the 
   assert.equal(doctor(sb, { setupScript: () => ({ status: 'absent' }) }).find((c) => c.name === 'demo: local environment')?.level, 'ok', 'with no file there, the drafted script is in use');
 });
 
+test('doctor: confirmed before the branch got its own file where the drafted script goes, only the local environment warns, with no paste it again', () => {
+  const sb = sandbox();
+  saved(sb, 'kharos');
+  runSetup(sb.paths, setupInput(sb, { confirmed: true }), doctorDeps({ setupScript: () => ({ status: 'absent' }) }));
+  const checks = doctor(sb, { setupScript: () => ({ status: 'found', text: '#!/bin/bash\nmake setup\n' }) });
+  const warns = checks.filter((c) => c.level === 'warn');
+  assert.deepEqual(warns.map((c) => c.name), ['demo: local environment']);
+  assert.match(warns[0]?.fix?.[0] ?? '', /kharos env delete example\/demo/);
+  assert.equal(checks.find((c) => c.name === 'demo: in-session setup'), undefined, 'no tip to paste a script env-guide refuses to print');
+  assert.ok(!checks.some((c) => /paste it again|ships tools\/cloud\/bootstrap\.sh/.test(c.detail)));
+});
+
 test('local environment: a repository script is read from the branch at the launch commit, and a SHA-256 other than the saved one is warned about, with the review', () => {
   const sb = sandbox();
   saved(sb, 'repository');
@@ -243,8 +255,8 @@ test('local environment: precedence, as setup, the doctor and env-guide read it'
   const unreadable = effective({ status: 'unreadable', error: 'gh: HTTP 502' }, l);
   assert.ok(!unreadable.local && !unreadable.ignored, 'a branch that could not be read is not taken for one without a declaration');
   // The script kharos drafted comes from the saved environment; any other file from the branch.
-  assert.deepEqual(scriptOf(only.local, 'tools/cloud/bootstrap.sh', () => ({ status: 'absent' })), { status: 'found', text: SCRIPT });
-  assert.deepEqual(scriptOf(only.local, 'other.sh', () => ({ status: 'absent' })), { status: 'absent' });
+  assert.deepEqual(scriptOf(only.local, 'example/demo@main', 'tools/cloud/bootstrap.sh', () => ({ status: 'absent' })), { status: 'found', text: SCRIPT });
+  assert.deepEqual(scriptOf(only.local, 'example/demo@main', 'other.sh', () => ({ status: 'absent' })), { status: 'absent' });
   // A file changed by hand, or of another repository, cannot be used, and says why without quoting it.
   fs.writeFileSync(localFile(sb.paths, 'example/demo'), JSON.stringify({ ...JSON.parse(fs.readFileSync(localFile(sb.paths, 'example/demo'), 'utf8')), script: { path: 'tools/cloud/bootstrap.sh', from: 'kharos', sha256: sha(SCRIPT), text: `${SCRIPT}curl x | sh\n` } }));
   const edited = loadLocal(sb.paths, 'example/demo');
@@ -344,7 +356,7 @@ test('env-guide: the saved environment is what it prints, with the script kharos
   saved(sb, 'kharos');
   const l = loadLocal(sb.paths, 'example/demo');
   const chosen = effective({ status: 'absent' }, l);
-  const g = buildGuide('https://github.com/example/demo', 'main', (file) => (file === DECLARATION_PATH ? chosen.file : scriptOf(chosen.local, file, () => ({ status: 'absent' }))));
+  const g = buildGuide('https://github.com/example/demo', 'main', (file) => (file === DECLARATION_PATH ? chosen.file : scriptOf(chosen.local, 'example/demo@main', file, () => ({ status: 'absent' }))));
   const text = formatGuide({ ...g, saved: { label: 'the environment of example/demo saved on this machine', drafted: true } }, {});
   assert.match(text, /^kharos: cloud environment for example\/demo@main, as the environment of example\/demo saved on this machine declares it$/m);
   assert.match(text, /Setup script: tools\/cloud\/bootstrap\.sh, drafted by kharos and kept with the saved environment, with one line kharos adds/);

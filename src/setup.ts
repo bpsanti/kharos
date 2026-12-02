@@ -439,7 +439,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const needs: Needs = readable ? readNeeds(local ? { status: 'found', text: local.env.declaration } : branchFile) : { status: 'none' };
   const declaredBy = local ? localLabel(url) : `${DECLARATION_PATH} of ${slug}`;
   const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
-  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : scriptOf(local, scriptPath, (f) => deps.setupScript(url, revision, f))) : null;
+  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : scriptOf(local, `${slug}@${revision}`, scriptPath, (f) => deps.setupScript(url, revision, f))) : null;
   const blocked = draftedInTheWay(local, `${slug}@${revision}`, (f) => deps.setupScript(url, revision, f).status === 'found');
   const managed = accountPolicy(paths, deps.managedPolicy());
   // A declaration drafted by an earlier run of setup, in a pull request the person said yes to, that is still open
@@ -675,7 +675,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     confirmed ? `GitHub: Claude reaches ${slug}.` : `GitHub: not confirmed for ${slug} yet; the first launch checks it before any session starts, at no cost.`,
     `Commits: authored as Claude <noreply@anthropic.com> unless ${envLabel} sets GIT_AUTHOR_* and GIT_COMMITTER_* (on claude.ai/code: the environment's settings, Environment variables).`,
     `Permissions: ${choice ? CHOICE_TEXT[choice] : 'not chosen'}${choice === 'unblock-all' ? ` (now ${describeUnblockAll(readUnblockAll(paths, input.env, policy).parts).text})` : ''}; ${accountAutoNow(input.env) ? ACCOUNT_AUTO_LAUNCHES : launches}.`,
-    ...(input.confirmed && script?.status === 'unreadable'
+    ...(input.confirmed && !blocked && script?.status === 'unreadable'
       ? [`Setup script: ${scriptPath} could not be read (${clean(script.error, 120)}), so /kharos:doctor will ask you to paste it again, and to confirm once it can read it.`]
       : open.length
         ? [`Check: ${open.length} warning(s) in /kharos:doctor; the first: ${(open[0] as Check).name}: ${clean((open[0] as Check).detail, 160)}`]

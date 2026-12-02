@@ -609,7 +609,7 @@ function envGuide(args: Args, paths: Paths, env: NodeJS.ProcessEnv): string {
   const chosen = effective(branch(DECLARATION_PATH), loadLocal(paths, url));
   const blocked = draftedInTheWay(chosen.local, `${repoSlug(url)}@${revision}`, (f) => branch(f).status === 'found');
   if (blocked) throw new cmd.CommandError(`${blocked.reason}: ${blocked.fix}`);
-  const built = buildGuide(url, revision, (file) => (file === DECLARATION_PATH ? chosen.file : scriptOf(chosen.local, file, branch)));
+  const built = buildGuide(url, revision, (file) => (file === DECLARATION_PATH ? chosen.file : scriptOf(chosen.local, `${repoSlug(url)}@${revision}`, file, branch)));
   const guide = chosen.local ? { ...built, saved: { label: localLabel(url), drafted: chosen.local.env.script?.from === 'kharos' } } : built;
   return formatGuide(guide, {
     ...(args.flags.copy === true && guide.script !== '' ? { copied: copyToClipboard(guide.script, env) } : {}),

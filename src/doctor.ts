@@ -372,7 +372,7 @@ function checkEnvironment(
   // The in-session setup runs the script by itself, so the environment does not have to; only a declared script, and only where hooks run.
   const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => deps.setupScript(p.repo, p.revision, f).status === 'found');
   const inSession = sessionOn && needs.status === 'declared' && scriptPath !== null && !noHooks && !blocked;
-  const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, scriptPath, (f) => deps.setupScript(p.repo, p.revision, f))));
+  const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, `${slug}@${p.revision}`, scriptPath, (f) => deps.setupScript(p.repo, p.revision, f))));
   checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths, blocked);
   const shipped = () => {
     if (inSession) return null;
