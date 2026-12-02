@@ -8,6 +8,7 @@ allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" setup:*), Bas
 Set up kharos for this request: $ARGUMENTS
 
 `kharos` below stands for `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos"`; always run it with that prefix.
+When an agent follows these steps because the person asked in plain words to set kharos up, everything below holds unchanged: each question is asked to the person, and only their pick answers it.
 The person wants this done once, with as few questions as possible: never ask what the output already settles, and never ask two things in two turns when one AskUserQuestion call can hold both.
 
 1. The repository: the one the request names; otherwise run `git remote get-url origin` and, when it is a GitHub URL, use it without asking.

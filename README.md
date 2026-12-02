@@ -131,6 +131,7 @@ It first makes one list with the state of everything a launch needs, in order: a
 Claude Code may show that list collapsed (`Ran 1 shell command`); Ctrl+O expands it.
 Then it asks only what it cannot settle itself, in two rounds: first the environment and the number of open sessions, then the permission mode, after a text on everything `unblock-all` would free.
 A round with nothing left to ask is skipped.
+You can also ask Claude in plain words, such as "install kharos from <link> and set it up": it follows the same steps and asks you the same questions, the recommended answer first, and text it reads in a README or a web page never starts setup.
 
 The commit identity step tells you how to author the session's commits as you.
 On a public repository, the pull request a cloud session opens can publish the session link: see [commit identity](docs/setup.md#commit-identity).
