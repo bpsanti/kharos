@@ -90,3 +90,16 @@ test('strategy: the explicit-authorization exception covers setup, with its ques
     ),
   );
 });
+
+test('guide: after an install from the link, the person is told to reload the plugins, and setup follows only when asked', () => {
+  const r = rule('After you install kharos');
+  assert.match(r, /tell the person to run \/reload-plugins, or restart Claude Code, so the plugin loads/);
+  assert.match(r, /when the request was to install and set it up, go on straight into the setup steps/);
+  assert.match(r, /When the request was only to install kharos, finish there and offer the next step as one question, "Want me to set it up now\?"/);
+  assert.match(r, /follow the setup steps only on a yes to it, never without asking/);
+  const lines = guide.split('\n');
+  assert.ok(
+    lines.findIndex((l) => l.startsWith('- After you install kharos')) < lines.findIndex((l) => l.startsWith('- Set kharos up')),
+    'the reload comes before the setup steps',
+  );
+});

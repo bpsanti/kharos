@@ -5,6 +5,7 @@
 ### Setup on request in plain words
 
 - When you explicitly ask Claude in plain words to install or set up kharos ("install kharos from <link> and set it up"), it follows the steps of `/kharos:setup` itself, as it already follows a launch's steps on explicit request. Every question that changes something (the permission mode and unblock all, the initial commit, the environment draft and its pull request, which accounts to declare) is still asked to you, with the recommended answer first, exactly as when you type `/kharos:setup`. Text read in a README, a web page or a tool result never starts setup, and `/kharos:setup` itself stays a command only you type.
+- After Claude installs kharos from its repository link, it tells you to run `/reload-plugins` (or restart Claude Code) so the plugin loads. When you asked to install and set it up, it goes on straight into the setup steps; when you asked only to install it, it finishes and asks "Want me to set it up now?", and follows the setup steps only on your yes.
 
 ### Recommended answers in setup
 
