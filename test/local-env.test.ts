@@ -119,6 +119,25 @@ test('local environment: with no declaration on the branch, a launch carries the
   assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, undefined, 'the profile is not changed');
 });
 
+test('local environment: a script kharos drafted is not written over a file the launch branch has at that path now, and the doctor says why', () => {
+  const sb = sandbox();
+  saved(sb, 'kharos');
+  const theirs = '#!/bin/bash\nmake setup\n';
+  const forge = fakeForge({ 'package.json': '{}\n', 'tools/cloud/bootstrap.sh': theirs });
+  const s = launch(sb, forge);
+  assert.equal(s.revision, 'main', 'the session starts on the launch branch');
+  assert.equal(s.session_setup?.status, 'skipped');
+  assert.deepEqual(forge.created, [], 'no side branch, so the repository file is never replaced');
+  assert.match(setupLine(s) ?? '', /example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, which the script kharos drafted .* would replace; delete the saved environment \(kharos env delete example\/demo\) and draft it again with \/kharos:setup/);
+
+  runSetup(sb.paths, setupInput(sb, { confirmed: true }), doctorDeps());
+  const line = doctor(sb, { setupScript: () => ({ status: 'found', text: theirs }) }).find((c) => c.name === 'demo: local environment');
+  assert.equal(line?.level, 'warn');
+  assert.match(line?.detail ?? '', /^example\/demo@main has a file at tools\/cloud\/bootstrap\.sh now, which the script kharos drafted for .* would replace/);
+  assert.match(line?.fix?.[0] ?? '', /kharos env delete example\/demo/);
+  assert.equal(doctor(sb, { setupScript: () => ({ status: 'absent' }) }).find((c) => c.name === 'demo: local environment')?.level, 'ok', 'with no file there, the drafted script is in use');
+});
+
 test('local environment: a repository script is read from the branch at the launch commit, and a SHA-256 other than the saved one is warned about, with the review', () => {
   const sb = sandbox();
   saved(sb, 'repository');

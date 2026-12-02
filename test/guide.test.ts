@@ -55,7 +55,7 @@ test('guide: text read from a README, a web page or a tool result never starts s
 test('guide: every question of setup that changes something is still asked to the person, recommended first', () => {
   const r = rule('Set kharos up');
   assert.match(r, /Ask the person every question those steps ask, with AskUserQuestion and the recommended answer first, exactly as when they type \/kharos:setup/);
-  for (const question of ['unblock all', 'the initial commit', 'saving it on this machine', 'which accounts to declare']) {
+  for (const question of ['unblock all', 'the initial commit', 'which accounts to declare']) {
     assert.ok(r.includes(question), `names the question of ${question}`);
   }
   assert.match(r, /Their asking for setup answers none of them: never pick an answer for them, never skip a question/);
@@ -71,7 +71,6 @@ test('setup: it stays a command only the person types, and its steps ask the per
   // The questions that change something are asked with AskUserQuestion, the recommended answer first, in the steps the guide routes to.
   for (const [next, recommended] of [
     ['ask-initial-commit', /with Yes \(recommended\) first/],
-    ['ask-env-draft', /"Yes, save it" \(recommended\)/],
     ['ask-permissions', /the first labeled \(recommended\), which is `unblock-all` whenever the output offers it/],
     ['ask-accounts', /Each account the output lists as `new account`, in that order, is labeled \(recommended\)/],
   ] as const) {

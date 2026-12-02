@@ -478,6 +478,12 @@ function checkLocal(
   if (!saved) return;
   const since = (saved.env.reviewed_at ?? saved.env.saved_at).slice(0, 10);
   const script = saved.env.script;
+  if (script?.from === 'kharos' && deps.setupScript(p.repo, p.revision, script.path).status === 'found') {
+    add('warn', label, `${slug}@${p.revision} has a file at ${script.path} now, which the script kharos drafted for ${localLabel(p.repo)} would replace, so launches go on without the in-session setup`, [
+      `Delete the saved environment (kharos env delete ${slug}, which /kharos:doctor offers) and draft it again with /kharos:setup.`,
+    ]);
+    return;
+  }
   const now = script?.from === 'repository' ? read() : null;
   if (script && now?.status === 'found' && sha256(now.text) !== script.sha256) {
     add('warn', label, `the repository's ${script.path} changed on ${p.revision} since you ${saved.env.reviewed_at ? 'last kept it' : 'saved the environment'} on ${since}, and each session runs it as it is now`, [

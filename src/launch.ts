@@ -369,6 +369,9 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   const path = needs.declaration.setup_script;
   if (path === null) return { skipped: `${label} declares no setup script, so there is nothing to run` };
   const kept = use?.env.script?.from === 'kharos' ? use.env.script : null;
+  if (kept && read.snapshot.paths.includes(path)) {
+    return { skipped: `${where} has a file at ${path} now, which the script kharos drafted for ${localLabel(profile.repo)} would replace; delete the saved environment (kharos env delete ${repoSlug(profile.repo)}) and draft it again with /kharos:setup; ${without}` };
+  }
   let script: string;
   if (kept?.text !== undefined) script = kept.text;
   else {
