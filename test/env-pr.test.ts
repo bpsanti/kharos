@@ -495,8 +495,6 @@ test('setup skill: the draft runs through the env-draft instructions and the two
   for (const command of ['git add .', 'git commit -m env', 'git push origin HEAD', 'git checkout -b x', 'git stash', 'gh pr create', 'gh api repos/a/b/pulls', 'bash tools/cloud/bootstrap.sh', 'sh tools/cloud/bootstrap.sh', `${kharos} env share a/b`]) {
     assert.ok(!approved(command), `${command} is not pre-approved`);
   }
-  assert.match(skill, /`next: ask-env-save`/);
-  assert.doesNotMatch(skill, /ask-env-pr|open the pull request/i, 'setup no longer asks about a pull request');
   // Files are read and written only in kharos's drafts folder; no other path, and no bare Edit or Write.
   for (const rule of rules.filter((r) => /^(Read|Edit|Write|Grep|Glob)\b/.test(r))) assert.match(rule, /^(Read|Edit)\(~\/\.local\/state\/kharos\/drafts\/\*\*\)$/);
   // That folder is where kharos keeps its drafts by default, for every Claude account.

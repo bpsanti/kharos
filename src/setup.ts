@@ -17,7 +17,7 @@ import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
 import { cannotPush, MANAGED_HOOKS_ONLY, pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
-import { draftedInTheWay, effective, loadLocal, localLabel, scriptOf } from './local-env.ts';
+import { draftedInTheWay, effective, loadLocal, localLabel, readOnce, scriptOf } from './local-env.ts';
 import type { RemoteSettings } from './permissions.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
@@ -439,8 +439,9 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const needs: Needs = readable ? readNeeds(local ? { status: 'found', text: local.env.declaration } : branchFile) : { status: 'none' };
   const declaredBy = local ? localLabel(url) : `${DECLARATION_PATH} of ${slug}`;
   const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
-  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : scriptOf(local, `${slug}@${revision}`, scriptPath, (f) => deps.setupScript(url, revision, f))) : null;
-  const blocked = draftedInTheWay(local, `${slug}@${revision}`, (f) => deps.setupScript(url, revision, f).status === 'found');
+  const branchRead = readOnce((f) => deps.setupScript(url, revision, f));
+  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : scriptOf(local, `${slug}@${revision}`, scriptPath, branchRead)) : null;
+  const blocked = draftedInTheWay(local, `${slug}@${revision}`, (f) => branchRead(f).status === 'found');
   const managed = accountPolicy(paths, deps.managedPolicy());
   // A declaration drafted by an earlier run of setup, in a pull request the person said yes to, that is still open
   // (or whose state gh could not read); closed, or merged while the branch has none, it no longer counts.

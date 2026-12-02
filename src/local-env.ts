@@ -228,6 +228,18 @@ export function draftedInTheWay(local: (LocalState & { status: 'saved' }) | null
   };
 }
 
+/** A reader of the launch branch's files that reads each file once, so the checks and the script share one read. */
+export function readOnce(read: (file: string) => RemoteSettings): (file: string) => RemoteSettings {
+  const seen = new Map<string, RemoteSettings>();
+  return (file) => {
+    const known = seen.get(file);
+    if (known) return known;
+    const found = read(file);
+    seen.set(file, found);
+    return found;
+  };
+}
+
 /** How a person reads the saved environment, in one phrase. */
 export function localLabel(repo: string): string {
   return `the environment of ${repoSlug(repo)} saved on this machine`;

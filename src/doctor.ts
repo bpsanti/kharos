@@ -5,7 +5,7 @@ import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStat
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { cannotPush as cannotPushText, pasteTip } from './setup-hook.ts';
 import { liveDraft, whenLaunchesUse } from './env-pr.ts';
-import { draftedInTheWay, effective, loadLocal, localLabel, scriptOf, shownFile } from './local-env.ts';
+import { draftedInTheWay, effective, loadLocal, localLabel, readOnce, scriptOf, shownFile } from './local-env.ts';
 import { sha256 } from './body.ts';
 import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
@@ -370,9 +370,10 @@ function checkEnvironment(
   // The saved environment turns the in-session setup on by itself, unless the profile says off.
   const sessionOn = p.session_setup === true || (saved !== null && p.session_setup !== false);
   // The in-session setup runs the script by itself, so the environment does not have to; only a declared script, and only where hooks run.
-  const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => deps.setupScript(p.repo, p.revision, f).status === 'found');
+  const branchRead = readOnce((f) => deps.setupScript(p.repo, p.revision, f));
+  const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => branchRead(f).status === 'found');
   const inSession = sessionOn && needs.status === 'declared' && scriptPath !== null && !noHooks && !blocked;
-  const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, `${slug}@${p.revision}`, scriptPath, (f) => deps.setupScript(p.repo, p.revision, f))));
+  const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, `${slug}@${p.revision}`, scriptPath, branchRead)));
   checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths, blocked);
   const shipped = () => {
     if (inSession) return null;
