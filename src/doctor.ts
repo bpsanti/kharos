@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStatus } from './account.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { cannotPush as cannotPushText, pasteTip } from './setup-hook.ts';
-import { liveDraft, whenLaunchesUse } from './env-pr.ts';
-import { draftedInTheWay, effective, loadLocal, localLabel, readOnce, scriptOf, shownFile } from './local-env.ts';
+import { liveDraft, profileKey, whenLaunchesUse } from './env-pr.ts';
+import { draftedInTheWay, effective, loadLocal, localLabel, readOnce, scriptOf, sessionSetupAppliedLocal, shownFile } from './local-env.ts';
 import { sha256 } from './body.ts';
 import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
@@ -276,7 +276,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
       continue;
     }
     checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy);
-    checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision), paths);
+    checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision), paths, account);
   }
   checkAccountMode(opts.env, policy, add);
   add('info', 'commits', COMMIT_IDENTITY, ['Set them on the environment at claude.ai/code: open the environment selector, the settings of the environment, and add one NAME=value line each under Environment variables.']);
@@ -348,6 +348,7 @@ function checkEnvironment(
   envs: EnvironmentBook | null,
   confirmed: EnvironmentSetup | null,
   paths: Paths,
+  account: string | null,
 ): void {
   const label = `${name}: environment`;
   const slug = repoSlug(p.repo);
@@ -374,7 +375,7 @@ function checkEnvironment(
   const blocked = draftedInTheWay(saved, `${slug}@${p.revision}`, (f) => branchRead(f).status === 'found');
   const inSession = sessionOn && needs.status === 'declared' && scriptPath !== null && !noHooks && !blocked;
   const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, `${slug}@${p.revision}`, scriptPath, branchRead)));
-  checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths, blocked);
+  checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths, blocked, account);
   const shipped = () => {
     if (inSession) return null;
     const found = read();
@@ -466,6 +467,7 @@ function checkLocal(
   read: () => RemoteSettings,
   paths: Paths,
   blocked: ReturnType<typeof draftedInTheWay>,
+  account: string | null,
 ): void {
   const label = `${name}: local environment`;
   const slug = repoSlug(p.repo);
@@ -498,7 +500,11 @@ function checkLocal(
   }
   // Its script reaches the sessions only with the in-session setup on in the profile, which the yes that saved it records.
   if (script && p.session_setup === undefined) {
-    add('warn', label, `${localLabel(p.repo)} is not carried by launches of profile ${name}: the in-session setup is not on for this profile yet`, [`Run /kharos:setup, which turns it on for this profile, as your yes to save the environment asked; or paste the script into the environment instead (\`kharos env-guide --profile ${name} --copy\`).`]);
+    add('warn', label, `${localLabel(p.repo)} is not carried by launches of profile ${name}: the in-session setup is not on for this profile yet`, [
+      sessionSetupAppliedLocal(saved, profileKey(account, name))
+        ? `Turn it on with /kharos:setup --profile ${name} --session-setup on; or paste the script into the environment instead (\`kharos env-guide --profile ${name} --copy\`).`
+        : `Run /kharos:setup, which turns it on for this profile, as your yes to save the environment asked; or paste the script into the environment instead (\`kharos env-guide --profile ${name} --copy\`).`,
+    ]);
     return;
   }
   if (script && p.session_setup === false) {

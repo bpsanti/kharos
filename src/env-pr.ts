@@ -501,8 +501,8 @@ export function saveDraft(paths: Paths, opts: { repo: string; revision: string; 
   // The yes said each session runs the script: it is recorded in this account's profiles of the repository, once each,
   // and setup records it in the profile it is writing; a later answer of the person stands.
   const account = opts.account ?? null;
-  const turned = script !== null && !refusal ? turnOnSessionSetup(paths, slug, account, false) : [];
-  if (turned.length) markSessionSetupLocal(paths, slug, turned.map((n) => profileKey(account, n)));
+  const { turned, covered } = script !== null && !refusal && account !== null ? turnOnSessionSetup(paths, slug, account, false) : { turned: [], covered: [] };
+  if (covered.length) markSessionSetupLocal(paths, slug, covered.map((n) => profileKey(account, n)));
   return [
     `Saved the environment of ${slug} on this machine: ${shownFile(paths, file)}. Nothing went to the repository, and nothing ran.`,
     ...(script === null
@@ -590,19 +590,21 @@ function savedOrFail(paths: Paths, repo: string): { env: LocalEnvironment } {
 }
 
 /**
- * Turns the in-session setup on for this account's profiles of the repository, the names it turned it on for: with
- * `unanswered`, only those that have no answer of their own; otherwise every one that does not have it on already.
+ * Turns the in-session setup on for this account's profiles of the repository: with `unanswered`, only those that
+ * have no answer of their own; otherwise every one that does not have it on already. `turned` names the profiles it
+ * changed, `covered` every profile of this account and repository, on already or turned on now.
  */
-function turnOnSessionSetup(paths: Paths, slug: string, account: string | null, unanswered: boolean): string[] {
+function turnOnSessionSetup(paths: Paths, slug: string, account: string | null, unanswered: boolean): { turned: string[]; covered: string[] } {
   const loaded = loadConfig(paths);
-  if (!loaded.exists) return [];
-  const names = Object.entries(loaded.config.profiles)
-    .filter(([, p]) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase() && !otherAccount(p, account) && (unanswered ? p.session_setup === undefined : p.session_setup !== true))
-    .map(([n]) => n);
-  if (!names.length) return [];
-  for (const n of names) loaded.config.profiles[n] = { ...loaded.config.profiles[n]!, session_setup: true };
-  saveConfig(paths, loaded.config);
-  return names;
+  if (!loaded.exists) return { turned: [], covered: [] };
+  const mine = Object.entries(loaded.config.profiles).filter(([, p]) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase() && !otherAccount(p, account));
+  const turned = mine.filter(([, p]) => (unanswered ? p.session_setup === undefined : p.session_setup !== true)).map(([n]) => n);
+  const covered = mine.filter(([n, p]) => p.session_setup === true || turned.includes(n)).map(([n]) => n);
+  if (turned.length) {
+    for (const n of turned) loaded.config.profiles[n] = { ...loaded.config.profiles[n]!, session_setup: true };
+    saveConfig(paths, loaded.config);
+  }
+  return { turned, covered };
 }
 
 /**
@@ -698,7 +700,7 @@ export function shareLocal(paths: Paths, opts: { repo: string; revision?: string
     const gone = tip.ok && tip.tip === made.commit && forge.deleteBranch(slug, branch).ok;
     throw new CommandError(`the pull request was not opened: ${pr.error}; ${gone ? `the branch ${branch} was deleted again` : `the branch ${branch} stays on ${slug}`}`);
   }
-  const turned = turnsOn ? turnOnSessionSetup(paths, slug, opts.account, true) : [];
+  const turned = turnsOn ? turnOnSessionSetup(paths, slug, opts.account, true).turned : [];
   const opened: DraftPullRequest = {
     url: pr.url,
     branch,

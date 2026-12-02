@@ -697,6 +697,7 @@ test('local environment: the yes that saves it records the in-session setup in t
     profiles: {
       demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME },
       earlier: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME, session_setup: false },
+      already: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME, session_setup: true },
       theirs: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
       other: { repo: 'https://github.com/example/other', environment: 'env_01DEMO', revision: 'main', account: ME },
     },
@@ -709,20 +710,33 @@ test('local environment: the yes that saves it records the in-session setup in t
   assert.equal(profiles.theirs?.session_setup, undefined, "another account's profile is left to that account");
   assert.equal(profiles.other?.session_setup, undefined, "another repository's profile is not touched");
   const l = loadLocal(sb.paths, 'example/demo');
-  assert.deepEqual(l.status === 'saved' && l.env.session_setup_applied_to, [`${ME}/demo`, `${ME}/earlier`]);
+  assert.deepEqual(l.status === 'saved' && l.env.session_setup_applied_to, [`${ME}/demo`, `${ME}/earlier`, `${ME}/already`], 'a profile that had it on already is covered by the yes too');
 
   // A later off stands: setup records the answer, and does not turn it on again. The branch has no file at the script's path.
   const noFile = doctorDeps({ setupScript: () => ({ status: 'absent' }) });
   runSetup(sb.paths, setupInput(sb, { profile: 'demo', sessionSetup: false, confirmed: true }), noFile);
   runSetup(sb.paths, setupInput(sb, { profile: 'demo', confirmed: true }), noFile);
   assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, false);
+  // So does an off set by hand on a profile that had it on before the yes.
+  const byHand = JSON.parse(fs.readFileSync(sb.paths.config, 'utf8'));
+  byHand.profiles.already.session_setup = false;
+  fs.writeFileSync(sb.paths.config, JSON.stringify(byHand));
+  runSetup(sb.paths, setupInput(sb, { profile: 'already', confirmed: true }), noFile);
+  assert.equal(loadConfig(sb.paths).config.profiles.already?.session_setup, false);
+  // With the answer removed by hand, plain setup no longer turns it on, so the doctor names the flag that does.
+  const removed = JSON.parse(fs.readFileSync(sb.paths.config, 'utf8'));
+  delete removed.profiles.demo.session_setup;
+  fs.writeFileSync(sb.paths.config, JSON.stringify(removed));
+  const unanswered = doctor(sb, { setupScript: () => ({ status: 'absent' }) }).find((c) => c.name === 'demo: local environment');
+  assert.equal(unanswered?.level, 'warn');
+  assert.match(unanswered?.fix?.[0] ?? '', /^Turn it on with \/kharos:setup --profile demo --session-setup on;/);
   // A profile setup writes later gets it once, from the same yes.
   const second = runSetup(sb.paths, setupInput(sb, { profile: 'second', confirmed: true }), noFile);
   assert.equal(second.next.kind, 'ready', formatJson(second.next));
   profiles = loadConfig(sb.paths).config.profiles;
   assert.equal(profiles.second?.session_setup, true);
   const after = loadLocal(sb.paths, 'example/demo');
-  assert.deepEqual(after.status === 'saved' && after.env.session_setup_applied_to, [`${ME}/demo`, `${ME}/earlier`, `${ME}/second`]);
+  assert.deepEqual(after.status === 'saved' && after.env.session_setup_applied_to, [`${ME}/demo`, `${ME}/earlier`, `${ME}/already`, `${ME}/second`]);
   // Where sessions could not run it, nothing is turned on.
   const ro = sandbox();
   writeConfig(ro, { profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME } } });
@@ -737,6 +751,14 @@ test('local environment: the yes that saves it records the in-session setup in t
   assert.match(shown.text, /^ {4}Yes saves it on this machine, outside the repository\.$/m, 'the yes does not claim it turns the in-session setup on');
   saveDraft(ro.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account: ME }, refused);
   assert.equal(loadConfig(ro.paths).config.profiles.demo?.session_setup, undefined);
+  // With no account known, the yes changes no profile and marks none; setup, which knows the account, records it.
+  const anon = sandbox();
+  writeConfig(anon, { profiles: { demo: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main', account: ME }, mine: { repo: 'https://github.com/example/demo', environment: 'env_01DEMO', revision: 'main' } } });
+  const before = fs.readFileSync(anon.paths.config, 'utf8');
+  assert.match(draftAndSave(anon, null), /^Setup turns the in-session setup on for the profile it writes next/m);
+  assert.equal(fs.readFileSync(anon.paths.config, 'utf8'), before);
+  const anonSaved = loadLocal(anon.paths, 'example/demo');
+  assert.equal(anonSaved.status === 'saved' && anonSaved.env.session_setup_applied_to, undefined);
 });
 
 test('local environment: save, share, the merged declaration wins and the saved one is deleted, and a launch still runs the script in the session', () => {
