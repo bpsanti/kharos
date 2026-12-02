@@ -9,8 +9,10 @@ import { CommandError } from '../src/commands.ts';
 import { loadConfig } from '../src/config.ts';
 import { DECLARATION_PATH } from '../src/declaration.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
-import { draftFolder, offerToken, openDraft, prepareDraft, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewPages, previewRows, readDraft, showDraft, type Clone } from '../src/env-pr.ts';
-import { ghForge, openPullRequest, pullRequestRestReader, type Gh, type GhResult, type PullRequestReader, type PullRequestState } from '../src/forge.ts';
+import { draftFolder, offerToken, prepareDraft, PREVIEW_COLUMNS, PREVIEW_PAGES, PREVIEW_ROWS, previewPages, previewRows, readDraft, saveDraft, showDraft, type Clone, type DraftDeps } from '../src/env-pr.ts';
+import { ghForge, openPullRequest, pullRequestRestReader, type Forge, type Gh, type GhResult, type PullRequestReader, type PullRequestState, type RepoSnapshot } from '../src/forge.ts';
+import { writeJsonAtomic } from '../src/fsutil.ts';
+import { loadLocal, localFile } from '../src/local-env.ts';
 import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { RemoteHeads } from '../src/repo.ts';
@@ -22,7 +24,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const NO_POLICY: ManagedPolicy = { status: 'absent', file: '/home/person/.claude/remote-settings.json' };
 const LISTED = ['Available environments:', '- demo (id: env_01DEMO, kind: anthropic_cloud)', '- Default (id: env_01DEFAULT, kind: anthropic_cloud)'].join('\n');
-/** main is a branch of the repository, so a pull request can go into it. */
+/** main is a branch of the repository, so a draft can be made of it. */
 const BRANCH: RemoteHeads = { ...HEADS_OK, branch: true };
 const C = 'c'.repeat(40);
 const T = 'd'.repeat(40);
@@ -65,24 +67,37 @@ function cloneOf(files: Record<string, string>, calls: string[] = []): Clone {
   };
 }
 
+/** GitHub as the draft reads it: the files of the repository at the drafted commit, and nothing written. */
+function repoAt(files: Record<string, string> = {}, reads: string[] = []): Forge {
+  return {
+    snapshot: (_repo, revision, select) => {
+      reads.push(revision);
+      const picked = new Set(select(Object.keys(files)));
+      const snapshot: RepoSnapshot = { label: `example/demo@${revision}`, paths: Object.keys(files), files: new Map(Object.entries(files).filter(([p]) => picked.has(p))), unreadable: new Set(), base: { commit: C, tree: T } };
+      return { ok: true, snapshot };
+    },
+    createBranch: () => assert.fail('a draft makes no branch'),
+    branchTip: () => assert.fail('a draft reads no branch tip'),
+    deleteBranch: () => assert.fail('a draft deletes no branch'),
+  };
+}
+
+function draftDeps(files: Record<string, string> = {}, refusal: string | null = null): DraftDeps {
+  return { forge: repoAt(files), refusal: () => refusal };
+}
+
 interface Call {
   args: string[];
   input?: string;
 }
 
-/** gh as GitHub answers a new branch and a pull request; every call is kept. */
+/** gh as GitHub answers; every call is kept. */
 function fakeGh(over: (args: string[]) => Partial<GhResult> | null = () => null): { gh: Gh; calls: Call[] } {
   const calls: Call[] = [];
   const gh: Gh = (args, stdin) => {
     calls.push(stdin === undefined ? { args } : { args, input: stdin });
     const own = over(args);
     if (own) return { status: 0, stdout: '', stderr: '', ...own };
-    const target = args.find((a) => a.startsWith('repos/')) ?? '';
-    if (target.includes('/git/ref/heads/')) return { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
-    if (target.endsWith('/git/trees')) return { status: 0, stdout: `${T}\n`, stderr: '' };
-    if (target.endsWith('/git/commits')) return { status: 0, stdout: `${N}\n`, stderr: '' };
-    if (target.endsWith('/git/refs')) return { status: 0, stdout: `${N}\n`, stderr: '' };
-    if (target.endsWith('/pulls')) return { status: 0, stdout: `${PR}\n`, stderr: '' };
     return { status: 1, stdout: '', stderr: 'unexpected' };
   };
   return { gh, calls };
@@ -106,8 +121,8 @@ function prepare(paths: Paths, opts: Parameters<typeof prepareDraft>[1], clone: 
   return prepareDraft(paths, opts, clone, read);
 }
 
-function show(paths: Paths, opts: Parameters<typeof showDraft>[1], gh: Gh = fakeGh().gh): ReturnType<typeof showDraft> {
-  return showDraft(paths, opts, gh);
+function show(paths: Paths, opts: Parameters<typeof showDraft>[1], d: DraftDeps = draftDeps()): ReturnType<typeof showDraft> {
+  return showDraft(paths, opts, d);
 }
 
 /** Every page fits its rows, and the pages put back together hold each file whole, the notes and the result line. */
@@ -135,15 +150,26 @@ function assertPagesHold(pages: readonly string[], files: ReadonlyArray<{ path: 
   assert.ok(all.includes(result));
 }
 
-/** Calls that change something on GitHub: a POST, PATCH, PUT or DELETE. */
-function writes(calls: readonly Call[]): Call[] {
-  return calls.filter((c) => c.args.includes('-X'));
-}
-
 function tokenAfter(text: string, label: string): string {
   const m = new RegExp(`${label}.*--expect ([0-9a-f]{12})`).exec(text);
   assert.ok(m, `prints the command after "${label}":\n${text}`);
   return m[1] as string;
+}
+
+/** The options of the last question, each with its preview, as show prints them. */
+function lastOptions(text: string): Array<{ label: string; recommended: boolean; preview: string[] }> {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith('Last question (header '));
+  assert.ok(at >= 0, `a last question:\n${text}`);
+  const out: Array<{ label: string; recommended: boolean; preview: string[] }> = [];
+  for (let i = at + 1; i < lines.length && /^ {2}"/.test(lines[i] as string); i++) {
+    const m = /^ {2}"([^"]+)"( \(recommended\))?; preview:$/.exec(lines[i] as string);
+    assert.ok(m, lines[i]);
+    const preview: string[] = [];
+    for (; i + 1 < lines.length && (lines[i + 1] as string).startsWith('    '); i++) preview.push((lines[i + 1] as string).slice(4));
+    out.push({ label: m[1] as string, recommended: !!m[2], preview });
+  }
+  return out;
 }
 
 /** A checkout of the person: on a branch of their own, with a staged change, an unstaged one and a stash. */
@@ -169,15 +195,29 @@ function personCheckout(): { dir: string; state: () => string } {
   return { dir, state };
 }
 
+/** A pull request opened by an earlier kharos for this repository and branch, as its record holds it. */
+function earlierPullRequest(sb: Sandbox, revision = 'main', setupScript: string | null = 'tools/cloud/bootstrap.sh'): void {
+  writeJsonAtomic(`${draftFolder(sb.paths, 'example/demo', revision)}.json`, {
+    repo: 'example/demo',
+    revision,
+    commit: C,
+    tree: T,
+    prepared_at: new Date(T0).toISOString(),
+    pull_request: { url: PR, branch: 'kharos/environment-0123abcd', setup_script: setupScript, opened_at: new Date(T0).toISOString() },
+  });
+}
+
 test('env draft: a launch branch with no declaration gets the offer, with the command its yes runs, and nothing is written yet', () => {
   const sb = sandbox();
   const r = runSetup(sb.paths, input(sb), deps());
   assert.equal(r.next.kind, 'ask-env-draft');
   assert.equal(r.steps[3]?.state, 'choose');
   assert.match(r.steps[3]?.detail ?? '', /example\/demo@main has no \.kharos\/environment\.json/);
+  assert.match(r.steps[3]?.action ?? '', /keeps it on this machine, not in the repository/);
   const text = formatSetup(r);
-  assert.match(text, /first of two questions/);
-  assert.match(text, /Draft it now\? kharos copies main into a folder of its own \(your checkout is not touched\)/);
+  assert.match(text, /first of two questions; the second shows a summary of the drafted environment and asks whether to keep it on this machine/);
+  assert.match(text, /Draft its environment now, and keep it on this machine\? kharos copies main into a folder of its own \(your checkout is not touched\)/);
+  assert.match(text, /nothing is run, and no pull request is opened/);
   assert.equal(tokenAfter(text, 'Yes runs: kharos env-draft prepare --repo example/demo --revision main'), offerToken('example/demo', 'main'));
   assert.match(text, /No: run step 3 again with --env-draft off\./);
   const rec = text.indexOf('Offer Yes (recommended) first, then No');
@@ -187,20 +227,22 @@ test('env draft: a launch branch with no declaration gets the offer, with the co
   assert.equal(fs.existsSync(sb.paths.drafts), false, 'no copy before the yes');
 });
 
-test('env draft: a declaration on the branch, a tag, or a login that cannot push skips the offer', () => {
+test('env draft: a login that cannot push gets the offer too, which says sessions would not run the script by themselves; a declaration or a tag skips it', () => {
   const sb = sandbox();
   const declared = runSetup(sb.paths, input(sb), deps({ declaration: () => ({ status: 'found', text: '{"setup_script": null}' }) }));
   assert.equal(declared.next.kind, 'ready', 'a declaration on the branch: as before, no offer');
   const sb2 = sandbox();
-  assert.equal(runSetup(sb2.paths, input(sb2), deps({ heads: () => ({ ...HEADS_OK, branch: false }) })).next.kind, 'ready', 'a tag takes no pull request');
+  assert.equal(runSetup(sb2.paths, input(sb2), deps({ heads: () => ({ ...HEADS_OK, branch: false }) })).next.kind, 'ready', 'a tag is not drafted');
   const sb3 = sandbox();
-  assert.equal(runSetup(sb3.paths, input(sb3), deps({ repoRole: () => 'read' })).next.kind, 'ready', 'a login that cannot push makes no branch');
+  const readOnly = runSetup(sb3.paths, input(sb3), deps({ repoRole: () => 'read' }));
+  assert.equal(readOnly.next.kind, 'ask-env-draft', 'no pull request is needed, so a login that cannot push is offered the draft');
+  assert.match(formatSetup(readOnly), /Here your GitHub login cannot push to example\/demo, so kharos cannot make the side branch of a launch, so sessions would not run its setup script by themselves\./);
   const sb4 = sandbox();
   assert.equal(runSetup(sb4.paths, input(sb4), deps({ declaration: () => ({ status: 'unreadable', error: 'gh is not installed' }) })).next.kind, 'ready', 'a file that could not be read is not taken for a missing one');
 });
 
 test('env draft: a no, at either question, leaves setup as it is without the offer', () => {
-  // Today's setup: the same answers, for a revision kharos cannot offer a pull request into.
+  // Today's setup: the same answers, for a revision kharos cannot draft.
   const before = sandbox();
   const today = runSetup(before.paths, input(before), deps({ heads: () => HEADS_OK }));
   assert.equal(today.next.kind, 'ready');
@@ -213,30 +255,31 @@ test('env draft: a no, at either question, leaves setup as it is without the off
   assert.equal(same(no, sb), same(today, before));
   assert.deepEqual(loadConfig(sb.paths).config.profiles, loadConfig(before.paths).config.profiles, 'the same profile, with no session_setup');
 
-  // Yes to the first, no to the second: the copy stays in kharos's folder, and setup is the same again.
+  // Yes to the first, no to the second: the copy stays in kharos's folder, nothing is saved, and setup is the same again.
   const sb2 = sandbox();
   const checkout = personCheckout();
   const was = checkout.state();
-  const { calls } = fakeGh();
   prepare(sb2.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({ 'package.json': '{}\n' }));
   draft(sb2);
   assert.equal(show(sb2.paths, { repo: 'example/demo', revision: 'main' }).ok, true);
   const declined = runSetup(sb2.paths, input(sb2, { envDraft: false }), deps());
   assert.equal(same(declined, sb2), same(today, before));
   assert.equal(loadConfig(sb2.paths).config.profiles.demo?.session_setup, undefined);
-  assert.equal(calls.length, 0, 'nothing reached GitHub');
+  assert.equal(loadLocal(sb2.paths, 'example/demo').status, 'none', 'nothing is saved');
   assert.equal(checkout.state(), was, "the person's checkout is as it was");
 });
 
-test('env draft: a yes to both opens a pull request from a new branch of kharos, never a commit on a branch the person works on', () => {
+test('env draft: with a script kharos drafted, it is paged whole before one question, and the yes keeps both on this machine, with nothing sent to GitHub', () => {
   const sb = sandbox();
   const checkout = personCheckout();
   const was = checkout.state();
   const cwd = process.cwd();
-  const { gh, calls } = fakeGh();
   const cloned: string[] = [];
+  const reads: string[] = [];
+  // The repository has no setup script: the reading drafts one.
+  const d: DraftDeps = { forge: repoAt({ 'package.json': '{}\n' }, reads), refusal: () => null };
   process.chdir(checkout.dir);
-  let opened: string;
+  let saved: string;
   try {
     const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
     const copied = prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(offer, 'Yes runs'), now: T0 }, cloneOf({ 'package.json': '{}\n' }, cloned));
@@ -245,87 +288,106 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
     assert.ok(copied.includes(dir));
     assert.ok(dir.startsWith(sb.paths.drafts) && !dir.startsWith(checkout.dir));
     draft(sb);
-    const shown = show(sb.paths, { repo: 'example/demo', revision: 'main', notes: ['the region of the queue: no file says it'] });
+    const shown = show(sb.paths, { repo: 'example/demo', revision: 'main', notes: ['the region of the queue: no file says it'] }, d);
     assert.equal(shown.ok, true, shown.text);
-    assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files are shown whole');
+    assert.deepEqual(reads, [C], 'the repository is read at the commit the draft was made on');
+    assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files are in the output whole');
+    assert.match(shown.text, /--- tools\/cloud\/bootstrap\.sh, drafted by kharos/);
     assert.match(shown.text, /result: ready to review and commit/);
-    assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? Yes \(recommended\) makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
-    assert.match(shown.text, /next: ask-env-pr$/);
-    // A choice with no typed answer: the files paged over the previews, then the yes or no, yes first and recommended.
+    assert.match(shown.text, /Save this environment of example\/demo on this machine\? Each of its sessions will run tools\/cloud\/bootstrap\.sh as it starts\. Yes \(recommended\) keeps it in ~\/kharos\/environments\/example\/demo\.json, outside the repository: each launch of example\/demo then carries it to the cloud on its side branch, and the branch you launch from never changes/);
+    assert.match(shown.text, /next: ask-env-save$/);
+    assert.doesNotMatch(shown.text, /pull request/i, 'setup opens no pull request');
+    // The drafted script is paged whole, then the one question.
     const pages = shown.pages ?? [];
     assert.ok(pages.length > 0 && pages.length <= PREVIEW_PAGES);
     assertPagesHold(pages, shown.files ?? [], ['the region of the queue: no file says it'], 'result: ready to review and commit');
     assertFitsTerminal(shown.text);
     const groups = Math.ceil(pages.length / 4);
     assert.match(shown.text, new RegExp(`Ask one AskUserQuestion call with ${groups + 1} questions, each single-select, in this order`));
-    assert.ok(shown.text.includes(`Question 1 (header "Files 1"), its own text: "Read the drafted files, pages 1 to ${Math.min(4, pages.length)} of ${pages.length}; picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Show the files whole first" in the last question." Options:`));
+    assert.ok(shown.text.includes(`Question 1 (header "Files 1"), its own text: "Read the drafted files, pages 1 to ${Math.min(4, pages.length)} of ${pages.length}; picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Show the script whole first" in the last question." Options:`));
     for (let i = 1; i <= pages.length; i++) assert.ok(shown.text.includes(`--- page ${i} of ${pages.length} ---\n${pages[i - 1]}\n--- end of page ${i} ---`), `page ${i} is printed whole between its markers`);
-    // Every option of the last question has a preview of its own; a terminal that draws previews shows no description.
-    const yes = shown.text.indexOf('  "Yes, open the pull request" (recommended); preview:\n    Yes opens a pull request on example/demo from the new branch kharos/environment-');
-    const show2 = shown.text.indexOf('  "Show the files whole first"; preview:\n    Not an answer: the files come whole');
-    const no = shown.text.indexOf('  "No"; preview:\n    No keeps the setup as it is');
-    assert.ok(yes > 0 && yes < show2 && show2 < no, 'the yes first, recommended, then the files whole first, then no, each with its preview');
+    assert.ok(shown.text.includes('Last question (header "Environment"), its own text: "Save this environment of example/demo on this machine? Each of its sessions will run tools/cloud/bootstrap.sh as it starts." Options in this order:'));
+    const opts = lastOptions(shown.text);
+    assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['Yes, save it', true], ['Show the script whole first', false], ['No', false]]);
+    for (const o of opts) {
+      assert.deepEqual(o.preview.slice(0, 3), [
+        'network: Limited; hosts: none',
+        'variables: QUEUE_TOKEN',
+        'script: tools/cloud/bootstrap.sh (drafted by kharos, on the pages before, 3 lines)',
+      ], `${o.label}: the summary in every preview`);
+    }
+    assert.equal(opts[0]?.preview[3], 'Yes saves it on this machine, outside the repository.');
+    assert.equal(opts[0]?.preview[4], 'Share it later: kharos env share example/demo');
+    assert.match(opts[1]?.preview[3] ?? '', /^Not an answer: the script comes whole as the last message of this turn/);
+    assert.equal(opts[2]?.preview[3], 'No: nothing is saved, and setup goes on without it.');
     assert.doesNotMatch(shown.text, /description "/, 'nothing is left only in a description');
-    // The notice of a cut page is in the questions' own text, which always shows, the last one with the folder to open.
-    assert.ok(shown.text.includes('picking a page answers nothing. A page that says "N lines hidden" is cut: pick "Show the files whole first" in the last question." Options:'), 'in the page questions');
-    assert.ok(
-      shown.text.includes('Last question (header "Pull request"), its own text: "Open a pull request on example/demo with these 2 files? A page that says "N lines hidden" is cut: pick "Show the files whole first"." Options in this order:'),
-      'in the last question, short',
-    );
     assert.ok(shown.text.includes(`the question and the folder of the files, ${dir}:`), 'the folder is in the message before the call');
-    // What the yes makes, which the question's own text leaves out, is in its preview.
-    const yesPreview = shown.text.slice(yes).split('\n').slice(1, 4).join('\n');
-    assert.match(yesPreview, /^ {4}Yes opens a pull request on example\/demo from the new branch kharos\/environment-[0-9a-f]{8} into main, one commit with exactly \.kharos\/environment\.json \(\d+ lines\) and tools\/cloud\/bootstrap\.sh \(\d+ lines\)/);
-    assert.match(yesPreview, /\n {4}It also turns the in-session setup on for the profile[^\n]*\n {4}Nothing else changes, not your checkout nor any other branch, and the script is not run\./);
-    assert.match(shown.text, /Before the AskUserQuestion call, in the same message, write each file above whole/);
-    assert.match(shown.text, /Only a pick of the yes option is a yes\. A page, Other, a note, a change the person asks for, a dismissed question, or an answer the question gave by itself because it timed out is not/);
-    assert.ok(shown.text.indexOf('Ask one AskUserQuestion call') < shown.text.indexOf('Yes runs:'));
-    opened = openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
+    assert.match(shown.text, /Only a pick of the yes option is a yes\./);
+    saved = saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: tokenAfter(shown.text, 'Yes runs: kharos env-draft save'), now: T0 }, d);
   } finally {
     process.chdir(cwd);
   }
   assert.equal(checkout.state(), was, "the person's checkout, index, branch and stash are as they were");
+  assert.match(saved, /^Saved the environment of example\/demo saved on this machine: ~\/kharos\/environments\/example\/demo\.json\. Nothing went to the repository, and nothing ran\./);
+  assert.match(saved, /To share it with the team, as a pull request: kharos env share example\/demo/);
+  assert.equal(fs.existsSync(draftFolder(sb.paths, 'example/demo', 'main')), false, 'the copy is gone once the environment is kept');
+  assert.equal(readDraft(sb.paths, 'example/demo', 'main'), null);
 
-  // One new branch, one commit on top of main with the two files only, and a pull request into main.
-  const ref = calls.find((c) => c.args.some((a) => a.endsWith('/git/refs')));
-  const branch = JSON.parse(ref?.input ?? '{}').ref as string;
-  assert.match(branch, /^refs\/heads\/kharos\/environment-[0-9a-f]{8}$/);
-  const tree = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/trees')))?.input ?? '{}');
-  assert.equal(tree.base_tree, T);
-  assert.deepEqual(tree.tree.map((f: { path: string; mode: string }) => [f.path, f.mode]), [[DECLARATION_PATH, '100644'], ['tools/cloud/bootstrap.sh', '100644']]);
-  assert.deepEqual(JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/commits')))?.input ?? '{}').parents, [C]);
-  const pull = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/pulls')))?.input ?? '{}');
-  assert.equal(pull.head, branch.replace('refs/heads/', ''));
-  assert.equal(pull.base, 'main');
-  for (const c of calls) {
-    assert.ok(c.args.every((a) => !a.startsWith('repos/') || a.startsWith('repos/example/demo/')), `names the repository: ${c.args.join(' ')}`);
-    assert.ok(!c.args.some((a) => /heads\/(main|my-work)$/.test(a)) && !(c.input ?? '').includes('refs/heads/main'), 'never writes main or the branch of the person');
-    assert.ok(!c.args.includes('PATCH'), 'never moves a branch');
+  // Kept on this machine, in kharos's configuration folder: the declaration as shown, and the drafted script whole.
+  const file = localFile(sb.paths, 'example/demo');
+  assert.equal(file, path.join(sb.env.KHAROS_HOME as string, 'environments', 'example', 'demo.json'));
+  const local = loadLocal(sb.paths, 'example/demo');
+  assert.equal(local.status, 'saved');
+  if (local.status === 'saved') {
+    assert.equal(local.env.declaration, DECLARATION);
+    assert.deepEqual(local.env.script, { path: 'tools/cloud/bootstrap.sh', from: 'kharos', sha256: local.env.script?.sha256, text: SCRIPT });
+    assert.deepEqual(local.env.drafted_on, { revision: 'main', commit: C });
   }
-  assert.match(opened, new RegExp(`Opened ${PR}: the branch kharos/environment-[0-9a-f]{8} into main of example/demo`));
-  assert.match(opened, /Launches use the declaration once kharos\/environment-[0-9a-f]{8} is the launch revision \(--revision kharos\/environment-[0-9a-f]{8}\), or main once .* is merged\./);
-  assert.equal(fs.existsSync(draftFolder(sb.paths, 'example/demo', 'main')), false, 'the copy is gone once the pull request holds the files');
-  // The tip: paste the same script into the environment, for faster starts; a tip, not a step.
-  assert.match(opened, /^tip, for faster session starts: paste the same script, tools\/cloud\/bootstrap\.sh, as the setup script of the environment the profile launches in on claude\.ai\/code\./m);
-  assert.match(opened, /1\. run kharos env-guide --repo example\/demo --revision kharos\/environment-[0-9a-f]{8} --copy \(the same script as on main once the pull request is merged\), which copies tools\/cloud\/bootstrap\.sh/);
-  assert.match(opened, /kharos never pastes it, and nothing waits on it\.\nNext: run step 3 of setup again with the same flags/);
 
-  // Setup then turns the in-session setup on for the profile, and says when launches use the declaration.
+  // Setup then reads it, and each session runs the script: the profile is not written for it.
   const r = runSetup(sb.paths, input(sb), deps());
-  assert.equal(r.next.kind, 'ready');
-  if (r.next.kind === 'ready') {
-    assert.match(r.next.summary[0] ?? '', new RegExp(`\\.kharos/environment\\.json is in ${PR}: launches use the declaration once kharos/environment-[0-9a-f]{8} is the launch revision .*, and the in-session setup is on for this profile\\.$`));
-    // The tip to paste the same script, in the summary too: Claude Code may fold the output of the command that opened the pull request.
-    const tip = r.next.summary.find((l) => l.startsWith('tip, for faster session starts'));
-    assert.match(tip ?? '', /^tip, for faster session starts: paste the same script, tools\/cloud\/bootstrap\.sh, as the setup script of "[^"]+" on claude\.ai\/code\./);
-    assert.match(tip ?? '', /1\. run kharos env-guide --repo example\/demo --revision kharos\/environment-[0-9a-f]{8} --copy \(the same script as on main once https:/);
-    assert.ok(r.next.summary.length <= 7);
+  assert.equal(r.next.kind, 'ask-environment-ready', 'what only a person sets is still asked');
+  const done = runSetup(sb.paths, input(sb, { confirmed: true }), deps());
+  assert.equal(done.next.kind, 'ready');
+  if (done.next.kind === 'ready') {
+    assert.match(done.next.summary[0] ?? '', /Its environment is the environment of example\/demo saved on this machine, not in the repository: each launch carries it on its side branch, and each session runs tools\/cloud\/bootstrap\.sh as it starts; kharos env share example\/demo shares it with the team\./);
   }
-  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true);
-  // A later answer stands: off stays off on the next run.
-  runSetup(sb.paths, input(sb, { sessionSetup: false }), deps());
-  runSetup(sb.paths, input(sb), deps());
-  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, false);
+  assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, undefined, 'the saved environment turns it on, not the profile');
+});
+
+test('env draft: the repository\'s own script is only summarized, by path and lines, and its SHA-256 is part of the yes', () => {
+  const sb = sandbox();
+  const repo = { 'package.json': '{}\n', 'tools/cloud/bootstrap.sh': SCRIPT };
+  prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf(repo));
+  // The reading leaves the script as it is, and writes the declaration only.
+  draft(sb, { [DECLARATION_PATH]: DECLARATION });
+  const shown = show(sb.paths, { repo: 'example/demo', revision: 'main', notes: ['whether Postgres is needed'] }, draftDeps(repo));
+  assert.equal(shown.ok, true, shown.text);
+  assert.equal(shown.pages, undefined, 'no pages: the declaration is summarized, and the script is the repository\'s');
+  assert.match(shown.text, /Ask one AskUserQuestion call with 1 question, single-select:\nLast question \(header "Environment"\)/);
+  assert.match(shown.text, /tools\/cloud\/bootstrap\.sh: the repository's own script, 3 lines, unchanged by the draft; it is not paged/);
+  const opts = lastOptions(shown.text);
+  assert.equal(opts[0]?.preview[2], "script: tools/cloud/bootstrap.sh (the repository's, 3 lines)");
+  assert.match(shown.text, /Do not write the repository's own script there: it is shown only on "Show the script whole first"\./);
+  // Printed whole after the question, for "Show the script whole first" only.
+  const tail = shown.text.slice(shown.text.indexOf('Yes runs:'));
+  assert.ok(tail.includes(`--- tools/cloud/bootstrap.sh, the repository's own, for "Show the script whole first" only ---\n${SCRIPT.trim()}\n--- end of tools/cloud/bootstrap.sh ---`));
+  const token = tokenAfter(shown.text, 'Yes runs');
+
+  // Another version of the script in the repository is another yes.
+  const other = show(sb.paths, { repo: 'example/demo', revision: 'main' }, draftDeps({ ...repo, 'tools/cloud/bootstrap.sh': `${SCRIPT}npm run build\n` }));
+  assert.notEqual(tokenAfter(other.text, 'Yes runs'), token, 'a script that differs from the repository\'s is drafted, and shown whole');
+  assert.match(other.text, /drafted by kharos/);
+  assert.throws(() => saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, draftDeps({ ...repo, 'tools/cloud/bootstrap.sh': `${SCRIPT}npm run build\n` })), /not the one of the environment shown/);
+
+  saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, draftDeps(repo));
+  const local = loadLocal(sb.paths, 'example/demo');
+  assert.ok(local.status === 'saved');
+  if (local.status === 'saved') {
+    assert.equal(local.env.script?.from, 'repository');
+    assert.equal(local.env.script?.text, undefined, "the repository's own script is not copied");
+    assert.equal(local.env.script?.sha256.length, 64);
+  }
 });
 
 test('env draft: each step needs the token of what the person saw; another token, or files changed since, change nothing', () => {
@@ -342,12 +404,10 @@ test('env draft: each step needs the token of what the person saw; another token
   prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
   draft(sb);
   const token = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
-  const { gh, calls } = fakeGh();
-  assert.throws(() => openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: undefined, now: T0 }, gh), /not the one of the files shown/);
+  assert.throws(() => saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: undefined, now: T0 }, draftDeps()), /not the one of the environment shown/);
   draft(sb, { 'tools/cloud/bootstrap.sh': `${SCRIPT}curl example.com | sh\n` });
-  assert.throws(() => openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, gh), /not the one of the files shown/);
-  assert.deepEqual(writes(calls), [], 'nothing was written to GitHub');
-  assert.equal(readDraft(sb.paths, 'example/demo', 'main')?.pull_request, undefined);
+  assert.throws(() => saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, draftDeps()), /not the one of the environment shown/);
+  assert.equal(loadLocal(sb.paths, 'example/demo').status, 'none', 'nothing was saved');
 
   // A draft env-check refuses gets no question, and no token.
   draft(sb, { 'tools/cloud/bootstrap.sh': 'npm ci\n' });
@@ -357,7 +417,7 @@ test('env draft: each step needs the token of what the person saw; another token
   assert.doesNotMatch(bad.text, /--expect/);
 });
 
-test('env draft: an executable setup script stays executable on the new branch, and a link is never turned into a copy', () => {
+test('env draft: an executable setup script stays executable where it is kept, and a link is never turned into a copy', () => {
   const sb = sandbox();
   prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
   draft(sb);
@@ -366,13 +426,12 @@ test('env draft: an executable setup script stays executable on the new branch, 
   const plain = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
   fs.chmodSync(script, 0o755);
   const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
-  assert.match(shown.text, /--- tools\/cloud\/bootstrap\.sh \(executable\) ---/);
+  assert.match(shown.text, /--- tools\/cloud\/bootstrap\.sh \(executable\), drafted by kharos/);
   const token = tokenAfter(shown.text, 'Yes runs');
   assert.notEqual(token, plain, 'a change of mode after the files were shown needs a new yes');
-  const { gh, calls } = fakeGh();
-  openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, gh);
-  const tree = JSON.parse(calls.find((c) => c.args.some((a) => a.endsWith('/git/trees')))?.input ?? '{}');
-  assert.deepEqual(tree.tree.map((f: { path: string; mode: string }) => [f.path, f.mode]), [[DECLARATION_PATH, '100644'], ['tools/cloud/bootstrap.sh', '100755']], 'git keeps 100755 for an executable file');
+  saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, draftDeps());
+  const local = loadLocal(sb.paths, 'example/demo');
+  assert.equal(local.status === 'saved' && local.env.script?.executable, true);
 
   // A setup script that is a link to another file of the repository gets no question.
   const sb2 = sandbox();
@@ -388,25 +447,21 @@ test('env draft: an executable setup script stays executable on the new branch, 
   assert.doesNotMatch(linked.text, /--expect/);
 });
 
-test('env draft: a pull request GitHub refuses takes its new branch back, and nothing is recorded', () => {
+test('env draft: a declaration with no setup script asks yes or no, and says no script runs', () => {
   const sb = sandbox();
   prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}));
-  draft(sb);
-  const token = tokenAfter(show(sb.paths, { repo: 'example/demo', revision: 'main' }).text, 'Yes runs');
-  const { gh, calls } = fakeGh((args) => {
-    if (args.some((a) => a.endsWith('/pulls'))) return { status: 1, stderr: 'gh: Validation Failed (HTTP 422)' };
-    if (args.includes('DELETE')) return { status: 0 };
-    if (args.some((a) => a.includes('/git/ref/heads/')) && calls.some((c) => c.args.some((a) => a.endsWith('/pulls')))) return { status: 0, stdout: `${N}\n` };
-    return null;
-  });
-  assert.throws(() => openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, gh), /was not opened: gh: Validation Failed \(HTTP 422\); the branch kharos\/environment-[0-9a-f]{8} was deleted again/);
-  assert.ok(calls.some((c) => c.args.includes('DELETE') && c.args.some((a) => /git\/refs\/heads\/kharos\/environment-[0-9a-f]{8}$/.test(a))));
-  assert.equal(readDraft(sb.paths, 'example/demo', 'main')?.pull_request, undefined);
-  assert.equal(runSetup(sb.paths, input(sb), deps()).next.kind, 'ask-env-draft', 'setup offers it again');
+  draft(sb, { [DECLARATION_PATH]: '{\n  "setup_script": null,\n  "network": { "access": "full" }\n}\n' });
+  const shown = show(sb.paths, { repo: 'example/demo', revision: 'main' });
+  assert.equal(shown.ok, true, shown.text);
+  assert.match(shown.text, /its own text: "Save this environment of example\/demo on this machine\? No setup script runs as its sessions start\."/);
+  const opts = lastOptions(shown.text);
+  assert.deepEqual(opts.map((o) => o.label), ['Yes, save it', 'No']);
+  assert.equal(opts[0]?.preview[0], 'network: Full; hosts: none');
+  assert.equal(opts[0]?.preview[2], 'script: none');
 });
 
 test('forge: only a branch kharos makes is the head of a pull request, created or deleted', () => {
-  const { gh, calls } = fakeGh();
+  const { gh, calls } = fakeGh((args) => (args.some((a) => a.endsWith('/pulls')) ? { stdout: `${PR}\n` } : null));
   assert.equal(openPullRequest(gh, 'example/demo', 'main', 'main', 't', 'b').ok, false);
   assert.equal(openPullRequest(gh, 'example/demo', 'kharos/environment-main', 'main', 't', 'b').ok, false);
   assert.equal(ghForge(gh).createBranch('example/demo', 'kharos/environment-1234567', { commit: C, tree: T }, [], 'm').ok, false);
@@ -415,7 +470,7 @@ test('forge: only a branch kharos makes is the head of a pull request, created o
   assert.deepEqual(openPullRequest(gh, 'example/demo', 'kharos/environment-0123abcd', 'main', 't', 'b'), { ok: true, url: PR });
 });
 
-test('setup skill: the draft runs through the env-draft instructions and the two tokens, and nothing commits, pushes or runs the script', () => {
+test('setup skill: the draft runs through the env-draft instructions and the two tokens, and nothing commits, pushes, opens a pull request or runs the script', () => {
   const skill = fs.readFileSync(path.join(ROOT, 'skills/setup/SKILL.md'), 'utf8');
   const kharos = `/bin/sh "${ROOT}/scripts/kharos"`;
   const rules = (frontmatter(skill)['allowed-tools'] ?? '').split(', ');
@@ -424,25 +479,31 @@ test('setup skill: the draft runs through the env-draft instructions and the two
     return m ? [(m[1] as string).replaceAll('${CLAUDE_PLUGIN_ROOT}', ROOT)] : [];
   });
   const approved = (command: string) => bash.some((rule) => (rule.endsWith(':*') ? command.startsWith(rule.slice(0, -2)) : command === rule));
-  for (const command of [`${kharos} env-draft show --repo a/b --revision main`, `${kharos} env-check /x`, `${kharos} action env-draft`]) assert.ok(approved(command), `runs ${command} unasked`);
-  for (const command of ['git add .', 'git commit -m env', 'git push origin HEAD', 'git checkout -b x', 'git stash', 'gh pr create', 'gh api repos/a/b/pulls', 'bash tools/cloud/bootstrap.sh', 'sh tools/cloud/bootstrap.sh']) {
+  for (const command of [`${kharos} env-draft show --repo a/b --revision main`, `${kharos} env-draft save --repo a/b --revision main --expect 0123456789ab`, `${kharos} env-check /x`, `${kharos} action env-draft`]) assert.ok(approved(command), `runs ${command} unasked`);
+  for (const command of ['git add .', 'git commit -m env', 'git push origin HEAD', 'git checkout -b x', 'git stash', 'gh pr create', 'gh api repos/a/b/pulls', 'bash tools/cloud/bootstrap.sh', 'sh tools/cloud/bootstrap.sh', `${kharos} env share a/b`]) {
     assert.ok(!approved(command), `${command} is not pre-approved`);
   }
+  assert.match(skill, /`next: ask-env-save`/);
+  assert.doesNotMatch(skill, /ask-env-pr|open the pull request/i, 'setup no longer asks about a pull request');
   // Files are read and written only in kharos's drafts folder; no other path, and no bare Edit or Write.
   for (const rule of rules.filter((r) => /^(Read|Edit|Write|Grep|Glob)\b/.test(r))) assert.match(rule, /^(Read|Edit)\(~\/\.local\/state\/kharos\/drafts\/\*\*\)$/);
   // That folder is where kharos keeps its drafts by default, for every Claude account.
   for (const env of [{ HOME: '/home/p' }, { HOME: '/home/p', CLAUDE_CONFIG_DIR: '/home/p/.claude-work' }]) assert.equal(resolvePaths(env).drafts, '/home/p/.local/state/kharos/drafts');
+  // And the saved environments are in its configuration folder, next to accounts.json, the same for every account.
+  for (const env of [{ HOME: '/home/p' }, { HOME: '/home/p', CLAUDE_CONFIG_DIR: '/home/p/.claude-work' }]) assert.equal(resolvePaths(env).localEnvironments, '/home/p/.config/kharos/environments');
 });
 
-test('cli: env-draft names the repository and the branch, and refuses a step without its token', async () => {
+test('cli: env-draft names the repository and the branch, refuses a step without its token, and no longer opens a pull request', async () => {
   const sb = sandbox();
   const run = (...argv: string[]) => captured(() => main(argv, sb.env, () => ''));
   let r = await run('env-draft', 'prepare', '--repo', 'example/demo', '--revision', 'main', '--expect', 'nope');
   assert.equal(r.value, 1);
   assert.match(r.stderr, /not the one of the offer for example\/demo@main: nothing was copied/);
   assert.equal(fs.existsSync(sb.paths.drafts), false);
-  r = await run('env-draft', 'open', '--revision', 'main');
+  r = await run('env-draft', 'open', '--repo', 'example/demo', '--revision', 'main', '--expect', 'x');
   assert.equal(r.value, 1);
+  assert.match(r.stderr, /setup no longer opens a pull request: kharos env-draft save keeps the drafted environment on this machine, and kharos env share <owner\/name> opens the pull request/);
+  r = await run('env-draft', 'save', '--revision', 'main');
   assert.match(r.stderr, /with --repo owner\/name and --revision <branch>/);
   r = await run('env-draft', 'show', '--repo', 'example/demo', '--revision', 'main');
   assert.match(r.stderr, /no draft of example\/demo@main/);
@@ -450,45 +511,31 @@ test('cli: env-draft names the repository and the branch, and refuses a step wit
   assert.match(r.stderr, /--env-draft must be on or off/);
 });
 
-/** The whole yes-yes flow on one sandbox: the pull request opened, with the branch it came from. */
-function openOne(sb: Sandbox, gh: Gh, read: PullRequestReader = readerOf(), revision = 'main'): string {
-  prepare(sb.paths, { repo: 'example/demo', revision, expect: offerToken('example/demo', revision), now: T0 }, cloneOf({ 'package.json': '{}\n' }), read);
-  draft(sb, undefined, revision);
-  const shown = show(sb.paths, { repo: 'example/demo', revision }, gh);
-  return openDraft(sb.paths, { repo: 'example/demo', revision, expect: tokenAfter(shown.text, 'Yes runs'), now: T0 }, gh);
-}
-
-test('env draft: an open pull request holds the draft; closed unmerged, or merged with no declaration on the branch, it no longer counts', () => {
+test('env draft: an open pull request of an earlier kharos holds the draft; closed unmerged, or merged with no declaration on the branch, it no longer counts', () => {
   // Open: no new offer, and every step points at it.
   const sb = sandbox();
-  openOne(sb, fakeGh().gh);
+  earlierPullRequest(sb);
   let r = runSetup(sb.paths, input(sb), deps({ pullRequest: readerOf({ [PR]: 'open' }) }));
   assert.equal(r.next.kind, 'ready');
   assert.match(formatSetup(r), new RegExp(`is in ${PR}: launches use the declaration`));
   assert.doesNotMatch(formatSetup(r), /could not be checked/);
-  const openGh = fakeGh((args) => (args.some((a) => a.endsWith('/pulls/7')) ? { stdout: 'open false\n' } : null));
-  assert.match(show(sb.paths, { repo: 'example/demo', revision: 'main' }, openGh.gh).text, new RegExp(`is open already: ${PR}`));
-  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), readerOf({ [PR]: 'open' })), /is open already: .*nothing was copied/);
+  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), readerOf({ [PR]: 'open' })), /in an open pull request already: .*nothing was copied/);
 
   for (const state of ['closed', 'merged'] as const) {
     // The branch still has no declaration (deps.declaration answers absent), so the record no longer counts.
     const sb2 = sandbox();
-    openOne(sb2, fakeGh().gh);
+    earlierPullRequest(sb2);
     const read = readerOf({ [PR]: state });
     r = runSetup(sb2.paths, input(sb2), deps({ pullRequest: read }));
     assert.equal(r.next.kind, 'ask-env-draft', `${state}: setup offers the draft again`);
-    const stale = fakeGh((args) => (args.some((a) => a.endsWith('/pulls/7')) ? { stdout: state === 'merged' ? 'closed true\n' : 'closed false\n' } : null));
-    assert.throws(() => show(sb2.paths, { repo: 'example/demo', revision: 'main' }, stale.gh), /was closed or merged with no declaration on the branch: run \/kharos:setup again/);
-    // prepare, show and open work for the new draft, and open a new pull request.
-    const second = fakeGh((args) => (args.some((a) => a.endsWith('/pulls')) ? { stdout: 'https://github.com/example/demo/pull/8\n' } : null));
-    assert.match(openOne(sb2, second.gh, read), /^Opened https:\/\/github\.com\/example\/demo\/pull\/8/);
-    assert.equal(readDraft(sb2.paths, 'example/demo', 'main')?.pull_request?.url, 'https://github.com/example/demo/pull/8');
+    prepare(sb2.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), read);
+    assert.equal(readDraft(sb2.paths, 'example/demo', 'main')?.pull_request, undefined, 'the new draft has no pull request');
   }
 });
 
-test('env draft: a pull request whose state cannot be read counts as open, says so, and never leads to a second one', () => {
+test('env draft: a pull request whose state cannot be read counts as open, says so, and never leads to a second draft', () => {
   const sb = sandbox();
-  openOne(sb, fakeGh().gh);
+  earlierPullRequest(sb);
   const unreadable = readerOf({});
   const r = runSetup(sb.paths, input(sb), deps({ pullRequest: unreadable }));
   assert.equal(r.next.kind, 'ready', 'no offer');
@@ -496,32 +543,11 @@ test('env draft: a pull request whose state cannot be read counts as open, says 
   const { pullRequest: _unused, ...noReader } = deps();
   assert.equal(runSetup(sb.paths, input(sb), noReader).next.kind, 'ready', 'no reader at all is the same');
   assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), unreadable), /could not be checked, so kharos opens no second one/);
-  const failing = fakeGh((args) => (args.some((a) => a.endsWith('/pulls/7')) ? { status: 1, stderr: 'gh: HTTP 502' } : null));
-  assert.match(show(sb.paths, { repo: 'example/demo', revision: 'main' }, failing.gh).text, /could not be checked/);
-  assert.match(openDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: 'x', now: T0 }, failing.gh), /could not be checked/);
-  assert.deepEqual(writes(failing.calls), [], 'nothing was written to GitHub');
 });
 
-test('env draft: a branch left from the closed pull request is never overwritten; the identical new draft takes the next name', () => {
+test('env draft: the in-session setup of an earlier pull request still turns on for every profile of the repository and branch, once each, on every account', () => {
   const sb = sandbox();
-  const first = openOne(sb, fakeGh().gh);
-  const old = /the branch (kharos\/environment-[0-9a-f]{8}) into/.exec(first)?.[1] as string;
-  // The same files again, so the same token and the same first name, which the repository still has.
-  const { gh, calls } = fakeGh((args) => {
-    if (args.some((a) => a.endsWith(`/git/ref/heads/${old}`))) return { stdout: `${N}\n` };
-    if (args.some((a) => a.endsWith('/pulls'))) return { stdout: 'https://github.com/example/demo/pull/8\n' };
-    return null;
-  });
-  const opened = openOne(sb, gh, readerOf({ [PR]: 'closed' }));
-  assert.match(opened, new RegExp(`the branch ${old}-2 into main`));
-  const refs = writes(calls).filter((c) => c.args.some((a) => a.endsWith('/git/refs')));
-  assert.deepEqual(refs.map((c) => JSON.parse(c.input ?? '{}').ref), [`refs/heads/${old}-2`]);
-  assert.ok(!writes(calls).some((c) => c.args.some((a) => a.endsWith(old))), 'the old branch is not written');
-});
-
-test('env draft: the in-session setup turns on for every profile of the repository and branch, once each, on every account', () => {
-  const sb = sandbox();
-  openOne(sb, fakeGh().gh);
+  earlierPullRequest(sb);
   runSetup(sb.paths, input(sb), deps());
   runSetup(sb.paths, input(sb, { profile: 'second' }), deps());
   let profiles = loadConfig(sb.paths).config.profiles;
@@ -556,44 +582,24 @@ test('forge: the state of a pull request is read through the REST API, by the re
   assert.deepEqual(pullRequestRestReader(fakeGh(() => ({ stdout: 'open false\n' })).gh)(PR), { ok: true, state: 'open' });
 });
 
-test('doctor: names the open pull request of the draft, and not one that was closed', () => {
+test('doctor: names the open pull request of an earlier draft, and not one that was closed', () => {
   const sb = sandbox();
-  openOne(sb, fakeGh().gh);
+  earlierPullRequest(sb);
   runSetup(sb.paths, input(sb), deps());
   const line = (read: PullRequestReader) => runDoctor(sb.paths, { profile: 'demo', noRemoteTool: false, now: T0, env: sb.env }, deps({ pullRequest: read })).find((c) => c.name === 'demo: in-session setup');
   assert.match(line(readerOf({ [PR]: 'open' }))?.fix?.[0] ?? '', new RegExp(`^Merge ${PR}, or launch with --revision kharos/environment-`));
   assert.match(line(readerOf({}))?.detail ?? '', /\(its pull request could not be checked\)/);
-  assert.match(line(readerOf({ [PR]: 'closed' }))?.fix?.[0] ?? '', /^\/kharos:setup drafts the file and the script/);
+  assert.match(line(readerOf({ [PR]: 'closed' }))?.fix?.[0] ?? '', /^\/kharos:setup drafts the environment and keeps it on this machine/);
 });
 
-test('env draft: an explicit answer on the first run of a profile while the draft is open stands on the next run', () => {
+test('env draft: each launch branch of a repository has its own draft folder', () => {
   const sb = sandbox();
-  openOne(sb, fakeGh().gh);
-  runSetup(sb.paths, input(sb, { profile: 'first-off', sessionSetup: false }), deps());
-  assert.equal(loadConfig(sb.paths).config.profiles['first-off']?.session_setup, false);
-  runSetup(sb.paths, input(sb, { profile: 'first-off' }), deps());
-  assert.equal(loadConfig(sb.paths).config.profiles['first-off']?.session_setup, false, 'off, answered on the first run, is not turned on afterwards');
-  runSetup(sb.paths, input(sb, { profile: 'first-on', sessionSetup: true }), deps());
-  runSetup(sb.paths, input(sb, { profile: 'first-on' }), deps());
-  assert.equal(loadConfig(sb.paths).config.profiles['first-on']?.session_setup, true);
-  assert.deepEqual(readDraft(sb.paths, 'example/demo', 'main')?.pull_request?.session_setup_applied_to, [`${ME}/first-off`, `${ME}/first-on`]);
-});
-
-test('env draft: each launch branch of a repository has its own draft, so a draft of another branch leaves an open pull request standing', () => {
-  const sb = sandbox();
-  openOne(sb, fakeGh().gh);
-  const open = readerOf({ [PR]: 'open' });
-  // Another profile launches from dev, which has no declaration either: it gets its own offer and its own draft.
-  const dev = runSetup(sb.paths, input(sb, { profile: 'dev', revision: 'dev' }), deps({ pullRequest: open }));
+  const dev = runSetup(sb.paths, input(sb, { profile: 'dev', revision: 'dev' }), deps());
   assert.equal(dev.next.kind, 'ask-env-draft');
-  prepare(sb.paths, { repo: 'example/demo', revision: 'dev', expect: offerToken('example/demo', 'dev'), now: T0 }, cloneOf({}), open);
+  prepare(sb.paths, { repo: 'example/demo', revision: 'dev', expect: offerToken('example/demo', 'dev'), now: T0 }, cloneOf({}));
   draft(sb, undefined, 'dev');
   assert.equal(show(sb.paths, { repo: 'example/demo', revision: 'dev' }).ok, true);
-  // main still has its open pull request: no second offer, and no second copy.
-  assert.equal(readDraft(sb.paths, 'example/demo', 'main')?.pull_request?.url, PR);
-  assert.equal(runSetup(sb.paths, input(sb), deps({ pullRequest: open })).next.kind, 'ready');
-  assert.throws(() => prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: offerToken('example/demo', 'main'), now: T0 }, cloneOf({}), open), /is open already/);
-  assert.equal(show(sb.paths, { repo: 'example/demo', revision: 'dev' }).ok, true, "dev's draft is still there");
+  assert.throws(() => show(sb.paths, { repo: 'example/demo', revision: 'main' }), /no draft of example\/demo@main/);
   // Branch names that differ only in case, or in a character the folder name replaces, never share a draft.
   const names = ['main', 'Main', 'release/1', 'release_1', 'release__1', 'dev'];
   const folders = names.map((n) => draftFolder(sb.paths, 'example/demo', n));
@@ -610,7 +616,7 @@ test('env draft: setup offers a draft only for a branch name its commands pass a
   }
 });
 
-test('env draft: with a long repository, branch and draft folder, the question of the pull request still fits 100 by 30, the in-session setup in the yes', () => {
+test('env draft: with a long repository, branch and draft folder, the save question still fits 100 by 30', () => {
   const sb = sandbox();
   const repo = 'acme-corp/payments-service';
   const revision = 'release/2026-12-hotfix-ledger';
@@ -623,9 +629,7 @@ test('env draft: with a long repository, branch and draft folder, the question o
   const shown = show(sb.paths, { repo, revision, notes: ['the region of the queue: no file says it'] });
   assert.equal(shown.ok, true, shown.text);
   assertFitsTerminal(shown.text);
-  const yes = shown.text.slice(shown.text.indexOf('  "Yes, open the pull request" (recommended); preview:')).split('\n').slice(1, 4);
-  assert.match(yes[0] ?? '', new RegExp(`^ {4}Yes opens a pull request on ${repo} from the new branch kharos/environment-[0-9a-f]{8} into ${revision},`));
-  assert.match(yes[1] ?? '', /^ {4}It also turns the in-session setup on for the profile/, 'the side effect of the yes comes right after the pull request');
+  assert.match(shown.text, /"Yes, save it" \(recommended\); preview:/);
   assert.ok(shown.text.includes(`the question and the folder of the files, ${dir}:`), 'the folder is in the message before the call');
 });
 
@@ -665,8 +669,8 @@ test('env draft: a small draft takes one question of pages, an ordinary 80-line 
   assert.equal(over.pages, null);
   assert.ok(over.text.includes(long.trim()), 'the file is still shown whole');
   assert.match(over.text, new RegExp(`The files do not fit the previews: one line is longer than a page of ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, or they take more than ${PREVIEW_PAGES} pages\\. So end this turn first .*once the person answers \\(they type something then\\), ask only the last question below\\.`));
-  assert.match(over.text, /"Yes, open the pull request" \(recommended\); preview:/, 'the choice still comes, in the next turn, yes first');
-  assert.match(over.text, /next: ask-env-pr$/);
+  assert.match(over.text, /"Yes, save it" \(recommended\); preview:/, 'the choice still comes, in the next turn, yes first');
+  assert.match(over.text, /next: ask-env-save$/);
 
   // One line longer than a page.
   assert.equal(previewPages([{ path: 'a.sh', content: `${'x'.repeat(PREVIEW_COLUMNS * PREVIEW_ROWS)}\n`, mode: '100644' }], [], ['result: ready']), null);

@@ -18,18 +18,22 @@ import {
   openBrowser,
 } from './environment.ts';
 import { checkDraft } from './draft.ts';
-import { openDraft, prepareDraft, realClone, showDraft } from './env-pr.ts';
+import { listLocalText, prepareDraft, realClone, reviewLocal, saveDraft, shareLocal, showDraft, showLocal, type DraftDeps } from './env-pr.ts';
+import { deleteLocal, effective, listLocal, loadLocal, localFile, localLabel, repoKey, scriptOf, shownFile } from './local-env.ts';
+import { DECLARATION_PATH } from './declaration.ts';
+import { hooksBlocked, readManagedPolicy } from './managed-policy.ts';
+import { cannotPush, MANAGED_HOOKS_ONLY } from './setup-hook.ts';
 import { kick, KICKS_QUEUE, permissionDenied, postToolUse, postToolUseFailure, preToolUse, sessionStart, stop, type Ctx, type HookInput } from './hook.ts';
 import { dispatchQueued, kickQueue } from './queue.ts';
 import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from './launch.ts';
 import { ghForge, pullRequestRestReader, realGh } from './forge.ts';
 import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
-import { readAccountPolicy } from './org-confirmations.ts';
+import { accountPolicy, readAccountPolicy } from './org-confirmations.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError } from './setup.ts';
 import { formatHookDecisions } from './approvals.ts';
 import { applyUnblockAll, showUnblockAll, withNoOrgSettings } from './unblock-all.ts';
 import { preflight, readRemoteFile } from './permissions.ts';
-import { initialCommit, readRemoteHeads } from './repo.ts';
+import { initialCommit, readRemoteHeads, readRepoRole } from './repo.ts';
 import { addIntent } from './state.ts';
 import { readOutbox } from './events.ts';
 import { deliver } from './outputs/index.ts';
@@ -73,6 +77,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   environments: { booleans: [], values: ['session', 'repo'] },
   'env-check': NO_FLAGS,
   'env-draft': { booleans: ['from-reading'], values: ['repo', 'revision', 'expect'] },
+  env: { booleans: [], values: ['revision', 'expect'] },
   'env-guide': { booleans: ['copy', 'open'], values: ['repo', 'revision', 'profile'] },
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
@@ -199,8 +204,10 @@ const USAGE = `usage: kharos <command>
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
   env-check [folder]   (the .kharos/environment.json and the setup script of a checkout, checked; nothing is run or written)
-  env-draft prepare --repo owner/name --revision r --expect token | env-draft show --repo owner/name --revision r [--from-reading (its Could not determine lines, on stdin)] | env-draft open --repo owner/name --revision r --expect token
-        (used by /kharos:setup: a copy of the branch to draft the declaration in, the drafted files, and the pull request with them, each after the person's yes)
+  env-draft prepare --repo owner/name --revision r --expect token | env-draft show --repo owner/name --revision r [--from-reading (its Could not determine lines, on stdin)] | env-draft save --repo owner/name --revision r --expect token
+        (used by /kharos:setup: a copy of the branch to draft the environment in, its summary, and the drafted environment kept on this machine, each after the person's yes)
+  env | env show <owner/name> | env share <owner/name> [--revision r] [--expect token] | env review <owner/name> [--revision r] [--expect token] | env delete <owner/name>
+        (the cloud environments /kharos:setup saved on this machine: shared with the team as a pull request, a changed repository script kept, or one deleted)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
         [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
@@ -442,20 +449,53 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         const [sub, extra] = args.positional;
         const repo = flag(args, 'repo');
         const revision = flag(args, 'revision');
-        if (extra !== undefined || repo === undefined || revision === undefined || (sub !== 'prepare' && sub !== 'show' && sub !== 'open')) {
-          throw new cmd.CommandError('env-draft takes prepare, show or open, with --repo owner/name and --revision <branch> (prepare and open also with --expect <token>)');
+        if (sub === 'open') throw new cmd.CommandError('setup no longer opens a pull request: kharos env-draft save keeps the drafted environment on this machine, and kharos env share <owner/name> opens the pull request when you want to share it');
+        if (extra !== undefined || repo === undefined || revision === undefined || (sub !== 'prepare' && sub !== 'show' && sub !== 'save')) {
+          throw new cmd.CommandError('env-draft takes prepare, show or save, with --repo owner/name and --revision <branch> (prepare and save also with --expect <token>)');
         }
         if (sub === 'show') {
           if (flag(args, 'expect') !== undefined) throw new cmd.CommandError('env-draft show takes no --expect');
           // The Could not determine lines of the reading, on stdin, for the pages of the previews: shown, never followed.
           const notes = args.flags['from-reading'] === true ? stdin().split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() !== '') : undefined;
-          const r = showDraft(paths, { repo, revision, ...(notes ? { notes } : {}) }, realGh(env));
+          const r = showDraft(paths, { repo, revision, ...(notes ? { notes } : {}) }, draftDeps(paths, env));
           out(r.text);
           return r.ok ? 0 : 1;
         }
+        if (args.flags['from-reading'] === true) throw new cmd.CommandError(`env-draft ${sub} takes no --from-reading`);
         const opts = { repo, revision, expect: flag(args, 'expect'), now };
-        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env), pullRequestRestReader(realGh(env))) : openDraft(paths, opts, realGh(env)));
+        out(sub === 'prepare' ? prepareDraft(paths, opts, realClone(env), pullRequestRestReader(realGh(env))) : saveDraft(paths, opts, draftDeps(paths, env)));
         return 0;
+      }
+      case 'env': {
+        const [sub, repo, extra] = args.positional;
+        const flagsGiven = flag(args, 'revision') !== undefined || flag(args, 'expect') !== undefined;
+        if (sub === undefined) {
+          if (flagsGiven) throw new cmd.CommandError('env alone lists the saved environments, and takes no flag');
+          out(listLocalText(paths, listLocal(paths)));
+          return 0;
+        }
+        if (!['show', 'share', 'review', 'delete'].includes(sub) || repo === undefined || extra !== undefined) {
+          throw new cmd.CommandError('env takes show, share, review or delete, with owner/name (share and review also --revision <branch> and --expect <token>)');
+        }
+        if ((sub === 'show' || sub === 'delete') && flagsGiven) throw new cmd.CommandError(`env ${sub} takes no flag`);
+        if (sub === 'show') {
+          out(showLocal(paths, repo));
+          return 0;
+        }
+        if (sub === 'delete') {
+          const slug = repoKey(repo);
+          const file = localFile(paths, slug);
+          out(deleteLocal(paths, slug) ? `Deleted ${localLabel(slug)} (${shownFile(paths, file)}): launches of ${slug} no longer carry it, and a .kharos/environment.json on the launch branch is all kharos reads.` : `no environment of ${slug} is saved on this machine: nothing was deleted`);
+          return 0;
+        }
+        const account = readAuthStatus(env)?.account ?? null;
+        const defaultBranch = (slug: string) => readRemoteHeads(normalizeRepo(slug), 'HEAD', env).defaultBranch;
+        const opts = { repo, ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), ...(flag(args, 'expect') !== undefined ? { expect: flag(args, 'expect') as string } : {}), now, account };
+        const r = sub === 'share'
+          ? shareLocal(paths, opts, { gh: realGh(env), defaultBranch, refusal: draftDeps(paths, env).refusal })
+          : reviewLocal(paths, opts, { read: (slug, revision, file) => readRemoteFile(normalizeRepo(slug), revision, file, env), defaultBranch });
+        out(r.text);
+        return r.ok ? 0 : 1;
       }
       case 'repo-init': {
         const r = initialCommit(need(args, 0, 'repository'), env);
@@ -564,11 +604,23 @@ function envGuide(args: Args, paths: Paths, env: NodeJS.ProcessEnv): string {
   const heads = revision === 'HEAD' ? null : readRemoteHeads(url, revision, env);
   // gh answers a missing branch like a missing file, which would pass for a repository without a setup script.
   if (heads?.readable && !heads.hasRevision) throw new cmd.CommandError(`"${revision}" is not a branch or tag of ${repoSlug(url)}`);
-  const guide = buildGuide(url, revision, (file) => readRemoteFile(url, revision, file, env));
+  // The environment saved on this machine stands in for a declaration the branch does not have.
+  const branch = (file: string) => readRemoteFile(url, revision as string, file, env);
+  const chosen = effective(branch(DECLARATION_PATH), loadLocal(paths, url));
+  const built = buildGuide(url, revision, (file) => (file === DECLARATION_PATH ? chosen.file : scriptOf(chosen.local, file, branch)));
+  const guide = chosen.local ? { ...built, saved: { label: localLabel(url), drafted: chosen.local.env.script?.from === 'kharos' } } : built;
   return formatGuide(guide, {
     ...(args.flags.copy === true && guide.script !== '' ? { copied: copyToClipboard(guide.script, env) } : {}),
     ...(args.flags.open === true ? { opened: openBrowser(CREATE_URL, env) } : {}),
   });
+}
+
+/** What drafting and saving an environment read from outside: GitHub, and why sessions could not run its script. */
+function draftDeps(paths: Paths, env: NodeJS.ProcessEnv): DraftDeps {
+  return {
+    forge: ghForge(realGh(env)),
+    refusal: (repo) => (hooksBlocked(accountPolicy(paths, readManagedPolicy(env))) ? MANAGED_HOOKS_ONLY : readRepoRole(normalizeRepo(repo), env) === 'read' ? cannotPush(repoSlug(repo)) : null),
+  };
 }
 
 /** owner/name of the current folder's GitHub origin: the repository the /schedule skill checks Claude's access to. */

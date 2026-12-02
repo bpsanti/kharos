@@ -3,8 +3,10 @@
 import { spawnSync } from 'node:child_process';
 import { claudeBin, CLOUD_PLAN_NAMES, CLOUD_PLANS, readAuthStatus, type AuthStatus } from './account.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
-import { pasteTip } from './setup-hook.ts';
+import { cannotPush as cannotPushText, pasteTip } from './setup-hook.ts';
 import { liveDraft, whenLaunchesUse } from './env-pr.ts';
+import { effective, loadLocal, localLabel, scriptOf, shownFile } from './local-env.ts';
+import { sha256 } from './body.ts';
 import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
 import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
@@ -358,11 +360,19 @@ function checkEnvironment(
     ...(known ? [`${known} is known for ${slug}: /kharos:setup can point the profile at it.`] : []),
     `/kharos:setup walks you through creating one for ${slug}: it prepares the setup script, the variable names and the network level, then writes the new id into the profile.`,
   ];
-  const needs = readNeeds(deps.declaration?.(p.repo, p.revision) ?? { status: 'absent' });
+  // The environment saved on this machine stands in for a declaration the branch does not have; the branch's own wins.
+  const stored = loadLocal(paths, p.repo);
+  const chosen = effective(deps.declaration?.(p.repo, p.revision) ?? { status: 'absent' }, stored);
+  const saved = chosen.local;
+  const needs = readNeeds(chosen.file);
+  const declaredBy = saved ? localLabel(p.repo) : `${DECLARATION_PATH} of ${slug}@${p.revision}`;
   const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
+  // The saved environment turns the in-session setup on by itself, unless the profile says off.
+  const sessionOn = p.session_setup === true || (saved !== null && p.session_setup !== false);
   // The in-session setup runs the script by itself, so the environment does not have to; only a declared script, and only where hooks run.
-  const inSession = p.session_setup === true && needs.status === 'declared' && scriptPath !== null && !noHooks;
-  const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : deps.setupScript(p.repo, p.revision, scriptPath)));
+  const inSession = sessionOn && needs.status === 'declared' && scriptPath !== null && !noHooks;
+  const read = once(() => (scriptPath === null ? ({ status: 'absent' } as const) : scriptOf(saved, scriptPath, (f) => deps.setupScript(p.repo, p.revision, f))));
+  checkLocal(name, p, deps, add, stored, chosen, sessionOn && !noHooks, read, paths);
   const shipped = () => {
     if (inSession) return null;
     const found = read();
@@ -370,17 +380,19 @@ function checkEnvironment(
   };
   if (needs.status === 'declared') {
     const manual = manualParts(needs.declaration);
-    const declared = `${needsLabel(needs.declaration)}${inSession ? '; the in-session setup runs the script at each session start unless the environment ran it' : ''}`;
+    const declared = `${needsLabel(needs.declaration, saved ? localLabel(p.repo) : DECLARATION_PATH)}${inSession ? '; the in-session setup runs the script at each session start unless the environment ran it' : ''}`;
     const open = openNeeds(needs, null, confirmed, p.environment).manual;
     const by = `still manual, on claude.ai/code, where no CLI or API reaches: ${manual.join('; ')}`;
     if (scriptPath !== null && read().status === 'absent') {
-      add('warn', `${name}: environment needs`, `${DECLARATION_PATH} of ${slug}@${p.revision} declares the setup script ${scriptPath}, which is not on that branch`, ['Fix the file, or add the script, on that branch; `kharos env-check` checks both in a checkout.']);
+      add('warn', `${name}: environment needs`, `${declaredBy} declares the setup script ${scriptPath}, which is not on ${saved ? p.revision : 'that branch'}`, [
+        saved ? `Add the script on ${p.revision}, or delete the saved environment (kharos env delete ${slug}) and draft it again with /kharos:setup.` : 'Fix the file, or add the script, on that branch; `kharos env-check` checks both in a checkout.',
+      ]);
     } else if (open.length) {
       add('warn', `${name}: environment needs`, `${declared}; ${by}; you have not confirmed that ${env} has ${open.length === 1 ? 'it' : 'them'}`, [
         `Set ${open.length === 1 ? 'it' : 'them'} in the settings of ${env} (\`kharos env-guide --profile ${name}\` prints what goes where), then confirm with /kharos:setup.`,
       ]);
     } else add('ok', `${name}: environment needs`, `${declared}; ${manual.length ? `${by} (you confirmed that ${env} has ${manual.length === 1 ? 'it' : 'them'})` : 'nothing to set by hand'}`);
-    if (p.session_setup && scriptPath === null) add('warn', `${name}: in-session setup`, `session_setup is on, but ${DECLARATION_PATH} of ${slug}@${p.revision} declares no setup script, so there is nothing to run`, ['/kharos:env-draft drafts the script, or set session_setup to false in the profile.']);
+    if (p.session_setup && scriptPath === null) add('warn', `${name}: in-session setup`, `session_setup is on, but ${declaredBy} declares no setup script, so there is nothing to run`, ['/kharos:env-draft drafts the script, or set session_setup to false in the profile.']);
     else if (p.session_setup && noHooks) add('warn', `${name}: in-session setup`, "session_setup is on, but the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook", ['Paste the script once instead: /kharos:setup walks you through it.']);
     else if (inSession && scriptPath !== null) {
       // A tip, not a warning: nothing waits on it. Not shown when the environment is known to run this same script.
@@ -397,7 +409,7 @@ function checkEnvironment(
       'warn',
       `${name}: in-session setup`,
       `session_setup is on, but ${slug}@${p.revision} has no ${DECLARATION_PATH}, so there is no declared script to run${drafted ? `; ${whenLaunchesUse(drafted, p.revision)}${live.checked ? '' : ' (its pull request could not be checked)'}` : ''}`,
-      [drafted ? `Merge ${drafted.url}, or launch with --revision ${drafted.branch}.` : '/kharos:setup drafts the file and the script (or /kharos:env-draft in a checkout), or set session_setup to false in the profile.'],
+      [drafted ? `Merge ${drafted.url}, or launch with --revision ${drafted.branch}.` : '/kharos:setup drafts the environment and keeps it on this machine (or /kharos:env-draft in a checkout), or set session_setup to false in the profile.'],
     );
   }
   if (confirmed?.environment === p.environment) {
@@ -436,12 +448,56 @@ function once<T>(f: () => T): () => T {
   return () => (v ??= { is: f() }).is;
 }
 
+/**
+ * The environment saved on this machine, for one profile: ignored because the branch declares its own (with the
+ * offer to delete it), a file that cannot be used, the repository's script it names changed since it was saved
+ * (with the offer to review it), sessions that cannot get it, or in use.
+ */
+function checkLocal(
+  name: string,
+  p: Profile,
+  deps: DoctorDeps,
+  add: (l: Level, n: string, d: string, f?: string[]) => void,
+  stored: ReturnType<typeof loadLocal>,
+  chosen: ReturnType<typeof effective>,
+  carried: boolean,
+  read: () => RemoteSettings,
+  paths: Paths,
+): void {
+  const label = `${name}: local environment`;
+  const slug = repoSlug(p.repo);
+  if (stored.status === 'invalid') {
+    add('warn', label, `${shownFile(paths, stored.file)} cannot be used (${stored.error}), so launches of ${slug} go on without it`, [`Delete it with kharos env delete ${slug}, and draft it again with /kharos:setup.`]);
+    return;
+  }
+  if (chosen.ignored) {
+    add('warn', label, `${localLabel(p.repo)} (${shownFile(paths, chosen.ignored.file)}) is ignored: ${slug}@${p.revision} has its own ${DECLARATION_PATH}, which wins over it, and launches use that one`, [`Delete the saved one: kharos env delete ${slug} (/kharos:doctor offers it).`]);
+    return;
+  }
+  const saved = chosen.local;
+  if (!saved) return;
+  const since = (saved.env.reviewed_at ?? saved.env.saved_at).slice(0, 10);
+  const script = saved.env.script;
+  const now = script?.from === 'repository' ? read() : null;
+  if (script && now?.status === 'found' && sha256(now.text) !== script.sha256) {
+    add('warn', label, `the repository's ${script.path} changed on ${p.revision} since you ${saved.env.reviewed_at ? 'last kept it' : 'saved the environment'} on ${since}, and each session runs it as it is now`, [
+      `Review it: kharos env review ${slug} shows it whole and asks to keep it (/kharos:doctor offers it).`,
+    ]);
+    return;
+  }
+  if (carried && script && deps.repoRole(p.repo) === 'read') {
+    add('warn', label, `${localLabel(p.repo)} cannot reach the sessions: ${cannotPushText(slug)}`, [`Ask for push access to ${slug}, or paste the script into the environment (\`kharos env-guide --profile ${name} --copy\`).`]);
+    return;
+  }
+  add('ok', label, `${localLabel(p.repo)}, saved on ${saved.env.saved_at.slice(0, 10)} (${shownFile(paths, saved.file)})${carried && script ? ': each launch carries it on its side branch' : ''}; kharos env share ${slug} shares it with the team`);
+}
+
 /** What a declaration asks for, in one line. */
-function needsLabel(d: Declaration): string {
+function needsLabel(d: Declaration, from: string = DECLARATION_PATH): string {
   const optional = d.variables.filter((v) => !v.required).map((v) => v.name);
   const required = d.variables.filter((v) => v.required).map((v) => v.name);
   return [
-    `${DECLARATION_PATH}: ${d.setup_script ? `setup script ${d.setup_script}` : 'no setup script'}`,
+    `${from}: ${d.setup_script ? `setup script ${d.setup_script}` : 'no setup script'}`,
     `network ${LEVEL[d.network.access]}${d.network.hosts.length ? ` (${d.network.hosts.join(', ')})` : ''}`,
     ...(required.length ? [`required variables ${required.join(', ')}`] : []),
     ...(optional.length ? [`optional variables ${optional.join(', ')}`] : []),

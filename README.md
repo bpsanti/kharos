@@ -153,7 +153,7 @@ On a public repository, the pull request a cloud session opens can publish the s
 
 Each question puts first, labeled recommended, the answer that makes kharos easier to use, when one does; the label never answers for you, and nothing is turned on until you pick it ([recommended answers](docs/setup.md#recommended-answers)).
 
-Two more questions come up only for a repository that ships a setup script or [declares what it needs](#declaring-the-environment), and for profiles of an earlier kharos: see [docs/setup.md](docs/setup.md).
+A few more come up only for the repository's environment (drafting [what it needs](#declaring-the-environment) and keeping it on this machine, or whether the cloud environment runs its setup script) and for profiles of an earlier kharos: see [docs/setup.md](docs/setup.md).
 
 When a step needs you outside Claude Code, setup prints a `do:` line.
 Do what it says, tell Claude it is done, and setup checks again:
@@ -247,14 +247,16 @@ An agent launches a session only when your instructions explicitly authorize it.
 
 A repository can say what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value.
 `/kharos:env-draft` drafts that file and the script from the repository's build files, CI and dev scripts, for you to review and commit.
-When the launch branch has none, `/kharos:setup` offers to draft both, shows them, and on one yes after that opens a pull request with them and turns the in-session setup on ([docs/setup.md](docs/setup.md#drafting-it-from-setup)).
-With it, `/kharos:setup` says exactly what is left to you.
+When the launch branch has none, `/kharos:setup` offers to draft both, shows a summary, and on one yes after that keeps them on this machine, not in the repository ([docs/setup.md](docs/setup.md#drafting-it-from-setup)).
+Each launch then carries them to the cloud on its side branch, from the first launch, with no pull request to wait for, and a `.kharos/environment.json` on the launch branch wins over them ([docs/setup.md](docs/setup.md#the-environment-kept-on-this-machine)).
+To share them with your team, `kharos env share <owner/repo>` shows the files and, on your yes, opens a pull request with them ([docs/setup.md](docs/setup.md#sharing-it-with-the-team)).
+With a declaration, saved or on the branch, `/kharos:setup` says exactly what is left to you.
 
 The ideal path is an environment on https://claude.ai/code whose setup script is the declared one, as `kharos env-guide --profile <name> --copy` gives it.
 The platform caches what that script writes, so later sessions do not run it again ([the tip](docs/setup.md#the-in-session-setup)).
 Network access other than Limited and the values of variables exist only there, so those stay yours to set ([docs/setup.md](docs/setup.md#declaring-what-the-environment-needs)).
 
-The shortcut is the in-session setup, which `/kharos:setup` offers: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
+The shortcut is the in-session setup, which an environment saved by `/kharos:setup` turns on, and which setup offers for a declaration on the branch: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
 It lets you start with no manual step when the project fits Limited network and needs no variables.
 Its cost is that the script runs at every session start, without the platform's cache.
 When that gets slow, paste the script once as above: the hook finds that the environment ran that same script and does nothing.

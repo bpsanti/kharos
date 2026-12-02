@@ -3,9 +3,9 @@
 // account's cloud environments and whether Claude reaches the repository of the current folder, come from
 // the bundled /schedule skill, which lists them when it loads; the setup skill passes that text here.
 // Nothing is written until every step is settled, and then only the profile, with unblock all when the
-// person confirmed it: kharos never changes the repository's own files. The one exception goes through a pull
-// request: for a branch with no environment declaration, setup offers to draft one, shows both files, and on
-// one yes after that opens a pull request with them (env-pr.ts).
+// person confirmed it: kharos never changes the repository's own files. For a branch with no environment
+// declaration, setup offers to draft one, shows a summary, and on one yes after that keeps it on this machine
+// (env-pr.ts, local-env.ts), where each launch picks it up; a pull request is a separate step, `kharos env share`.
 
 import path from 'node:path';
 import { migrate } from './accounts.ts';
@@ -16,7 +16,9 @@ import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
-import { pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
+import { cannotPush, MANAGED_HOOKS_ONLY, pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
+import { effective, loadLocal, localLabel, scriptOf } from './local-env.ts';
+import type { RemoteSettings } from './permissions.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
@@ -198,7 +200,7 @@ export interface SetupInput {
   confirmed?: boolean;
   /** Whether the declared setup script runs inside each session, the person's answer to the setup script question. */
   sessionSetup?: boolean;
-  /** false: the person said no to drafting the environment declaration, or to its pull request; setup goes on as without the offer. */
+  /** false: the person said no to drafting the environment declaration, or to saving it; setup goes on as without the offer. */
   envDraft?: boolean;
   /** How many cloud sessions may be open at once, the person's answer to the watch.max_open question. */
   maxOpen?: number;
@@ -431,9 +433,13 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   // A repository that ships a setup script needs an environment that runs it, which only the person can say.
   let readyQuestion: Next | null = null;
   const readable = environment !== null && !(heads.readable && (heads.empty || !heads.hasRevision));
-  const needs: Needs = readable ? readNeeds(deps.declaration?.(url, revision) ?? { status: 'absent' }) : { status: 'none' };
+  // The environment saved on this machine stands in for a declaration the branch does not have; the branch's own wins.
+  const branchFile: RemoteSettings = readable ? (deps.declaration?.(url, revision) ?? { status: 'absent' }) : { status: 'absent' };
+  const local = readable ? effective(branchFile, loadLocal(paths, url)).local : null;
+  const needs: Needs = readable ? readNeeds(local ? { status: 'found', text: local.env.declaration } : branchFile) : { status: 'none' };
+  const declaredBy = local ? localLabel(url) : `${DECLARATION_PATH} of ${slug}`;
   const scriptPath = scriptPathOf(needs, SETUP_SCRIPT_PATH);
-  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : deps.setupScript(url, revision, scriptPath)) : null;
+  const script = readable && scriptPath !== null ? (needs.status === 'unreadable' ? needs : scriptOf(local, scriptPath, (f) => deps.setupScript(url, revision, f))) : null;
   const managed = accountPolicy(paths, deps.managedPolicy());
   // A declaration drafted by an earlier run of setup, in a pull request the person said yes to, that is still open
   // (or whose state gh could not read); closed, or merged while the branch has none, it no longer counts.
@@ -444,11 +450,13 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   // The in-session setup: for a declared script only, where a repository hook runs, and with a login that can push a side branch.
   const sessionRefusal = () =>
     (needs.status !== 'declared' || script?.status !== 'found') && !drafted?.setup_script
-      ? `${slug}@${revision} has no ${DECLARATION_PATH} that declares a setup script`
+      ? local
+        ? `${declaredBy} declares no setup script that kharos can read`
+        : `${slug}@${revision} has no ${DECLARATION_PATH} that declares a setup script`
       : hooksBlocked(managed)
-        ? "the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook"
+        ? MANAGED_HOOKS_ONLY
         : deps.repoRole(url) === 'read'
-          ? `your GitHub login cannot push to ${slug}, so kharos cannot make the side branch of a launch`
+          ? cannotPush(slug)
           : null;
   if (input.sessionSetup && readable) {
     const refusal = sessionRefusal();
@@ -456,21 +464,21 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   }
   // The yes to that pull request turns the in-session setup on for each profile of the branch, once; a later answer stands.
   const sessionFromDraft = input.sessionSetup === undefined && !!drafted?.setup_script && !sessionSetupApplied(drafted, who) && sessionRefusal() === null;
-  const sessionSetup = input.sessionSetup ?? (sessionFromDraft ? true : existing?.session_setup) ?? false;
-  // No declaration on a branch the person's login can push to: setup offers to draft one, unless they said no.
+  // The environment saved on this machine turns it on by itself, since its yes said each session runs the script,
+  // unless the profile has an answer of its own, and only where it can run; the profile is not written for it.
+  const sessionSetup = input.sessionSetup ?? (sessionFromDraft ? true : existing?.session_setup) ?? (local !== null && sessionRefusal() === null);
+  // No declaration on the branch: setup offers to draft one and keep it on this machine, unless they said no.
   let draftQuestion: Next | null = null;
   if (environment && readable && needs.status === 'none' && !drafted && input.envDraft !== false && heads.branch === true && isDraftRevision(revision)) {
-    const role = deps.repoRole(url);
-    if (role === 'admin' || role === 'write') {
-      const label = environment.name ? `"${environment.name}"` : environment.id;
-      steps[3] = {
-        title: TITLES[3],
-        state: 'choose',
-        detail: `${label}; ${slug}@${revision} has no ${DECLARATION_PATH}, which says what its sessions need`,
-        action: 'Say whether setup drafts it now; it then shows both files, and on one yes after that opens a pull request with them; no goes on without it.',
-      };
-      draftQuestion = { kind: 'ask-env-draft', question: offerQuestion(url, revision), command: prepareCommand(url, revision), session: hooksBlocked(managed) ? "the organization's managed settings set allowManagedHooksOnly, so the in-session setup stays off" : null };
-    }
+    const label = environment.name ? `"${environment.name}"` : environment.id;
+    steps[3] = {
+      title: TITLES[3],
+      state: 'choose',
+      detail: `${label}; ${slug}@${revision} has no ${DECLARATION_PATH}, which says what its sessions need`,
+      action: 'Say whether setup drafts it now; it then shows a summary, and on one yes after that keeps it on this machine, not in the repository; no goes on without it.',
+    };
+    const offRefusal = hooksBlocked(managed) ? MANAGED_HOOKS_ONLY : deps.repoRole(url) === 'read' ? cannotPush(slug) : null;
+    draftQuestion = { kind: 'ask-env-draft', question: offerQuestion(url, revision), command: prepareCommand(url, revision), session: offRefusal ? `${offRefusal}, so sessions would not run its setup script by themselves` : null };
   }
   const inSession = sessionSetup && needs.status === 'declared' && !hooksBlocked(managed);
   const confirmedSetup = findSetup(loadSetups(paths), account, slug, revision);
@@ -479,12 +487,12 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     if (open.script || open.manual.length) {
       const label = environment.name ? `"${environment.name}"` : environment.id;
       const since = open.changed ? ', which changed since you confirmed this environment' : '';
-      const manual = open.manual.length ? `${DECLARATION_PATH} of ${slug} declares what only you can set on claude.ai/code: ${open.manual.join('; ')}` : '';
+      const manual = open.manual.length ? `${declaredBy} declares what only you can set on claude.ai/code: ${open.manual.join('; ')}` : '';
       const session = open.script && needs.status === 'declared' ? { unavailable: sessionRefusal() } : null;
       steps[3] = {
         title: TITLES[3],
         state: 'choose',
-        detail: `${label}; ${[...(open.script ? [`${slug} ships ${scriptPath}`] : []), ...(manual ? [manual] : [])].join('; ')}${since}`,
+        detail: `${label}; ${[...(open.script ? [local?.env.script?.from === 'kharos' ? `${declaredBy} has the setup script ${scriptPath}` : `${slug} ships ${scriptPath}`] : []), ...(manual ? [manual] : [])].join('; ')}${since}`,
         action: !open.script
           ? `Say whether ${label} has ${open.manual.length === 1 ? 'it' : 'them'}; if not, kharos env-guide prints what goes where.`
           : session && !session.unavailable
@@ -496,10 +504,14 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   }
   // A declaration that cannot be used settles nothing, and does not stop a launch: the doctor keeps saying it.
   if (steps[3]?.state === 'ok' && needs.status === 'invalid') steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} of ${slug}@${revision}: ${needs.error}`, action: 'Fix the file on that branch; kharos env-check checks it in a checkout.' };
-  else if (steps[3]?.state === 'ok' && needs.status === 'declared' && scriptPath !== null && script?.status === 'absent') steps[3] = { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} declares ${scriptPath}, which is not on ${revision}`, action: 'Add the script, or fix the file, on that branch.' };
-  else if (steps[3]?.state === 'ok' && needs.status === 'declared') {
+  else if (steps[3]?.state === 'ok' && needs.status === 'declared' && scriptPath !== null && script?.status === 'absent') {
+    steps[3] = local
+      ? { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${declaredBy} names the repository's ${scriptPath}, which is not on ${revision}`, action: `Add the script on that branch, or delete the saved environment (kharos env delete ${slug}) and draft it again with /kharos:setup.` }
+      : { title: TITLES[3], state: 'check', detail: `${steps[3].detail}; ${DECLARATION_PATH} declares ${scriptPath}, which is not on ${revision}`, action: 'Add the script, or fix the file, on that branch.' };
+  } else if (steps[3]?.state === 'ok' && needs.status === 'declared') {
     const manual = manualParts(needs.declaration);
-    steps[3] = { ...steps[3], detail: `${steps[3].detail}; ${inSession && script?.status === 'found' ? `each session runs ${scriptPath} unless the environment ran it; ` : ''}${manual.length ? `set by hand there, as you confirmed: ${manual.join('; ')}` : `${DECLARATION_PATH} asks for nothing to set by hand`}` };
+    const where = local ? `the environment is ${declaredBy}, not in the repository; ` : '';
+    steps[3] = { ...steps[3], detail: `${steps[3].detail}; ${where}${inSession && script?.status === 'found' ? `each session runs ${scriptPath} unless the environment ran it; ` : ''}${manual.length ? `set by hand there, as you confirmed: ${manual.join('; ')}` : `${local ? 'it' : DECLARATION_PATH} asks for nothing to set by hand`}` };
   } else if (steps[3] && drafted) {
     steps[3] = { ...steps[3], detail: `${steps[3].detail}; ${DECLARATION_PATH} is drafted in ${drafted.url}${unchecked}: ${whenLaunchesUse(drafted, revision)}${sessionSetup && drafted.setup_script ? ', and each session then runs its setup script' : ''}` };
   }
@@ -649,13 +661,13 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   // A permissions warning that the next action fixes is that action, not a second thing to look at.
   const open = warns.filter((c) => !(todo && c.name === `${name}: permissions`));
   // The tip to paste the script into the environment as well, for faster session starts: for a script the in-session
-  // setup will run from the drafted pull request, or the doctor's own tip for a declared one the environment is not known to run.
+  // setup will run from an open pull request of the declaration, or the doctor's own tip for a declared or saved one the environment is not known to run.
   const tip =
     sessionSetup && drafted?.setup_script
       ? pasteTip(drafted.setup_script, `kharos env-guide --repo ${slug} --revision ${drafted.branch} --copy (the same script as on ${revision} once ${drafted.url} is merged)`, envLabel)
       : (checks.find((c) => c.level === 'info' && c.name === `${name}: in-session setup`)?.detail ?? null);
   const summary = [
-    `Ready: profile ${name}${isDefault ? ' (default)' : ''} launches on ${where} in ${env.name ? `"${env.name}"` : env.id}.${drafted ? ` ${DECLARATION_PATH} is in ${drafted.url}${unchecked}: ${whenLaunchesUse(drafted, revision)}${sessionSetup && drafted.setup_script ? ', and the in-session setup is on for this profile' : ''}.` : ''}`,
+    `Ready: profile ${name}${isDefault ? ' (default)' : ''} launches on ${where} in ${env.name ? `"${env.name}"` : env.id}.${local ? ` Its environment is ${declaredBy}, not in the repository${inSession && script?.status === 'found' ? `: each launch carries it on its side branch, and each session runs ${scriptPath} as it starts` : ''}; kharos env share ${slug} shares it with the team.` : ''}${drafted ? ` ${DECLARATION_PATH} is in ${drafted.url}${unchecked}: ${whenLaunchesUse(drafted, revision)}${sessionSetup && drafted.setup_script ? ', and the in-session setup is on for this profile' : ''}.` : ''}`,
     confirmed ? `GitHub: Claude reaches ${slug}.` : `GitHub: not confirmed for ${slug} yet; the first launch checks it before any session starts, at no cost.`,
     `Commits: authored as Claude <noreply@anthropic.com> unless ${envLabel} sets GIT_AUTHOR_* and GIT_COMMITTER_* (on claude.ai/code: the environment's settings, Environment variables).`,
     `Permissions: ${choice ? CHOICE_TEXT[choice] : 'not chosen'}${choice === 'unblock-all' ? ` (now ${describeUnblockAll(readUnblockAll(paths, input.env, policy).parts).text})` : ''}; ${accountAutoNow(input.env) ? ACCOUNT_AUTO_LAUNCHES : launches}.`,
@@ -781,9 +793,9 @@ export function formatSetup(r: SetupResult): string {
   } else if (n.kind === 'ask-env-draft') {
     lines.push(
       '',
-      `Draft the environment declaration (first of two questions; the second asks whether to open the pull request, once you saw the files): ${n.question}`,
-      ...(n.session ? [`With it, ${n.session}.`] : []),
-      `Offer Yes (recommended) first, then No: a drafted declaration is what lets setup and each launch know what the sessions need; nothing leaves this machine before the second question.`,
+      `Draft the environment declaration (first of two questions; the second shows a summary of the drafted environment and asks whether to keep it on this machine): ${n.question}`,
+      ...(n.session ? [`Here ${n.session}.`] : []),
+      `Offer Yes (recommended) first, then No: a drafted environment is what lets setup and each launch know what the sessions need; nothing is saved before the second question, and nothing goes to the repository.`,
       `Yes runs: ${n.command}`,
       'No: run step 3 again with --env-draft off.',
     );

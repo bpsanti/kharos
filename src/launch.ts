@@ -7,15 +7,16 @@ import { CLOUD_PLAN_NAMES, readAuthStatus } from './account.ts';
 import { autoModeRefusal } from './account-mode.ts';
 import { buildCreateBody, clean, gitBranch, MAX_INSTRUCTION_CHARS, sha256, sideBranchLines } from './body.ts';
 import { ConfigError, loadConfig, MAX_OPEN_TRADEOFF, otherAccount, pickProfile, repoSlug, type Config, type OutputConfig, type Profile } from './config.ts';
-import { ghForge, realGh, type Forge, type Outcome, type RepoSnapshot } from './forge.ts';
+import { ghForge, realGh, type Forge, type Outcome, type RepoSnapshot, type TreeFile } from './forge.ts';
 import { appendLine, writeJsonAtomic } from './fsutil.ts';
 import { unmigratedNote } from './accounts.ts';
 import { sharedPaths, type Paths } from './paths.ts';
-import { activeCount, bodyPath, collectGarbage, formatId, queuedLaunches, slotHolders, updateRegistry, type Session } from './registry.ts';
+import { activeCount, bodyPath, collectGarbage, formatId, queuedLaunches, slotHolders, updateRegistry, type LocalUse, type Session } from './registry.ts';
 import { buildEvent, enqueue } from './events.ts';
 import { hooksBlocked, mirrorRefusal, readManagedPolicy, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy } from './org-confirmations.ts';
-import { DECLARATION_PATH, readNeeds } from './declaration.ts';
+import { DECLARATION_PATH, readNeeds, type Needs } from './declaration.ts';
+import { loadLocal, localLabel, type LocalState } from './local-env.ts';
 import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, parseRulesText, planHook, type FileChange } from './permission-hook.ts';
 import { SETTINGS_PATH, SettingsError } from './settings.ts';
@@ -134,10 +135,15 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   const model = opts.model ?? profile.model;
   const title = (opts.title?.trim() || defaultTitle(instruction)).slice(0, 120);
   const createdAt = new Date(opts.now).toISOString();
+  // The environment saved on this machine for the repository stands in for a declaration the branch does not have,
+  // and turns the in-session setup on by itself (the person's yes when they saved it), unless the profile says off.
+  const local = loadLocal(paths, profile.repo);
+  const saved = local.status === 'saved' ? local : null;
+  const setupOn = profile.session_setup === true || (saved !== null && profile.session_setup !== false);
   // With the opt-in permission hook, the rules on the branch now are the ones the session's hook uses,
   // so kharos can attribute its decisions. An unreadable branch gives no rules, and no attribution;
   // nor does a managed policy that runs no repository hook.
-  const policy = config.permission_hook || config.preflight_auto || profile.session_setup ? accountPolicy(paths, (opts.managedPolicy ?? (() => readManagedPolicy(env)))()) : null;
+  const policy = config.permission_hook || config.preflight_auto || setupOn ? accountPolicy(paths, (opts.managedPolicy ?? (() => readManagedPolicy(env)))()) : null;
   let hookRules = null;
   if (config.permission_hook && policy && !hooksBlocked(policy)) {
     const found = (opts.hookFiles ?? ((r, rev) => readRemoteHookFiles(r, rev, env)))(profile.repo, profile.revision);
@@ -146,9 +152,9 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   const forge = opts.forge ?? ghForge(realGh(env));
   // One read of the branch serves both, so what they write is one commit on top of one tip.
   let snapped: Outcome<{ snapshot: RepoSnapshot }> | null = null;
-  const snapshot = () => (snapped ??= forge.snapshot(profile.repo, profile.revision, (all) => selectForLaunch(all, config.preflight_auto, profile.session_setup === true)));
+  const snapshot = () => (snapped ??= forge.snapshot(profile.repo, profile.revision, (all) => selectForLaunch(all, config.preflight_auto, setupOn)));
   const auto = config.preflight_auto && policy ? planAuto(paths, config, profile, instruction, policy, snapshot, opts.now) : null;
-  const setup = profile.session_setup && policy ? planSetup(profile, policy, snapshot, forge, auto && 'files' in auto ? auto.files : []) : null;
+  const setup = setupOn && policy ? planSetup(profile, policy, snapshot, forge, auto && 'files' in auto ? auto.files : [], saved) : null;
   const repoAsk = recentRepoRules(paths, profile.repo, profile.revision, opts.now);
 
   // A queued launch is fired later from a headless Claude Code in auto mode, where Claude Code's classifier approves the fire.
@@ -222,7 +228,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
       ...(opts.no_push ? { no_push: true } : {}),
       ...(full ? { queue: { queued_at: createdAt, tries: 0, next_try_at: null, blocked: null, fired_by_queue_at: null } } : {}),
       preflight: auto === null ? null : 'skipped' in auto ? { status: 'skipped', reason: auto.skipped } : { status: 'creating', branch: `kharos/${id}`, base: profile.revision, applied: auto.patterns },
-      ...(setup === null ? {} : { session_setup: 'skipped' in setup ? { status: 'skipped', reason: setup.skipped } : { status: 'creating', branch: `kharos/${id}`, base: profile.revision, script: setup.spec.script } }),
+      ...(setup === null ? {} : { session_setup: 'skipped' in setup ? { status: 'skipped', reason: setup.skipped } : { status: 'creating', branch: `kharos/${id}`, base: profile.revision, script: setup.spec.script, ...(setup.local ? { local: setup.local } : {}) } }),
     };
     reg.sessions[id] = s;
     if (full) enqueue(paths, [buildEvent(s, 'session.queued', 'launching', `every watch.max_open slot is taken (${activeCount(reg)} of ${config.watch.max_open}); it fires by itself when one frees`, opts.now)]);
@@ -236,7 +242,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   // The side branch is made outside the registry lock: it is a few calls to GitHub.
   const id = prepared.id;
   const branch = `kharos/${id}`;
-  const adds = [...(rules ? ['the kharos permission hook'] : []), ...(script ? ['the kharos in-session setup hook'] : [])].join(' and ');
+  const adds = [...(rules ? ['the kharos permission hook'] : []), ...(script ? [script.local ? 'the kharos in-session setup hook with the environment declaration kharos keeps for this repository' : 'the kharos in-session setup hook'] : [])].join(' and ');
   const why = [...(rules ? ['Automatic permission preflight'] : []), ...(script ? ['In-session setup'] : [])].join(' and ');
   const files = new Map([...(rules?.files ?? []), ...(script?.files ?? [])].map((f) => [f.path, f]));
   const made = forge.createBranch(profile.repo, branch, base, [...files.values()], `chore: add ${adds} for cloud session ${id}\n\n${why}; kharos deletes this branch when the session is closed.`);
@@ -260,7 +266,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
     });
     writeJsonAtomic(bodyPath(paths, id), body);
     s.revision = branch;
-    if (script) s.session_setup = { status: 'applied', branch, base: profile.revision, commit: made.commit, script: script.spec.script, deleted_at: null };
+    if (script) s.session_setup = { status: 'applied', branch, base: profile.revision, commit: made.commit, script: script.spec.script, deleted_at: null, ...(script.local ? { local: script.local } : {}) };
     if (!rules) return s;
     s.permission_hook = rules.rules;
     s.preflight = { status: 'applied', branch, base: profile.revision, commit: made.commit, applied: rules.patterns, mirrored: rules.mirrored, unblock: rules.unblock, note: rules.note, deleted_at: null };
@@ -333,13 +339,16 @@ function selectForLaunch(all: readonly string[], auto: boolean, setup: boolean):
   return [...new Set([...(auto ? selectFiles(all) : []), ...own])];
 }
 
-type SetupPlan = { spec: SetupSpec; files: { path: string; content: string }[]; base: { commit: string; tree: string } } | { skipped: string };
+type SetupPlan = { spec: SetupSpec; files: TreeFile[]; base: { commit: string; tree: string }; local?: LocalUse } | { skipped: string };
 
 /**
  * What the in-session setup writes for this launch: the hook and the declared script's SHA-256 on the branch,
  * on top of the settings automatic preflight leaves. Anything it cannot tell leaves the launch without it.
+ * A branch with no declaration takes the environment saved on this machine, when there is one: its declaration,
+ * and the script kharos drafted, go in the same commit, so the session has what the hook runs. A branch's own
+ * declaration wins over it, and its script runs only with session_setup on in the profile, as before.
  */
-function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outcome<{ snapshot: RepoSnapshot }>, forge: Forge, written: { path: string; content: string }[]): SetupPlan {
+function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outcome<{ snapshot: RepoSnapshot }>, forge: Forge, written: { path: string; content: string }[], saved: (LocalState & { status: 'saved' }) | null): SetupPlan {
   const without = 'the session starts without the in-session setup';
   if (hooksBlocked(policy)) return { skipped: `the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook; ${without}` };
   const where = `${repoSlug(profile.repo)}@${profile.revision}`;
@@ -350,19 +359,33 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   const bad = [SETTINGS_PATH, DECLARATION_PATH].find((p) => unreadable.has(p));
   if (bad) return { skipped: `${bad} of ${where} could not be read as text; ${without}` };
   const text = files.get(DECLARATION_PATH);
-  const needs = readNeeds(text === undefined ? { status: 'absent' } : { status: 'found', text });
+  if (text !== undefined && profile.session_setup !== true) {
+    return { skipped: `${where} declares its own environment in ${DECLARATION_PATH}, which wins over ${localLabel(profile.repo)}, and the in-session setup of a branch's declaration is on only with session_setup in the profile (/kharos:setup offers it); ${without}` };
+  }
+  const use = text === undefined ? saved : null;
+  const label = use ? localLabel(profile.repo) : `${DECLARATION_PATH} of ${where}`;
+  const needs: Needs = use ? { status: 'declared', declaration: use.declaration } : readNeeds(text === undefined ? { status: 'absent' } : { status: 'found', text });
   if (needs.status !== 'declared') return { skipped: needs.status === 'none' ? `${where} has no ${DECLARATION_PATH}; ${without}` : `${DECLARATION_PATH} of ${where}: ${needs.error}; ${without}` };
   const path = needs.declaration.setup_script;
-  if (path === null) return { skipped: `${DECLARATION_PATH} of ${where} declares no setup script, so there is nothing to run` };
-  // The same commit, so the script's SHA-256 is the one in the clone even when the branch moves meanwhile.
-  const more = forge.snapshot(profile.repo, base.commit, (all) => all.filter((p) => p === path));
-  if (!more.ok) return { skipped: `${path} of ${where} could not be read with gh (${more.error}); ${without}` };
-  const script = more.snapshot.files.get(path);
-  if (script === undefined) return { skipped: `${DECLARATION_PATH} of ${where} declares ${path}, which ${more.snapshot.unreadable.has(path) ? 'could not be read as text' : 'is not there'}; ${without}` };
+  if (path === null) return { skipped: `${label} declares no setup script, so there is nothing to run` };
+  const kept = use?.env.script?.from === 'kharos' ? use.env.script : null;
+  let script: string;
+  if (kept?.text !== undefined) script = kept.text;
+  else {
+    // The same commit, so the script's SHA-256 is the one in the clone even when the branch moves meanwhile.
+    const more = forge.snapshot(profile.repo, base.commit, (all) => all.filter((p) => p === path));
+    if (!more.ok) return { skipped: `${path} of ${where} could not be read with gh (${more.error}); ${without}` };
+    const found = more.snapshot.files.get(path);
+    if (found === undefined) return { skipped: `${label} declares ${path}, which ${more.snapshot.unreadable.has(path) ? 'could not be read as text' : `is not there${use ? ` on ${profile.revision}` : ''}`}; ${without}` };
+    script = found;
+  }
   const spec = setupSpec(needs.declaration, path, script);
+  // Only the saved environment's own files: the declaration as the person saw it, and the script kharos drafted.
+  const own: TreeFile[] = use ? [{ path: DECLARATION_PATH, content: use.env.declaration }, ...(kept?.text !== undefined ? [{ path, content: kept.text, mode: kept.executable ? ('100755' as const) : ('100644' as const) }] : [])] : [];
   try {
     const settings = written.find((f) => f.path === SETTINGS_PATH)?.content ?? files.get(SETTINGS_PATH) ?? null;
-    return { spec, base, files: planSetupHook(settings, spec).flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }])) };
+    const hook = planSetupHook(settings, spec).flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }]));
+    return { spec, base, files: [...hook, ...own], ...(use ? { local: { saved_at: use.env.saved_at, script_changed: use.env.script?.from === 'repository' && sha256(script) !== use.env.script.sha256 } } : {}) };
   } catch (err) {
     if (err instanceof SettingsError) return { skipped: `${err.message}; ${without}` };
     throw err;
@@ -375,7 +398,13 @@ export function setupLine(s: Session): string | null {
   if (!e) return null;
   if (e.status === 'skipped') return `environment setup: ${e.reason}.`;
   if (e.status === 'creating') return `environment setup: the side branch ${e.branch} was not finished; the session starts on ${e.base} without the in-session setup.`;
-  return `environment setup: a hook on the side branch ${e.branch} (from ${e.base}) runs ${e.script} as the session starts, unless the environment ran that same script. ${e.base} is not changed; /kharos:close deletes the branch.`;
+  const runs = `runs ${e.script} as the session starts, unless the environment ran that same script. ${e.base} is not changed; /kharos:close deletes the branch.`;
+  if (!e.local) return `environment setup: a hook on the side branch ${e.branch} (from ${e.base}) ${runs}`;
+  const slug = repoSlug(s.repo);
+  const changed = e.local.script_changed
+    ? ` Note: ${e.script} changed on ${e.base} since you saved that environment on ${e.local.saved_at.slice(0, 10)}, and the session runs it as it is now; kharos env review ${slug} shows it and asks to keep it.`
+    : '';
+  return `environment setup: ${localLabel(s.repo)} goes on the side branch ${e.branch} (from ${e.base}), with a hook that ${runs}${changed}`;
 }
 
 /** The line a launch prints about automatic permission preflight, or null when it was off. */

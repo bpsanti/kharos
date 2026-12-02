@@ -36,7 +36,9 @@ function stateLabel(s: Session): string {
 export function sessionLine(s: Session, now: number): string {
   const age = minutes(now - Date.parse(s.created_at));
   const last = s.last_event_at ? `${minutes(now - Date.parse(s.last_event_at))} ago` : 'no event';
-  const line = `${s.id}  ${stateLabel(s).padEnd(20)} ${age.padStart(8)}  turn ${s.closed_turns}  ${last.padEnd(12)} ${s.title}`;
+  // A session whose launch carried the environment saved on this machine says so, after its title.
+  const local = s.session_setup?.status === 'applied' && s.session_setup.local ? '  (local environment)' : '';
+  const line = `${s.id}  ${stateLabel(s).padEnd(20)} ${age.padStart(8)}  turn ${s.closed_turns}  ${last.padEnd(12)} ${s.title}${local}`;
   // The title always names the work; the link goes under it while the session needs a look.
   return (s.notice || s.state === 'waiting_permission') && s.url ? `${line}\n        ${s.url}` : line;
 }
@@ -143,7 +145,10 @@ export function show(paths: Paths, ref: string): string {
   } else if (p?.status === 'skipped') lines.push(`permission preflight: ${p.reason}`);
   else if (p?.status === 'creating') lines.push(`permission preflight: the side branch ${p.branch} was not finished`);
   const e = s.session_setup;
-  if (e?.status === 'applied') lines.push(`environment setup: the hook on the side branch ${e.branch} (from ${e.base}, commit ${e.commit.slice(0, 12)}) runs ${e.script} in the session unless the environment ran it${e.deleted_at ? `; the branch was deleted at ${e.deleted_at}` : ''}`);
+  if (e?.status === 'applied') {
+    const local = e.local ? `, with the environment saved on this machine (local environment${e.local.script_changed ? `; ${e.script} changed since it was saved` : ''})` : '';
+    lines.push(`environment setup: the hook on the side branch ${e.branch} (from ${e.base}, commit ${e.commit.slice(0, 12)}) runs ${e.script} in the session unless the environment ran it${local}${e.deleted_at ? `; the branch was deleted at ${e.deleted_at}` : ''}`);
+  }
   else if (e?.status === 'skipped') lines.push(`environment setup: ${e.reason}`);
   else if (e?.status === 'creating') lines.push(`environment setup: the side branch ${e.branch} was not finished`);
   const fail = s.queue?.last_failure;
