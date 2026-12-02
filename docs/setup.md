@@ -306,7 +306,8 @@ In the cloud machine, the hook:
 | Services | a service the script starts stays up in that session, but not in one that comes from the platform's cache: start it from a `SessionStart` hook of the repository |
 
 Tip, for faster session starts: paste the same script into the environment as well.
-When the drafted pull request is opened, and in `/kharos:doctor` while the in-session setup is on, kharos says so, with the script's path and these steps:
+Setup's last message repeats it word for word, since Claude Code may fold the output of a command.
+When the drafted pull request is opened, in the summary that ends `/kharos:setup`, and in `/kharos:doctor` while the in-session setup is on, kharos says so, with the script's path and these steps:
 
 1. `kharos env-guide --profile <name> --copy` copies the script with one line more, the stamp line above.
 2. On https://claude.ai/code, open the environment selector, then the settings of the environment (or create it there).

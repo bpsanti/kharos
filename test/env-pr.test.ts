@@ -307,7 +307,11 @@ test('env draft: a yes to both opens a pull request from a new branch of kharos,
   assert.equal(r.next.kind, 'ready');
   if (r.next.kind === 'ready') {
     assert.match(r.next.summary[0] ?? '', new RegExp(`\\.kharos/environment\\.json is in ${PR}: launches use the declaration once kharos/environment-[0-9a-f]{8} is the launch revision .*, and the in-session setup is on for this profile\\.$`));
-    assert.ok(r.next.summary.length <= 6);
+    // The tip to paste the same script, in the summary too: Claude Code may fold the output of the command that opened the pull request.
+    const tip = r.next.summary.find((l) => l.startsWith('tip, for faster session starts'));
+    assert.match(tip ?? '', /^tip, for faster session starts: paste the same script, tools\/cloud\/bootstrap\.sh, as the setup script of "[^"]+" on claude\.ai\/code\./);
+    assert.match(tip ?? '', /1\. run kharos env-guide --repo example\/demo --revision kharos\/environment-[0-9a-f]{8} --copy \(the same script as on main once https:/);
+    assert.ok(r.next.summary.length <= 7);
   }
   assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true);
   // A later answer stands: off stays off on the next run.

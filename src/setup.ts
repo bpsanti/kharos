@@ -16,7 +16,7 @@ import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
-import { SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
+import { pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
 import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
@@ -640,6 +640,12 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   const todo = choice ? permissionAction(choice, unblockAllOn || unblockNow) : null;
   // A permissions warning that the next action fixes is that action, not a second thing to look at.
   const open = warns.filter((c) => !(todo && c.name === `${name}: permissions`));
+  // The tip to paste the script into the environment as well, for faster session starts: for a script the in-session
+  // setup will run from the drafted pull request, or the doctor's own tip for a declared one the environment is not known to run.
+  const tip =
+    sessionSetup && drafted?.setup_script
+      ? pasteTip(drafted.setup_script, `kharos env-guide --repo ${slug} --revision ${drafted.branch} --copy (the same script as on ${revision} once ${drafted.url} is merged)`, envLabel)
+      : (checks.find((c) => c.level === 'info' && c.name === `${name}: in-session setup`)?.detail ?? null);
   const summary = [
     `Ready: profile ${name}${isDefault ? ' (default)' : ''} launches on ${where} in ${env.name ? `"${env.name}"` : env.id}.${drafted ? ` ${DECLARATION_PATH} is in ${drafted.url}${unchecked}: ${whenLaunchesUse(drafted, revision)}${sessionSetup && drafted.setup_script ? ', and the in-session setup is on for this profile' : ''}.` : ''}`,
     confirmed ? `GitHub: Claude reaches ${slug}.` : `GitHub: not confirmed for ${slug} yet; the first launch checks it before any session starts, at no cost.`,
@@ -650,6 +656,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
       : open.length
         ? [`Check: ${open.length} warning(s) in /kharos:doctor; the first: ${(open[0] as Check).name}: ${clean((open[0] as Check).detail, 160)}`]
         : []),
+    ...(tip ? [tip] : []),
     `Next: ${todo ?? '/kharos:run "<instruction>"'}`,
   ];
   return result({ kind: 'ready', summary });

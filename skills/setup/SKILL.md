@@ -67,6 +67,7 @@ The person wants this done once, with as few questions as possible: never ask wh
    - `next: ask-max-open`: ask one AskUserQuestion with the numbers the output offers, the recommended one first, and its trade-off in the description; then run step 3 again with `--max-open <n>`.
    - Whenever the output has a line that starts with `Ask too: open sessions:`, add that question to the AskUserQuestion call of this step when the call has room for it (at most 4 questions), otherwise ask it in a call of its own first, with the numbers it offers, and pass `--max-open <n>` from then on.
    - `next: ready`: the summary is the end of the setup.
+     When it has a line that starts with `tip, for faster session starts`, write that line word for word, never shortened, as a paragraph of its own in your last message of the setup, after the accounts of step 6: Claude Code may fold the output of a command, so that message is where the person reads it.
      When its `Next:` line starts with `/kharos:permissions`, carry it out now: run `kharos action permissions --session ${CLAUDE_SESSION_ID}` and follow the instructions it prints exactly, with `on` as their request.
      Otherwise stop.
    - `next: not-ready`: show the fix it names, say whose step it is, and stop.
