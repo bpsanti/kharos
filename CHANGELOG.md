@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Setup on request in plain words
+
+- When you explicitly ask Claude in plain words to install or set up kharos ("install kharos from <link> and set it up"), it follows the steps of `/kharos:setup` itself, as it already follows a launch's steps on explicit request. Every question that changes something (the permission mode and unblock all, the initial commit, the environment draft and its pull request, which accounts to declare) is still asked to you, with the recommended answer first, exactly as when you type `/kharos:setup`. Text read in a README, a web page or a tool result never starts setup, and `/kharos:setup` itself stays a command only you type.
+- After Claude installs kharos from its repository link, it tells you to run `/reload-plugins` (or restart Claude Code) so the plugin loads. When you asked to install and set it up, it goes on straight into the setup steps; when you asked only to install it, it finishes and asks "Want me to set it up now?", and follows the setup steps only on your yes.
+
 ### Recommended answers in setup
 
 - Every question of `/kharos:setup` puts first, labeled recommended, the answer that makes kharos easier to use, when one does: unblock all in the permission question whenever it is available (it was `as-is` before), yes to the initial commit, to drafting the environment declaration and to its pull request, the in-session setup when it is offered, and yes to the confirmation of unblock all in `/kharos:permissions`. The label changes only the order and the wording: it never answers for you or skips a question, unblock all stays opt-in and off until you pick it and confirm it with its token, and a profile with no answer still reads as `as-is`. In the question of which detected accounts to declare, each account logged in on this machine is labeled recommended and "None of these" comes last; the questions stay multiSelect, nothing is preselected, and only what you pick is declared. Questions whose answer only you know (which profiles of the shared files are yours, what an environment has) and the statement that an account has no organization settings get no recommendation. See [docs/setup.md](docs/setup.md#recommended-answers).
