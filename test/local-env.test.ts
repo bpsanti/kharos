@@ -649,6 +649,9 @@ test('env draft: a script the reading changed never takes the path of the reposi
   assert.ok(Array.isArray(shown.pages), 'the drafted script is paged whole before the yes');
   assert.match(shown.text, /--- \.kharos\/setup\.sh, drafted by kharos \(the reading changed the repository's tools\/setup\.sh, which stays as it is; this version goes to \.kharos\/setup\.sh, which the declaration names\) ---/);
   assert.match(shown.text, /Each of its sessions will run \.kharos\/setup\.sh as it starts\./);
+  // env-check speaks of the pair as it will be saved, on the text and on the pages alike.
+  for (const text of [shown.text, ...(shown.pages ?? [])]) assert.doesNotMatch(text, /setup script: \S+ tools\/setup\.sh/);
+  assert.match(shown.text, /^setup script: ok \.kharos\/setup\.sh$/m);
   const token = /Yes runs: kharos env-draft save .* --expect ([0-9a-f]{12})/.exec(shown.text)?.[1];
   assert.ok(token);
 
