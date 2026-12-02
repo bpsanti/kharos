@@ -239,10 +239,23 @@ An agent launches a session only when your instructions explicitly authorize it.
 A repository can say what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value.
 `/kharos:env-draft` drafts that file and the script from the repository's build files, CI and dev scripts, for you to review and commit.
 When the launch branch has none, `/kharos:setup` offers to draft both, shows them, and on one yes after that opens a pull request with them and turns the in-session setup on ([docs/setup.md](docs/setup.md#drafting-it-from-setup)).
-With it, `/kharos:setup` says exactly what is left to you, and offers the in-session setup: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
-For faster session starts, it is recommended to also paste that same script, as `kharos env-guide --profile <name> --copy` gives it, as the setup script of the environment on claude.ai/code: the platform caches what it writes, so later sessions do not run it again, and the hook skips it because the environment ran that same script ([the tip](docs/setup.md#the-in-session-setup)).
-The cost is that the script then runs at every session start, without the platform's cache; paste it once when that gets slow, and the hook finds that it ran and does nothing.
-Network access other than Limited and the values of variables exist only on https://claude.ai/code, so those stay yours to set ([docs/setup.md](docs/setup.md#declaring-what-the-environment-needs)).
+With it, `/kharos:setup` says exactly what is left to you.
+
+The ideal path is an environment on https://claude.ai/code whose setup script is the declared one, as `kharos env-guide --profile <name> --copy` gives it.
+The platform caches what that script writes, so later sessions do not run it again ([the tip](docs/setup.md#the-in-session-setup)).
+Network access other than Limited and the values of variables exist only there, so those stay yours to set ([docs/setup.md](docs/setup.md#declaring-what-the-environment-needs)).
+
+The shortcut is the in-session setup, which `/kharos:setup` offers: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
+It lets you start with no manual step when the project fits Limited network and needs no variables.
+Its cost is that the script runs at every session start, without the platform's cache.
+When that gets slow, paste the script once as above: the hook finds that the environment ran that same script and does nothing.
+
+| | Environment on claude.ai/code | In-session setup |
+|---|---|---|
+| Where it lives | the setup script of the environment, pasted once per account | a `SessionStart` hook on each launch's side branch |
+| Cache | the platform caches what the script writes, and later sessions do not run it again | none: the script runs at every session start |
+| Network | any level, with the hosts under "Allowed domains" | Limited, as on the "Default" environment |
+| Variables | their values are set there | none of their own: the session is told which required ones are not set |
 
 ## Several accounts
 
