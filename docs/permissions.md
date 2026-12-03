@@ -126,9 +126,10 @@ The hook touches three files:
 |---|---|
 | `.claude/settings.json` | one `PermissionRequest` entry, matcher `*`, that runs the script only when `CLAUDE_CODE_REMOTE` is `true`; every other key and hook stays |
 | `.claude/hooks/kharos-permission.mjs` | the script, a copy of [`cloud/kharos-permission.mjs`](../cloud/kharos-permission.mjs); Node.js only, no dependency |
-| `.claude/kharos-permissions.json` | the rules: `allow` patterns, `prefix` rules, `mirror` (mirrored organization ask rules), `unblock` for the preset, and `broad: true` when it holds broad rules |
+| `.claude/kharos-permissions.json` | the rules: `allow` patterns, `prefix` rules, `mirror` (mirrored organization ask rules), `unblock` for the preset, `broad: true` when it holds broad rules, and `launch` and `expires`, the launch they were written for and when they stop acting |
 
 The script decides only in a cloud session, where `CLAUDE_CODE_REMOTE` is `true`; on a person's machine it says nothing and the prompt shows as usual.
+It also says nothing once its rules expired, or when the rules file has no expiry: the prompt then shows as it would without the hook ([below](#keeping-the-side-commit-out-of-pull-requests)).
 In a cloud session it answers each prompt, in this order:
 
 1. A Bash call that is one simple command and matches an allow pattern word for word is allowed.
@@ -171,6 +172,7 @@ It is off by default, and these limits stay:
 - The organization's deny rules are never touched; Claude Code enforces them before any prompt.
 - The hook still decides only in cloud sessions (`CLAUDE_CODE_REMOTE=true`).
 - Every allow goes to the decision log with its tool and the rule that matched, or `unblock` when none did.
+- Only this launch's confirmation brings it: a launch never takes the preset, the mirrored rules or a broad rule from the rules file the launch branch already has, so a launch whose confirmation lapsed starts with the narrow rules alone, whatever that branch carries.
 
 [Unblock all](#unblock-all) lists what it opens under the current managed settings, remote databases included (Amazon RDS, ElastiCache, DocumentDB, MongoDB Atlas connection strings, and the organization's ask rules for such hosts), and confirms it with the rest of what it frees.
 The confirmation is kept in `org-confirmations.json` of the state folder with a fingerprint of the managed settings' ask rules, deny rules and `disableBypassPermissionsMode`; it holds while the fingerprint matches, and is asked again, with what changed, when it does not.
@@ -256,12 +258,39 @@ While it is on, each launch does this before the routine is created:
 2. It plans the change to the hook with the suggested allow patterns and prefix rules: commands of the repository written out in full, prefix rules of the hook's short list, and the wide rules you confirmed; never a broad rule, never a wide rule you did not confirm, never one a deny rule covers.
    With `permission_unblock` on and the confirmation of the unblock preset still matching the managed settings, it adds the preset, which mirrors the organization's Bash ask rules.
 3. It writes that change as one commit on top of the launch branch, to a new branch `kharos/<id>` (`<id>` is the kharos session id), through the GitHub Git data API with your `gh`; no checkout is touched, and an existing branch is never overwritten.
+   The rules in that commit name the launch and expire three days after it, and the commit also holds the [guard](#keeping-the-side-commit-out-of-pull-requests).
 4. The routine starts the session on `kharos/<id>`, and the instruction tells the session that the branch is the launch branch plus one hook commit, to work on a branch of its own, and to take that commit out (`git rebase --onto FETCH_HEAD <commit>` after `git fetch origin <base>`) before it opens a pull request against the launch branch.
 
 When it finds nothing to apply, cannot read the branch, or cannot create the side branch, the session starts on the launch branch as usual, and the launch says why.
+A launch branch that already carries the hook's files gets a side branch even when there is nothing to apply, so the session's hook has this launch's rules and never the branch's, and the launch says plainly that the branch carries them, which launch they were written for, and what they do there.
 `kharos show <id>` lists what was applied, and `~/.local/state/kharos/preflight.jsonl` logs it for each launch.
 `/kharos:close` deletes the side branch, only while its tip is still the commit kharos made; a side branch with other commits is kept, with the command to delete it.
 `/kharos:doctor` shows whether automatic preflight is on.
+
+## Keeping the side commit out of pull requests
+
+The side branch `kharos/<id>` is the launch branch plus one commit that only holds what kharos puts in that session: the permission hook, the in-session setup hook, and the guard below.
+Merged into the launch branch, those hooks would run in every cloud session on it, for anyone, and with the unblock preset they would allow every prompt there ([#59](https://github.com/bpsanti/kharos/issues/59)).
+The session is asked to take the commit out before it opens a pull request; three things make sure that a session that does not, or a pull request opened another way, does no lasting harm.
+
+1. The rules expire.
+   The rules file of a launch names it (`launch`) and says until when it acts (`expires`, three days after the launch: a launch that waits in the queue and a long session fit, and a copy merged by mistake stops acting within days).
+   After that, or in a rules file with no expiry, the script makes no decision, even in a cloud session and with the unblock preset, and kharos logs none.
+   The script cannot tell which session it runs in: the launch id is only in the session's instructions, and the Claude session id is given after the side branch is written.
+   So it relies on the expiry alone, and the launch id says where the rules came from, which the launch and `/kharos:doctor` name.
+2. The guard refuses what would carry the commit where it can be merged.
+   `.claude/hooks/kharos-guard.mjs`, a copy of [`cloud/kharos-guard.mjs`](../cloud/kharos-guard.mjs), runs as a `PreToolUse` hook of Bash and of the GitHub connector tools that create a pull request, only in cloud sessions, with the launch's id, branch, commit and expiry in its command.
+   Before `gh pr create`, `gh api` posting to a repository's pulls, `hub pull-request`, or such a connector tool, it looks at the head of the pull request in the session's clone, and before a `git push` into the launch branch, at what the push sends.
+   When that carries a commit that changes a kharos hook script or rules file beyond the commit the launch started from and the launch branch as the clone knows it, it refuses the call, with the two commands that take the commit out.
+   A push of any other branch goes through: the session is asked to push its work in progress every 30 minutes, so an idle machine that is reclaimed loses nothing, and its branch carries the commit until the end, since taking the commit out takes the hook scripts out of the working tree and the hooks stop answering.
+   It reads the command text, so a pull request opened another way (a `curl` to the API, say) or a head the clone does not have goes through, and so does a pull request a person opens on github.com from a branch the session pushed: the expiry covers those.
+   Past the launch's expiry the guard says nothing.
+3. A launch never trusts what the launch branch carries: the preset, mirrored rules and broad rules come only from this launch's confirmation, and a branch that carries the hook's files is named as such at launch and in `/kharos:doctor`.
+
+Not done yet: kharos does not read the files of the pull requests a session opens, so it does not alert when one carries kharos's hook files; that check is left for a later change.
+
+Not done yet either: dropping the commit from the session's history as the session starts, with the files left in the working tree and kept out of commits by `.git/info/exclude`, so no branch the session pushes ever carries it.
+It needs a `SessionStart` hook that rewrites the clone's history, and that can only be checked in a real cloud session: that Claude Code runs it before the session's first git command and keeps the hooks it read at start, that the platform does not check out or push the starting branch itself afterwards, that the clone has the launch commit's parent (it may be shallow), that a resumed or restored session finds the same state, and what happens to a `.claude/settings.json` the launch branch already tracks, which stays a modified file.
 
 ## What the doctor says
 
@@ -277,4 +306,5 @@ It notes `defaultMode: "auto"` and `autoMode` settings, which a repository's set
 When `gh` cannot read the file, the check is information only.
 
 It also reads the local copy of the organization's managed settings, and warns, per profile, about the ask rules that would stop its cloud sessions (the ones the branch's hook does not mirror).
-It warns while `permission_hook` is on, shows one `unblock all` line (on, partly on with what is missing, or off), says whether automatic preflight is on, marks a branch whose hook has the unblock preset, reports the hook on each branch (its rules, and whether the script and the rules file are usable), and warns when a branch has the hook while `permission_hook` is off.
+It warns while `permission_hook` is on, shows one `unblock all` line (on, partly on with what is missing, or off), says whether automatic preflight is on, marks a branch whose hook has the unblock preset, reports the hook on each branch (its rules, until when they act or that they expired, and whether the script and the rules file are usable), and warns when a branch has the hook while `permission_hook` is off.
+Rules on a launch branch that name a launch were written for that launch's side branch, so the doctor warns that they likely came in with a merged pull request.

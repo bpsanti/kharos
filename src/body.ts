@@ -103,12 +103,12 @@ export function footer(extraLines: readonly string[] = [], push = true): string 
 
 /**
  * What a session that starts on a per-launch side branch must know: the branch is the base plus one
- * commit that only adds what kharos puts in the session, it goes away at close, and nothing pushed may carry it.
+ * commit that only adds what kharos puts in the session, it goes away at close, and no pull request may carry it.
  */
 export function sideBranchLines(branch: string, base: string, commit: string, adds = 'the kharos permission hook'): string[] {
   return [
     `- This session starts on branch ${branch}: ${base} plus one commit, ${commit}, that only adds ${adds} for this session. kharos deletes ${branch} when the session is closed, so never push to it.`,
-    `- Do the work on a branch of your own. Before you open a pull request, take that commit out of your branch: run \`git fetch origin ${base}\` and then \`git rebase --onto FETCH_HEAD ${commit}\`, push the branch again with --force-with-lease, and open the pull request against ${base}.`,
+    `- Do the work on a branch of your own. Before you open a pull request, take that commit out of your branch: run \`git fetch origin ${base}\` and then \`git rebase --onto FETCH_HEAD ${commit}\`, push the branch again with --force-with-lease, and open the pull request against ${base}. A kharos hook refuses a pull request, or a push into ${base}, that still carries that commit; a push of your own branch goes through.`,
   ];
 }
 

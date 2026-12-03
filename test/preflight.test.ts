@@ -13,6 +13,7 @@ import { prepare } from '../src/launch.ts';
 import { parseManagedPolicy, type ManagedPolicy } from '../src/managed-policy.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, planHook, shippedScript, type HookChange } from '../src/permission-hook.ts';
+import { GUARD_MATCHER, GUARD_PATH, guardCommand, shippedGuard } from '../src/guard.ts';
 import { preflight } from '../src/permissions.ts';
 import { applicable, buildPreflight, commandLines, formatPreflight, promptRan, readHistory, selectFiles, simpleCommands, toCandidate, type HistoryPrompt, type PreflightReport } from '../src/preflight.ts';
 import { loadRegistry, logPath, updateRegistry } from '../src/registry.ts';
@@ -596,10 +597,16 @@ test('automatic preflight: the narrow rules go to a side branch kharos/<id>, the
   assert.deepEqual(s.preflight, { status: 'applied', branch: 'kharos/k-0001', base: 'main', commit: N, applied: [LITERAL], mirrored: [], unblock: false, note: null, deleted_at: null });
   // The three files of the hook, through the hook's own plan: no broad rule, no mirror.
   const written = Object.fromEntries((forge.created[0]?.files ?? []).map((f) => [f.path, f.content]));
-  assert.deepEqual(Object.keys(written).sort(), ['.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json', '.claude/settings.json']);
-  assert.deepEqual(JSON.parse(written[HOOK_RULES_PATH] as string), { version: 1, allow: [LITERAL], mirror: [] });
+  assert.deepEqual(Object.keys(written).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json', '.claude/settings.json']);
+  // The rules belong to this launch, and expire three days after it.
+  assert.deepEqual(JSON.parse(written[HOOK_RULES_PATH] as string), { version: 1, launch: 'k-0001', expires: '2026-11-28T18:57:30Z', allow: [LITERAL], mirror: [] });
   assert.equal(written[HOOK_SCRIPT_PATH], shippedScript());
-  assert.deepEqual(JSON.parse(written['.claude/settings.json'] as string).permissions, { deny: ['Bash(rm:*)'] }, 'every other key of the settings stays');
+  const settings = JSON.parse(written['.claude/settings.json'] as string);
+  assert.deepEqual(settings.permissions, { deny: ['Bash(rm:*)'] }, 'every other key of the settings stays');
+  // The guard that keeps the commit out of pull requests, with the launch's own id, branch, commit and expiry.
+  assert.equal(written[GUARD_PATH], shippedGuard());
+  assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: GUARD_MATCHER, hooks: [{ type: 'command', command: guardCommand({ launch: 'k-0001', base: 'main', baseCommit: 'a'.repeat(40), expires: '2026-11-28T18:57:30Z' }), timeout: 15 }] }]);
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, new RegExp(`node "\\$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-guard.mjs" --launch k-0001 --base main --base-commit ${'a'.repeat(40)} --expires 2026-11-28T18:57:30Z$`));
   // kharos attributes the hook's decisions with the rules of the side branch.
   assert.equal(decide({ tool_name: 'Bash', tool_input: { command: LITERAL } }, s.permission_hook!).behavior, 'allow');
   assert.equal(decide({ tool_name: 'Bash', tool_input: { command: 'psql -h 127.0.0.1 -U dev -d app -c "select 1"' } }, s.permission_hook!).behavior, 'deny');
@@ -613,7 +620,8 @@ test('automatic preflight: the narrow rules go to a side branch kharos/<id>, the
   assert.deepEqual(body.job_config.ccr.session_context.sources, [{ git_repository: { url: 'https://github.com/example/demo', revision: 'kharos/k-0001' } }]);
   const content: string = body.job_config.ccr.events[0].data.message.content;
   assert.match(content, new RegExp(`This session starts on branch kharos/k-0001: main plus one commit, ${N}, that only adds the kharos permission hook`));
-  assert.match(content, new RegExp(`git fetch origin main\` and then \`git rebase --onto FETCH_HEAD ${N}\`.*open the pull request against main`));
+  assert.match(content, new RegExp(`git fetch origin main\` and then \`git rebase --onto FETCH_HEAD ${N}\`.*open the pull request against main\. A kharos hook refuses a pull request, or a push into main, that still carries that commit; a push of your own branch goes through\.`));
+  assert.match(content, /that only adds the kharos permission hook and the kharos guard for this session/);
   assert.match(show(sb.paths, 'k-0001', WIDE), /permission preflight: 1 allow rule\(s\) on the side branch kharos\/k-0001 \(from main/);
 
   // Launch it, then close it: the side branch goes, and only once.
@@ -896,7 +904,7 @@ test('automatic preflight: the rules file it writes is one the hook reads', () =
   const forge = fakeForge({ 'package.json': PACKAGE });
   autoPrepare(sb, forge);
   const rules = forge.created[0]?.files.find((f) => f.path === HOOK_RULES_PATH)?.content ?? '';
-  assert.deepEqual(readHookRules(JSON.parse(rules)), { allow: [LITERAL], mirror: [] });
+  assert.deepEqual(readHookRules(JSON.parse(rules)), { allow: [LITERAL], mirror: [], launch: 'k-0001', expires: '2026-11-28T18:57:30Z' });
 });
 
 test('doctor: says whether automatic preflight is on, and warns when it cannot act', () => {

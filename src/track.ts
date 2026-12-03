@@ -81,15 +81,18 @@ export function watchConfig(paths: Paths): WatchConfig {
  * launch. The hook answers right away, but a read can land between the prompt's line and the line that
  * shows the answer, so such a prompt counts only when the next read still finds it open.
  */
-function hookMayAnswer(s: Session, verdict: Verdict): boolean {
-  return Boolean(s.permission_hook) && verdict.permission !== undefined && s.permission?.key !== verdict.permission.key;
+function hookMayAnswer(s: Session, verdict: Verdict, now: number): boolean {
+  const expires = s.permission_hook?.expires;
+  // Past the launch's expiry the hook says nothing, so a prompt is the person's at once.
+  const acts = Boolean(s.permission_hook) && (expires === undefined || Date.parse(expires) > now);
+  return acts && verdict.permission !== undefined && s.permission?.key !== verdict.permission.key;
 }
 
 /** Applies a verdict, queues its events for delivery, and returns them. */
 export function settle(ctx: TrackCtx, s: Session, verdict: Verdict, watch: WatchConfig = watchConfig(ctx.paths)): KharosEvent[] {
   // A closed session ended on the person's word (or the forge's): a read of it, for /kharos:log say, changes nothing and alerts nobody.
   if (s.step === 'closed') return [];
-  const confirm = CONFIRM_TWICE.has(verdict.state) || hookMayAnswer(s, verdict);
+  const confirm = CONFIRM_TWICE.has(verdict.state) || hookMayAnswer(s, verdict, ctx.now);
   const events = transition(s, verdict, ctx.now, watch.renotify_min, confirm, watch.remind_min);
   enqueue(ctx.paths, events);
   // A verdict a second read must confirm leaves the slot as the last one that counted.
@@ -193,7 +196,7 @@ export function applyRead(ctx: TrackCtx, s: Session, merged: MergeResult, header
   const collect = s.step === 'open' && !s.archived_at;
   const verdict = classify({ events, seenStart: s.seen_start === true, startedAt: startedAt(s), now: ctx.now, watch, rules: () => askRulesOf(ctx, s), asked, stopReads: s.stop_reads ?? null, sent, collect, reportAsked });
   // An older page says nothing new about an open prompt, so it is not the next read that confirms one.
-  const emitted = fromCursor && hookMayAnswer(s, verdict) ? [] : settle(ctx, s, verdict, watch);
+  const emitted = fromCursor && hookMayAnswer(s, verdict, ctx.now) ? [] : settle(ctx, s, verdict, watch);
   const change = emitted.length ? ` Event: ${emitted.map((e) => e.event).join(', ')}.` : '';
   const more = s.pending_cursor ? ` Older events are missing: call RemoteTrigger get_run_log with session_id "${s.session_id}" and cursor "${s.pending_cursor}".` : '';
   const hook = decided.length ? ` The kharos permission hook answered ${decided.length} prompt(s) (kharos permissions approvals --all).` : '';

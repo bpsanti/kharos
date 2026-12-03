@@ -16,7 +16,7 @@ import { accountEnv, claudeOn, configDirNote, type Account, type Declared } from
 import { assess, parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
 import { hooksBlocked, noCopyText, readManagedPolicy, staleMirror, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, loadConfirmation } from './org-confirmations.ts';
-import { BROAD_RISK, UNBLOCK_RISK, broadRules, hasHookEntry, hookState, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, ignoredPrefixes } from './permission-hook.ts';
+import { BROAD_RISK, UNBLOCK_RISK, broadRules, hasHookEntry, hookState, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, ignoredPrefixes, rulesActive } from './permission-hook.ts';
 import { readRemoteFile, readRemoteHookFiles, readRemoteSettings, type RemoteHookFiles, type RemoteSettings } from './permissions.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { followerProblems, queueLines } from './commands.ts';
@@ -276,7 +276,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
       else add('info', `profile ${name}`, `${detail}; not checked here`);
       continue;
     }
-    checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy);
+    checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy, opts.now);
     checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision), paths, account);
   }
   checkAccountMode(opts.env, policy, add);
@@ -304,6 +304,7 @@ function checkProfile(
   repos: RepoBook,
   hookOn: boolean,
   policy: ManagedPolicy,
+  now: number,
 ): void {
   const slug = repoSlug(p.repo);
   const label = `${name}: repo`;
@@ -321,7 +322,7 @@ function checkProfile(
       `Set "revision" of profile ${name} to an existing branch.`,
     ]);
   } else add('ok', label, `${slug}@${p.revision}`);
-  if (!heads.readable || (!heads.empty && heads.hasRevision)) checkPermissions(name, p, deps, add, hookOn, policy);
+  if (!heads.readable || (!heads.empty && heads.hasRevision)) checkPermissions(name, p, deps, add, hookOn, policy, now);
 
   const access = repos[slug];
   if (access?.access === 'ok') {
@@ -535,6 +536,7 @@ function checkPermissions(
   add: (l: Level, n: string, d: string, f?: string[]) => void,
   hookOn: boolean,
   policy: ManagedPolicy,
+  now: number,
 ): void {
   const label = `${name}: permissions`;
   const where = `${repoSlug(p.repo)}@${p.revision}`;
@@ -563,7 +565,7 @@ function checkPermissions(
   if (!findings.some((f) => f.level === 'warn')) add('ok', label, detail, fix);
   else if (quiet) add('info', label, `${detail} (${quiet})`, fix);
   else add('warn', label, detail, fix);
-  const mirrored = checkHook(name, p, settings, deps, add, hookOn, policy);
+  const mirrored = checkHook(name, p, settings, deps, add, hookOn, policy, now);
   checkManagedAsk(name, policy, mirrored, hookOn, add);
 }
 
@@ -634,6 +636,7 @@ function checkHook(
   add: (l: Level, n: string, d: string, f?: string[]) => void,
   hookOn: boolean,
   policy: ManagedPolicy,
+  now: number,
 ): string[] {
   const label = `${name}: permission hook`;
   const where = `${repoSlug(p.repo)}@${p.revision}`;
@@ -656,25 +659,33 @@ function checkHook(
   }
   const st = hookState(found.files);
   const problems: string[] = [];
+  const parsed = st.rules && !('error' in st.rules) ? st.rules : null;
+  // Rules the script makes no decision with: past their launch's expiry, or with none.
+  const lapsed = parsed !== null && !rulesActive(parsed, now, st.script);
   if (st.script === 'missing') problems.push('the script is missing, so prompts still wait');
   else if (st.script === 'outdated') problems.push('the script is not the one this kharos ships');
   if (st.rules === null) problems.push(`there is no ${HOOK_RULES_PATH}, so the hook denies every prompt`);
   else if ('error' in st.rules) problems.push(`${HOOK_RULES_PATH}: ${st.rules.error}, so the hook denies every prompt`);
-  if (!hookOn) problems.push('permission_hook is off, yet the hook answers prompts in cloud sessions on this branch');
-  const rules = st.rules && !('error' in st.rules) ? st.rules : null;
-  const stale = rules ? staleMirror(policy, rules.mirror) : null;
+  if (!hookOn && !lapsed) problems.push('permission_hook is off, yet the hook answers prompts in cloud sessions on this branch');
+  const rules = parsed;
+  const stale = rules && !lapsed ? staleMirror(policy, rules.mirror) : null;
   if (stale) problems.push(stale);
-  if (rules?.unblock) problems.push(`the unblock preset is on: ${UNBLOCK_RISK}`);
-  const ignored = rules ? ignoredPrefixes(rules) : [];
+  if (rules?.unblock && !lapsed) problems.push(`the unblock preset is on: ${UNBLOCK_RISK}`);
+  const ignored = rules && !lapsed ? ignoredPrefixes(rules) : [];
   if (ignored.length) {
     const who = st.script === 'current' ? 'the hook ignores them' : "the script this kharos puts on each launch's side branch ignores them, but the older copy on this branch does not";
     problems.push(`${ignored.length} prefix rule(s) allow a program with any arguments, which amounts to allowing any command, and ${who}: ${ignored.join(', ')}`);
   }
+  // kharos writes the hook only to a side branch; on a branch a profile launches from, it came in by a merge or by hand.
+  if (rules?.launch && !lapsed) problems.push(`its rules were written for launch ${rules.launch}, on that launch's side branch, so they likely came in with a merged pull request; remove them`);
   const broad = rules ? broadRules(rules) : [];
+  const other = rules?.unblock ? 'any other prompt allowed by the unblock preset' : 'any other prompt denied with the allowed forms';
+  const until = rules?.expires && !lapsed ? ` until ${rules.expires}` : '';
+  const ended = !rules || !lapsed ? '' : rules.expires ? `; its rules expired at ${rules.expires}, so it answers no prompt any more` : '; its rules file has no expiry, so the script this kharos ships answers no prompt with it';
   const what = rules
-    ? `${rules.allow.length} allow pattern(s), ${rules.prefix?.length ? `${rules.prefix.length} prefix rule(s), ` : ''}${rules.mirror.length} mirrored organization ask rule(s), any other prompt denied with the allowed forms${broad.length ? `; ${broad.length} broad rule(s), which ${BROAD_RISK}: ${broad.join(', ')}` : ''}`
+    ? `${rules.allow.length} allow pattern(s), ${rules.prefix?.length ? `${rules.prefix.length} prefix rule(s), ` : ''}${rules.mirror.length} mirrored organization ask rule(s), ${other}${broad.length ? `; ${broad.length} broad rule(s), which ${BROAD_RISK}: ${broad.join(', ')}` : ''}${ended}`
     : 'no usable rules';
-  add(problems.length ? 'warn' : 'info', label, [`${where} has the kharos permission hook: ${what}`, ...problems].join('; '), [
+  add(problems.length ? 'warn' : 'info', label, [`${where} has the kharos permission hook${until}: ${what}`, ...problems].join('; '), [
     `The hook's files are ${SETTINGS_PATH}, ${HOOK_SCRIPT_PATH} and ${HOOK_RULES_PATH} on ${p.revision}: change or remove them there; automatic preflight puts its own copy on each launch's side branch.`,
   ]);
   return rules?.mirror ?? [];
