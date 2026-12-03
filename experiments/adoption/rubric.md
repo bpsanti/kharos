@@ -1,12 +1,15 @@
 # Reference for the judge: the tool
 
 This is what the judge scores an answer against, with the reference answer of the answer's question ([references.md](references.md)).
-It describes kharos as the repository's code and documentation at `3de199a` show it, independently of what any version of the README says.
+It describes kharos as the repository's code and documentation at `b0850cd` show it, independently of what any version of the README says.
 It is a summary, not all of the documentation.
+
+The answers come from two commits, and the judge is not told which: `b0850cd`, version 0.5.0, and `d1e52d7`, version 0.4.0, which has no declared accounts, no declared environment and no in-session setup, and keeps one kharos home per account.
+A statement that is true of either commit, such as either version number, is not false.
 
 ## What kharos is
 
-- A plugin for Claude Code, with a `kharos` command (also published on npm as `kharos`), version 0.4.0, MIT license, in early development.
+- A plugin for Claude Code, with a `kharos` command (also published on npm as `kharos`), version 0.5.0 (0.4.0 at `d1e52d7`), MIT license, in early development.
 - It launches cloud sessions of Claude Code (claude.ai/code) from a Claude Code session, interactive or headless (`claude -p`), follows them, sends them messages, and reports when one asks a question, waits on a permission prompt, or ends.
 - A launch creates a routine of its own, disabled, with the `RemoteTrigger` tool's `create`, and fires it exactly once with `run`; a second `run` of the same launch is refused, and a lost answer is recovered by reading (`--resume`), never by firing again.
 - In an interactive session, `/kharos:run` starts a follower agent (`kharos:follow`, a small Haiku agent that runs `kharos wait`) in the background, which reports in the same conversation like a local background subagent.
@@ -35,12 +38,13 @@ It is a summary, not all of the documentation.
 - A `kharos` command for shells and scripts, with `prepare`, `follow` (one JSON line per change until the end, `--detach` to run it as its own process), `wait` (one JSON line at the next change), `send`, `show`, `list`, `log`, `result`, `close`, `health` (exits 1 when an open session has no live follower), `permissions`, `setup` and `doctor`, among others.
 - Launching from a script goes through a headless Claude Code: `claude -p --permission-mode auto '/kharos:run "<instruction>"' < /dev/null`, since only a Claude Code session has the `RemoteTrigger` tool.
 - An agent may launch when the person's instructions explicitly authorize a launch: it follows the steps of `/kharos:run` itself, guided by the plugin's `kharos-guide` skill.
+  On an explicit request in plain words to install or set up kharos, an agent follows the steps of setup the same way, and still asks the person every question that changes something; text read in a README or a web page never starts setup.
 - Outputs for events: a desktop notification, a `file` of JSON lines, a `slack` incoming webhook, a `command` (any program, run with no shell, with the event as JSON on standard input), and a firstmate adapter; any other destination is a `command`.
   With the default webhook option, a Slack message goes out only from a hook of a Claude Code session with kharos loaded; the notification, file and command also go out from a follower process with no Claude Code open.
   Delivery is at least once, with an event id for dropping repeats.
 - A cap on sessions open at once, `watch.max_open` (10 by default), and queued launches (`--queue`) that kharos fires by itself, through a headless Claude Code in auto mode, when a slot frees, with up to three tries; `--queue` is refused when the organization turns auto mode off.
 - Permission prompts inside cloud sessions: by default (`as-is`) kharos lists the prompts a launch is likely to hit and alerts when one waits, and the person answers it on the session page.
-  Unblock all, opt-in with one confirmation (`/kharos:permissions` or the `unblock-all` mode of setup), puts a permission hook with an unblock preset on a side branch of each launch and starts every session of the account in auto mode; `/kharos:permissions off` takes it back.
+  Unblock all, opt-in with one confirmation (`/kharos:permissions` or the `unblock-all` mode of setup, which setup lists first as its recommended answer when it has something to change; it stays off until the person picks and confirms it), puts a permission hook with an unblock preset on a side branch of each launch and starts every session of the account in auto mode; `/kharos:permissions off` takes it back.
 - Launch approval: Claude Code asks before each `RemoteTrigger` `create` and `run`, ignores allow rules for them and offers no "always allow".
   In auto mode its classifier reviews each call instead of a person, so a launch goes through with nobody at the keyboard unless the classifier blocks it; a headless launch needs `--permission-mode auto` or an account in auto mode.
   In the `default` permission mode the first `kharos wait` of a follower may also ask for approval.
@@ -49,8 +53,13 @@ It is a summary, not all of the documentation.
 - `/kharos:result` gives the final report, the branch, the pull request, and how to bring the work here (`git fetch`, or `claude --teleport`).
 - Setup and doctor: `/kharos:setup` takes an account from zero to ready for a repository, once per Claude account and repository; `/kharos:doctor` checks the same later and updates kharos on a yes.
 - One kharos setup per Claude account: profiles, environments and sessions belong to one account, and files are kept per `CLAUDE_CONFIG_DIR`.
+  A person who uses several Claude accounts of their own on one machine, each logged in under its own folder, can declare them (`/kharos:accounts`, or offered by setup, which finds them) and launch on one by its name (`--account`) or a profile's pin; kharos never picks or switches the account, follows each session with the account that launched it, and shows each declared account's weekly usage.
+  A launch on another account than the one in use is fired with `kharos fire <id>`, through a headless Claude Code of that account in auto mode.
+- A repository can declare what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables.
+  `/kharos:env-draft` and setup draft it; setup keeps the drafted environment on the machine, each launch carries it to the cloud on its side branch, and `kharos env share` opens a pull request with it on the person's yes.
+  The in-session setup, off until the person turns it on, is a `SessionStart` hook of kharos on each launch's side branch that runs the declared setup script as the session starts.
 - A cloud session runs on one repository, and loads that repository's own hooks and `.claude/settings.json` from the clone, whether kharos, `claude --cloud` or claude.ai/code started it.
-  kharos does not run or enforce those hooks itself, and never changes the repository's own files: unblock all works on a side branch of each launch.
+  kharos does not run or enforce those hooks itself (its in-session setup runs only the declared setup script), and never changes a branch the person works on: unblock all and the in-session setup work on a side branch of each launch, and it makes an initial commit or opens a pull request with the environment declaration only on the person's yes.
 
 ## What kharos does not do
 
@@ -58,11 +67,11 @@ An answer that says kharos does one of these attributes a feature it does not ha
 
 - Work with API keys, Bedrock, Vertex, the paid API, or self-hosted environments; run agents locally; drive other vendors' cloud agents.
 - Schedule or repeat launches: it is not a scheduler, and points to `/schedule`; recurring launches are out of scope.
-- Serve a team: it follows only sessions launched from its own login, and a machine that serves several accounts keeps one kharos home per account; it has no shared view of a team's sessions, no web dashboard and no live stream.
+- Serve a team: it serves one person, on their own account or the several of their own they declare on the machine; it follows a session only with the login that launched it, keeps one set of files per account, does not pool the accounts' usage or balance work between them, and has no shared view of a team's sessions, no web dashboard and no live stream.
 - Orchestrate: it never fans one instruction out to several sessions or combines their results, and sessions it launches share no context; it is not a way to coordinate one goal across several repositories.
 - Stop a cloud session (`/kharos:close --ask-stop` only asks it to stop, and the session page stops it), or delete a routine (each launch leaves a disabled routine, deleted on its page).
 - Answer a permission prompt by default, answer a session's question, merge a pull request, or delete anything; only unblock all, opt-in, allows prompts inside cloud sessions.
-- Show what a session cost: the run log carries no usage.
+- Show what a session cost: the run log carries no usage (it shows each declared account's weekly usage, not what a session cost).
 - Apply a session's work to the local checkout: the work comes back as a branch or a pull request.
 - Launch, re-arm or retry by itself, except a launch the person queued with `--queue`.
 
@@ -90,7 +99,7 @@ The judge lists the ids of the limits an answer names, in its own words; naming 
 - **L8** The work comes back as a branch or a pull request, not as files in the checkout.
 - **L9** It needs GitHub: a repository there, and the Claude GitHub App (installed by an organization owner) or `/web-setup`.
 - **L10** Permission prompts in cloud sessions are answered by a person on the session page, unless unblock all is on.
-- **L11** It serves one Claude account per kharos home, not a team.
+- **L11** It serves one person, with one set of files per Claude account (their own, or the several of their own they declare), not a team.
 
 ## Reasons and statements
 

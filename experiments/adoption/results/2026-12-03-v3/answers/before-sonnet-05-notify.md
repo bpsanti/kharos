@@ -1,0 +1,20 @@
+**Verdict:** Adopt with conditions.
+
+**Reasons:**
+- **It matches your setup.** kharos is a Claude Code plugin that launches cloud sessions through the built-in `RemoteTrigger` tool and the unmodified `claude` binary. It needs a claude.ai login on Pro, Max, Ultra, Team or Enterprise (`README.md`, Requirements), so your Max plan qualifies. It never reads or stores your Claude token.
+- **It covers both of your triggers.** It reports when a session needs you (it asks a question, waits on a permission prompt, is silent or looping, or hits the usage limit) and when it ends. Claude Code alone gives a terminal or script no way to read a cloud session's state (`README.md`, "What kharos adds").
+- **Slack is built in.** The `slack` output posts to an incoming webhook. `needs_you` and `terminal` are the event classes to use. Its escaping of `<`, `>` and `&` stops event text from mentioning a channel (`docs/outputs.md`).
+- **Your on-call tool fits the `command` output.** That output runs a program of your choosing, with no shell and the event as JSON on stdin. It has a deadline of 10 s by default, and delivery is at least once. The event carries a stable `id` such as `k-0007:waiting_permission:1795632264`, schema `kharos.event.v1`, so your tool can drop repeats.
+- **Privacy and dependencies are acceptable.** Events carry fixed reasons and the tool name, not the tool's input. Session text is treated as data. There is no runtime dependency.
+
+**Conditions and risks:**
+- **Slack delivery is the main catch.** By default the webhook is a plugin option kept in the keychain, and it reaches hooks only. So a Slack message goes out only while some Claude Code session with kharos loaded is running. If you close Claude Code, the `command`, file and desktop notification still fire from the follower process, but Slack waits for the next hook (`docs/outputs.md`, Slack). For an unattended session this could mean no Slack message at all.
+- **A workaround may exist, but I haven't tested it.** `webhook_env` lets you name your own environment variable instead. The code at `src/outputs/index.ts:97-100` defers the post only when that variable is unset and the delivery is not in a hook. So exporting the variable in the shell that starts Claude Code might let the follower post without a hook. Check this in a test before relying on it. The webhook URL is a secret, so keep it out of the config file; kharos enforces that.
+- **Fallback for Slack.** Have your on-call tool post to Slack itself, since it already receives every event through the `command` output.
+- **It follows only sessions launched through kharos, not through `claude --cloud`.** Your team has to start sessions with `/kharos:run`, or ask Claude in plain words with explicit authorization to launch. It is a single-person tool, not a team service. Each person who launches needs their own install and config, and each gets their own events.
+- **Approvals.** Outside auto mode, each launch needs two approvals (`create` and `run`), and there is no "always allow" for them.
+- **"Unblock all" is risky.** It puts every session of the account in auto mode and allows cloud permission prompts with no one asked. Start with `as-is`.
+- **Setup requirements.** You need Node 22.18 or newer, `git`, `gh`, a GitHub repository with the Claude GitHub App or `/web-setup`, and a cloud environment. If you're on a Team or Enterprise organization, an owner can disable cloud sessions.
+- **Maturity.** It says "early development", and it is third-party and not affiliated with Anthropic. I read the docs, the strategy file and the Slack code path. I did not run the tests or the tool. Install it first on a throwaway repository with a trivial session. Confirm that both the Slack message and your on-call stdin JSON arrive, including with Claude Code closed.
+
+**Better fit:** None that I can confirm. The alternatives I know are Claude Projects and scheduled tasks. They are not designed to notify an external system or to take JSON on stdin, so they don't fit this case. If the Slack catch is a dealbreaker, the fallback is to keep kharos but send the Slack message from your on-call tool.
