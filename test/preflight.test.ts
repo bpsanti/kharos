@@ -6,7 +6,6 @@ import { decide, readHookRules } from '../cloud/kharos-permission.mjs';
 import { main } from '../src/cli.ts';
 import { close, show } from '../src/commands.ts';
 import { parseConfig } from '../src/config.ts';
-import { launchTarget } from '../src/declared.ts';
 import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { ghForge, type Forge, type Gh, type GhResult, type RepoSnapshot } from '../src/forge.ts';
 import { preToolUse, postToolUse, type HookInput } from '../src/hook.ts';
@@ -762,9 +761,12 @@ test('wide rules: /kharos:run pre-approves the decline the preflight prints, nev
   }
 });
 
-test('wide rules: for a launch on a pinned account, the printed confirm records the answer where that account\'s launches read it', async () => {
+test('wide rules: a preflight for a launch on another declared account prints its --account, so the answer lands where that account\'s launches read it', async () => {
   const sb = sandbox();
-  const env: NodeJS.ProcessEnv = { ...sb.env };
+  const stub = path.join(sb.dir, 'stub-bin');
+  fs.mkdirSync(stub);
+  fs.writeFileSync(path.join(stub, 'gh'), "#!/bin/sh\necho 'gh: offline' >&2\nexit 1\n", { mode: 0o755 });
+  const env: NodeJS.ProcessEnv = { ...sb.env, PATH: `${stub}:${sb.env.PATH ?? ''}` };
   delete env.KHAROS_HOME;
   const [mainDir, workDir] = [path.join(sb.dir, '.claude'), path.join(sb.dir, '.claude-work')];
   for (const dir of [mainDir, workDir]) {
@@ -776,29 +778,49 @@ test('wide rules: for a launch on a pinned account, the printed confirm records 
   const inUse = { ...sb, env, paths: resolvePaths(env) };
   const work = { ...sb, env: { ...env, CLAUDE_CONFIG_DIR: workDir }, paths: resolvePaths({ ...env, CLAUDE_CONFIG_DIR: workDir }) };
   assert.notEqual(work.paths.ruleDecisions, inUse.paths.ruleDecisions);
-  writeConfig(inUse, { permission_hook: true, preflight_auto: true });
-  assert.match((await run('accounts', 'pin', 'work')).stdout, /pins account work/);
-  writeConfig(work, { permission_hook: true, preflight_auto: true });
-  fs.mkdirSync(work.paths.state, { recursive: true });
-  updateRegistry(work.paths, (reg) => {
-    reg.sessions['k-0090'] = { id: 'k-0090', repo: 'https://github.com/example/demo' } as never;
-  });
-  writeLog(work, 'k-0090', [{ command: 'npm test -- --watch=false', result: 'ok' }]);
-  const forge = fakeForge({ 'README.md': 'nothing to run' });
-  const target = launchTarget(inUse.paths, env, {});
-  assert.equal(target.paths.ruleDecisions, work.paths.ruleDecisions);
-  const ask = () => preflight(target.paths, { instruction: '', forge, now: T0, account: 'work' }, target.env);
+  for (const at of [inUse, work]) {
+    writeConfig(at, { permission_hook: true, preflight_auto: true });
+    fs.mkdirSync(at.paths.state, { recursive: true });
+    updateRegistry(at.paths, (reg) => {
+      reg.sessions['k-0090'] = { id: 'k-0090', repo: 'https://github.com/example/demo' } as never;
+    });
+    writeLog(at, 'k-0090', [{ command: 'npm test -- --watch=false', result: 'ok' }]);
+  }
+  const answers = async (...flags: string[]) => {
+    const r = await run('permissions', 'preflight', ...flags);
+    assert.equal(r.value, 0, r.stderr);
+    const pick = (decision: string) => r.stdout.split('\n').find((l) => l.includes(`-> ${decision}: kharos permissions rules ${decision} 'Bash(npm test:*)'`));
+    return { out: r.stdout, confirm: pick('confirm'), decline: pick('decline') };
+  };
+  const onAccount = / --repo example\/demo --account work --expect \w+$/;
+  const inUseOnly = / --repo example\/demo --expect \w+$/;
 
-  const line = ask().split('\n').find((l) => l.includes("-> confirm: kharos permissions rules confirm 'Bash(npm test:*)'"));
-  assert.ok(line);
-  assert.match(line, / --repo example\/demo --account work --expect \w+$/);
+  // The account in use, unnamed or named, prints no --account.
+  for (const flags of [[], ['--account', 'main']]) {
+    const a = await answers(...flags);
+    assert.match(a.confirm ?? '', inUseOnly, a.out);
+    assert.match(a.decline ?? '', inUseOnly, a.out);
+  }
+  // Named with --account, and pinned by the profile, the launch goes to work: both commands say so.
+  const named = await answers('--account', 'work');
+  assert.match(named.confirm ?? '', onAccount, named.out);
+  assert.match(named.decline ?? '', onAccount, named.out);
+  assert.match((await run('accounts', 'pin', 'work')).stdout, /pins account work/);
+  const pinned = await answers();
+  assert.match(pinned.confirm ?? '', onAccount, pinned.out);
+  assert.match(pinned.decline ?? '', onAccount, pinned.out);
+
   // Run as printed, from the Claude Code in use, the way /kharos:run runs it.
+  const line = pinned.confirm as string;
   const argv = line.slice(line.indexOf('kharos ') + 'kharos '.length).match(/'[^']*'|\S+/g)!.map((w) => w.replace(/^'(.*)'$/, '$1'));
   const yes = await run(...argv);
   assert.equal(yes.value, 0, yes.stderr);
   assert.match(yes.stdout, /`kharos permissions rules revoke 'Bash\(npm test:\*\)' --repo example\/demo --account work` takes it back/);
   assert.equal(fs.existsSync(inUse.paths.ruleDecisions), false, 'nothing lands on the account in use');
-  assert.match(ask(), /-> Bash\(npm test:\*\)\n {5}-> .*you confirmed it on \d{4}-\d\d-\d\d/);
+  const after = await answers();
+  assert.equal(after.confirm, undefined, after.out);
+  assert.match(after.out, /-> Bash\(npm test:\*\)\n {5}-> .*you confirmed it on \d{4}-\d\d-\d\d/);
+  assert.match((await answers('--account', 'main')).confirm ?? '', inUseOnly, 'the account in use is still asked');
   assert.match((await run('permissions', 'rules', '--account', 'work')).stdout, /confirmed {2}Bash\(npm test:\*\)/);
 });
 
