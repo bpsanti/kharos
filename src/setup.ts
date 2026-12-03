@@ -46,7 +46,62 @@ export interface ScheduleView {
   notes: string[];
 }
 
+/** The older format of an environment line: `- Default (id: env_..., kind: anthropic_cloud)`. */
 const ENV_LINE = /^-\s+(.+?)\s+\(id:\s*(env_\w+),\s*kind:\s*([\w-]+)\)$/;
+const FIELD_START = /^(id|kind|name)\s*:\s*/;
+const NEXT_FIELD = /^,\s*(?=(?:id|kind|name)\s*:)/;
+
+/**
+ * The newer format of an environment line: `- id: env_..., kind: anthropic_cloud, name: "Default"`.
+ * The three fields may come in any order and the name may be quoted (with \" and \\ escapes, so it may hold
+ * commas and quotes); anything else on the line, a missing or repeated field, or an id that is not env_..., is no environment.
+ */
+function fieldsLine(line: string): Environment | null {
+  let rest = line.replace(/^-\s+/, '');
+  if (rest === line) return null;
+  const got: Record<string, string> = {};
+  for (;;) {
+    const f = FIELD_START.exec(rest);
+    if (!f) return null;
+    const key = f[1] as string;
+    if (key in got) return null;
+    rest = rest.slice(f[0].length);
+    let value = '';
+    const q = rest[0];
+    if (q === '"' || q === "'") {
+      let i = 1;
+      for (; i < rest.length && rest[i] !== q; i++) {
+        if (rest[i] === '\\' && i + 1 < rest.length) i++;
+        value += rest[i];
+      }
+      if (rest[i] !== q) return null;
+      rest = rest.slice(i + 1).replace(/^\s+/, '');
+    } else {
+      let end = rest.length;
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === ',' && NEXT_FIELD.test(rest.slice(i))) {
+          end = i;
+          break;
+        }
+      }
+      value = rest.slice(0, end).trim();
+      rest = rest.slice(end);
+    }
+    got[key] = value;
+    if (rest === '') break;
+    const n = NEXT_FIELD.exec(rest);
+    if (!n) return null;
+    rest = rest.slice(n[0].length);
+  }
+  if (!/^env_\w+$/.test(got.id ?? '') || !/^[\w-]+$/.test(got.kind ?? '') || got.name === undefined) return null;
+  return { name: clean(got.name, 100), id: got.id as string, kind: got.kind as string };
+}
+
+function environmentLine(line: string): Environment | null {
+  const m = ENV_LINE.exec(line);
+  if (m) return { name: clean(m[1] as string, 100), id: m[2] as string, kind: m[3] as string };
+  return fieldsLine(line);
+}
 
 /**
  * Reads the "Available environments" list and the GitHub notes from the text the /schedule skill showed;
@@ -62,10 +117,10 @@ export function parseScheduleView(text: string): ScheduleView | null {
       listed = true;
       continue;
     }
-    const m = ENV_LINE.exec(line);
-    if (m) {
+    const env = environmentLine(line);
+    if (env) {
       listed = true;
-      if (!environments.some((e) => e.id === m[2])) environments.push({ name: clean(m[1] as string, 100), id: m[2] as string, kind: m[3] as string });
+      if (!environments.some((e) => e.id === env.id)) environments.push(env);
       continue;
     }
     if (/github/i.test(line)) notes.push(clean(line.replace(/^[-*\s⚠]+/u, ''), 400));

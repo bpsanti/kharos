@@ -150,6 +150,7 @@ const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const NO_POLICY: ManagedPolicy = { status: 'absent', file: 'f' };
 const HOOKS_OFF: ManagedPolicy = { status: 'found', file: 'f', ask: [], deny: [], bypassDisabled: false, managedHooksOnly: true } as unknown as ManagedPolicy;
 const LISTED = parseScheduleView('Available environments:\n- Default (id: env_01DEFAULT, kind: anthropic_cloud)');
+const LISTED_NEW = parseScheduleView('Available environments:\n- id: env_01DEFAULT, kind: anthropic_cloud, name: "Default"');
 
 function deps(files: Record<string, string>, over: Partial<DoctorDeps> = {}): DoctorDeps {
   const at = reader(files);
@@ -208,6 +209,13 @@ test('setup: the in-session setup is offered for a declared script, and picking 
 
   // Off again, the environment has to run it, which nobody confirmed.
   assert.equal(setup(sb, d, { sessionSetup: false }).next.kind, 'ask-environment-ready');
+});
+
+test('setup: an environment listed in the newer line format reads like the older one', () => {
+  assert.deepEqual(LISTED_NEW, LISTED);
+  const sb = sandbox();
+  const asked = setup(sb, deps(branch(LIGHT)), { view: LISTED_NEW });
+  assert.deepEqual(asked.next, { kind: 'ask-environment-ready', environment: 'Default', script: 'tools/cloud/setup.sh', changed: false, manual: [], session: { unavailable: null } });
 });
 
 test('setup: what only a person sets is asked with the script, stays asked after the in-session setup, and is recorded', () => {

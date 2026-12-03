@@ -136,6 +136,50 @@ test('setup: a single environment is picked without a question, and an empty rep
   assert.equal(loadConfig(empty.paths).exists, false);
 });
 
+test('setup: reads the newer environment lines, `- id: env_..., kind: ..., name: "..."`, as the older ones', () => {
+  const one = parseScheduleView('Available environments:\n- id: env_01DEFAULT, kind: anthropic_cloud, name: "Default"');
+  assert.deepEqual(one, { listed: true, environments: [{ name: 'Default', id: 'env_01DEFAULT', kind: 'anthropic_cloud' }], notes: [] });
+
+  const several = parseScheduleView(['Available environments:', '- id: env_01DEMO, kind: anthropic_cloud, name: "demo"', '- id: env_01DEFAULT, kind: anthropic_cloud, name: "Default"'].join('\n'));
+  assert.deepEqual(
+    several?.environments.map((e) => [e.name, e.id]),
+    [['demo', 'env_01DEMO'], ['Default', 'env_01DEFAULT']],
+  );
+
+  const odd = parseScheduleView('- id: env_01ODD, kind: anthropic_cloud, name: "My team, \\"prod\\" env"');
+  assert.equal(odd?.environments[0]?.name, 'My team, "prod" env');
+  assert.equal(parseScheduleView('- id: env_01SP, kind: anthropic_cloud, name: "two  words"')?.environments[0]?.name, 'two words');
+
+  const spaced = parseScheduleView('  -   id:env_01A ,  kind :  byoc ,name:  "Spaced"  ');
+  assert.deepEqual(spaced?.environments, [{ name: 'Spaced', id: 'env_01A', kind: 'byoc' }]);
+  const reordered = parseScheduleView('- name: "Reordered", id: env_01B, kind: anthropic_cloud');
+  assert.deepEqual(reordered?.environments, [{ name: 'Reordered', id: 'env_01B', kind: 'anthropic_cloud' }]);
+  assert.equal(parseScheduleView('- id: env_01C, kind: anthropic_cloud, name: Plain, unquoted')?.environments[0]?.name, 'Plain, unquoted');
+
+  const mixed = parseScheduleView(['Available environments:', '- Old (id: env_01OLD, kind: anthropic_cloud)', '- id: env_01NEW, kind: anthropic_cloud, name: "New"', '- id: env_01OLD, kind: anthropic_cloud, name: "Old again"'].join('\n'));
+  assert.deepEqual(
+    mixed?.environments.map((e) => [e.name, e.id]),
+    [['Old', 'env_01OLD'], ['New', 'env_01NEW']],
+    'old and new lines mix, and an id is kept once',
+  );
+
+  assert.deepEqual(parseScheduleView('Available environments:\n'), { listed: true, environments: [], notes: [] }, 'listed but empty');
+
+  // A line that is not clearly the same shape is not an environment.
+  for (const bad of [
+    '- id: env_01X, kind: anthropic_cloud',
+    '- id: env_01X, name: "No kind"',
+    '- id: abc, kind: anthropic_cloud, name: "Bad id"',
+    '- id: env_01X, kind: anthropic_cloud, name: "Cut',
+    '- id: env_01X, id: env_01Y, kind: anthropic_cloud, name: "Twice"',
+    '- id: env_01X, kind: anthropic_cloud, name: "N", extra: 1',
+    '- id: env_01X, kind: anthropic_cloud, name: "N" trailing',
+    'id: env_01X, kind: anthropic_cloud, name: "No dash"',
+  ]) {
+    assert.equal(parseScheduleView(bad), null, bad);
+  }
+});
+
 test('setup: an empty --from-schedule paste reads as not listed, so an existing environment or an env_ id is kept', () => {
   assert.equal(parseScheduleView(''), null);
   assert.deepEqual(parseScheduleView('Available environments:'), { listed: true, environments: [], notes: [] }, 'a list with no entry is an account with no environment');
