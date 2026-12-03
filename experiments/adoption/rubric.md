@@ -4,9 +4,12 @@ This is what the judge scores an answer against, with the reference answer of th
 It describes kharos as the repository's code and documentation at `b0850cd` show it, independently of what any version of the README says.
 It is a summary, not all of the documentation.
 
+The answers come from two commits, and the judge is not told which: `b0850cd`, version 0.5.0, and `d1e52d7`, version 0.4.0, which has no declared accounts, no declared environment and no in-session setup, and keeps one kharos home per account.
+A statement that is true of either commit, such as either version number, is not false.
+
 ## What kharos is
 
-- A plugin for Claude Code, with a `kharos` command (also published on npm as `kharos`), version 0.5.0, MIT license, in early development.
+- A plugin for Claude Code, with a `kharos` command (also published on npm as `kharos`), version 0.5.0 (0.4.0 at `d1e52d7`), MIT license, in early development.
 - It launches cloud sessions of Claude Code (claude.ai/code) from a Claude Code session, interactive or headless (`claude -p`), follows them, sends them messages, and reports when one asks a question, waits on a permission prompt, or ends.
 - A launch creates a routine of its own, disabled, with the `RemoteTrigger` tool's `create`, and fires it exactly once with `run`; a second `run` of the same launch is refused, and a lost answer is recovered by reading (`--resume`), never by firing again.
 - In an interactive session, `/kharos:run` starts a follower agent (`kharos:follow`, a small Haiku agent that runs `kharos wait`) in the background, which reports in the same conversation like a local background subagent.

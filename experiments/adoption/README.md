@@ -160,7 +160,11 @@ The profiles' questions, the prompt, the judge's instructions, the calibration a
 - **`team`**: the deciding reason says the same, and when an answer states it is unchanged (kharos serves one person's or one account's sessions, or is not a team service or dashboard).
   "That one kharos can follow the sessions of several accounts" was wrong grounds, and is now true of one person's declared accounts; it is replaced by "that one kharos serves a team, launching for or following the accounts of several people".
 
-A `before` answer can still say what was true at `d1e52d7` and is no longer, such as that one kharos cannot follow several accounts; the judge reads it against these references, so such a statement weighs only against `before`.
+**2026-12-03, a correction before the third run's recorded sessions.**
+A first attempt of the third run was discarded and is not published: its account applies instructions of its own to every Claude Code session, which the sandbox cannot exclude, so its sessions did not see only the repository.
+It also showed that the correction above scored true `before` statements as false: `d1e52d7` is version 0.4.0, and seven `before` answers that said so were judged false against "version 0.5.0".
+So [rubric.md](rubric.md) now names both commits and their versions, says what `d1e52d7` does not have, and says that a statement true of either commit is not false, since the judge is not told which commit an answer read.
+The third run's recorded sessions ran on an account whose sessions carry no such instructions, as in the second run, after a one-session check in a sandbox.
 
 ## Running it
 
