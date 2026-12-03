@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { bashActions, check, KHAROS_PATHSPECS, parseArgs, pushTargets, shellCommands, toolActions, type GuardConfig } from '../cloud/kharos-guard.mjs';
+import { bashActions, check, parseArgs, pushTargets, shellCommands, toolActions, type GuardConfig } from '../cloud/kharos-guard.mjs';
 import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import type { Forge } from '../src/forge.ts';
 import { GUARD_PATH } from '../src/guard.ts';
@@ -281,6 +281,89 @@ test('guard: a commit that carries kharos files without being the side commit is
   assert.match(why ?? '', /^Refused by the kharos guard: this pull request would carry kharos's hook files .*, changed by commit\(s\) [0-9a-f]{12}; they belong to this cloud session only\. Take those changes out of your branch's history first, then open the pull request; never commit those files\.$/);
 });
 
+/** The guard's settings, as the command of the guard entry in a clone's .claude/settings.json carries them. */
+function guardConfigOf(dir: string): GuardConfig {
+  const pre = JSON.parse(fs.readFileSync(path.join(dir, SETTINGS_PATH), 'utf8')).hooks.PreToolUse;
+  return parseArgs(pre.at(-1).hooks[0].command.split(' ').slice(-8)) as GuardConfig;
+}
+
+function realGitAt(sb: Sandbox) {
+  return (dir: string) => (args: string[]) => {
+    const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: gitEnv(sb) });
+    return { status: r.status, stdout: r.stdout };
+  };
+}
+
+test('guard: a commit that adds any kharos file, the setup declaration or the guard itself, is refused before a pull request', () => {
+  const sb = sandbox();
+  const bare = makeOrigin(sb);
+  const now = Date.now();
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, permission_unblock: true });
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, now);
+  launch(sb, bare, now, POLICY);
+  const s = clone(sb, bare, 'session', 'kharos/k-0001');
+  const cfg = guardConfigOf(s.dir);
+  for (const file of ['.claude/kharos-setup.json', GUARD_PATH]) {
+    s.g('checkout', '-q', '-B', 'only-one', 'origin/main');
+    fs.mkdirSync(path.dirname(path.join(s.dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(s.dir, file), '{}\n');
+    s.g('add', file);
+    s.g('commit', '-q', '-m', 'feat: everything');
+    const why = check({ ...bash('gh pr create --fill'), cwd: s.dir }, cfg, realGitAt(sb), s.dir, now);
+    assert.match(why ?? '', /^Refused by the kharos guard: this pull request would carry kharos's hook files /, file);
+  }
+});
+
+test('guard: a commit that removes kharos files a merged pull request left on the launch branch goes through', () => {
+  const sb = sandbox();
+  const bare = makeOrigin(sb);
+  const now = Date.now();
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, permission_unblock: true });
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, now);
+  launch(sb, bare, now, POLICY);
+  // The side commit reaches main in a squashed pull request.
+  const merger = clone(sb, bare, 'merger', 'main');
+  merger.g('merge', '-q', '--squash', 'origin/kharos/k-0001');
+  merger.g('commit', '-q', '-m', 'chore: hooks by mistake (#7)');
+  merger.g('push', '-q', 'origin', 'main');
+  // A session on main, with the guard main now carries, takes the files out.
+  const s = clone(sb, bare, 'cleanup', 'main');
+  const cfg = guardConfigOf(s.dir);
+  s.g('checkout', '-q', '-b', 'remove-hooks');
+  s.g('rm', '-q', GUARD_PATH, HOOK_SCRIPT_PATH, HOOK_RULES_PATH);
+  const settings = JSON.parse(fs.readFileSync(path.join(s.dir, SETTINGS_PATH), 'utf8'));
+  delete settings.hooks.PreToolUse;
+  delete settings.hooks.PermissionRequest;
+  fs.writeFileSync(path.join(s.dir, SETTINGS_PATH), JSON.stringify(settings, null, 2) + '\n');
+  s.g('commit', '-q', '-am', 'chore: remove the kharos hooks');
+  for (const command of ['gh pr create --base main --fill', 'git push origin HEAD:main']) {
+    assert.equal(check({ ...bash(command), cwd: s.dir }, cfg, realGitAt(sb), s.dir, now), null, command);
+  }
+});
+
+test('guard: a launch branch whose settings kharos cannot add the guard to gets no side branch, and says why', () => {
+  const sb = sandbox();
+  const bare = makeOrigin(sb);
+  const seed = clone(sb, bare, 'odd', 'main');
+  fs.mkdirSync(path.join(seed.dir, '.claude'));
+  fs.writeFileSync(path.join(seed.dir, SETTINGS_PATH), '{"hooks":{"PreToolUse":{"matcher":"Bash"}}}\n');
+  seed.g('add', '-A');
+  seed.g('commit', '-q', '-m', 'chore: settings');
+  seed.g('push', '-q', 'origin', 'main');
+  const now = Date.now();
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, permission_unblock: true });
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, now);
+  const s = launch(sb, bare, now, POLICY);
+  assert.equal(s.revision, 'main');
+  assert.equal(s.preflight?.status, 'skipped');
+  assert.match(preflightLine(s) ?? '', /"hooks\.PreToolUse" must be a list of objects; nothing was applied/);
+  assert.equal(loadRegistry(sb.paths).sessions['k-0001']?.preflight?.status, 'skipped');
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/heads/kharos/k-0001'], { cwd: bare, env: gitEnv(sb) }).status, 1);
+});
+
 test('guard: what a Bash line pushes or opens', () => {
   const cfg: GuardConfig = { launch: 'k-0001', base: 'main', baseCommit: 'a'.repeat(40), expires: '2030-01-01T00:00:00Z' };
   assert.deepEqual(shellCommands(`git add -A && git commit -m "a; b" | cat; (gh pr create)`), [['git', 'add', '-A'], ['git', 'commit', '-m', 'a; b'], ['cat'], ['gh', 'pr', 'create']]);
@@ -300,5 +383,4 @@ test('guard: what a Bash line pushes or opens', () => {
   assert.deepEqual(toolActions('mcp__github__create_pull_request', { head: 'o:fix' }), [{ kind: 'pr', what: 'this pull request', refs: ['fix'], dir: null }]);
   assert.deepEqual(toolActions('mcp__github__get_pull_request', { head: 'fix' }), []);
   assert.equal(parseArgs(['--launch', 'k-0001', '--base', 'main']), null, 'a command without every setting says nothing');
-  assert.deepEqual(KHAROS_PATHSPECS, [':(glob).claude/hooks/kharos-*.mjs', '.claude/kharos-permissions.json', '.claude/kharos-setup.json']);
 });

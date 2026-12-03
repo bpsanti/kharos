@@ -297,6 +297,7 @@ test('launch: what stops the in-session setup is said, and the launch goes on wi
     [fakeForge({ ...FILES, '.kharos/environment.json': '{"setup_script":"gone.sh"}' }), NO_POLICY, /declares gone\.sh, which is not there/],
     [fakeForge({ ...FILES, '.claude/settings.json': '{ broken' }), NO_POLICY, /\.claude\/settings\.json is not valid JSON/],
     [fakeForge({ ...FILES, '.claude/settings.json': '{"hooks":{"SessionStart":"x"}}' }), NO_POLICY, /"hooks\.SessionStart" must be a list/],
+    [fakeForge({ ...FILES, '.claude/settings.json': '{"hooks":{"PreToolUse":{"matcher":"Bash"}}}' }), NO_POLICY, /"hooks\.PreToolUse" must be a list of objects/],
     [fakeForge(FILES, { failRead: 'HTTP 502' }), NO_POLICY, /could not be read with gh \(HTTP 502\)/],
     [fakeForge(FILES, { failCreate: 'HTTP 403' }), NO_POLICY, /could not be created \(HTTP 403\).*without the in-session setup/],
     [fakeForge(FILES), { ...POLICY, managedHooksOnly: true } as ManagedPolicy, /allowManagedHooksOnly/],

@@ -18,7 +18,7 @@ import { DECLARATION_PATH, readNeeds, type Needs } from './declaration.ts';
 import { draftedInTheWay, loadLocal, localLabel, type LocalState } from './local-env.ts';
 import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
 import { carriesHook, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, hookState, launchExpiry, parseRulesText, planHook, rulesActive, stampRules, type FileChange, type HookFiles } from './permission-hook.ts';
-import { planGuard } from './guard.ts';
+import { assertGuardable, planGuard } from './guard.ts';
 import { SETTINGS_PATH, SettingsError } from './settings.ts';
 import { readRemoteHookFiles, type RemoteHookFiles } from './permissions.ts';
 import { applicable, buildPreflight, confirmedPrefixes, hookFilesOf, readHistory, selectFiles, snapshotAsk } from './preflight.ts';
@@ -366,6 +366,7 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   let rulesText: string;
   let mirrored: string[] = [];
   try {
+    assertGuardable(baseFiles.settings);
     const plan = planHook(baseFiles, { allow: suggested.allow, prefix: suggested.prefix, confirmed, unblock }, policy);
     changes = plan.changes;
     rulesText = plan.rules;
@@ -430,6 +431,7 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   const own: TreeFile[] = use ? [{ path: DECLARATION_PATH, content: use.env.declaration }, ...(kept?.text !== undefined ? [{ path, content: kept.text, mode: kept.executable ? ('100755' as const) : ('100644' as const) }] : [])] : [];
   try {
     const settings = written.find((f) => f.path === SETTINGS_PATH)?.content ?? files.get(SETTINGS_PATH) ?? null;
+    assertGuardable(settings);
     const hook = planSetupHook(settings, spec).flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }]));
     return { spec, base, files: [...hook, ...own], ...(use ? { local: { saved_at: use.env.saved_at, ...(use.env.reviewed_at ? { reviewed_at: use.env.reviewed_at } : {}), script_changed: use.env.script?.from === 'repository' && sha256(script) !== use.env.script.sha256 } } : {}) };
   } catch (err) {

@@ -61,6 +61,11 @@ function withGuardEntry(settings: Record<string, unknown>, spec: GuardSpec): Rec
   return { ...settings, hooks: { ...(rec(settings.hooks) ?? {}), PreToolUse: [...preEntries(settings).filter((e) => !mine(e)), entry] } };
 }
 
+/** Throws SettingsError when kharos could not add the guard's entry to these settings. */
+export function assertGuardable(settings: string | null): void {
+  preEntries(parseSettings(settings));
+}
+
 /** The files the guard adds. `settings` is the file as the launch leaves it so far; throws SettingsError when kharos cannot edit it. */
 export function planGuard(settings: string | null, spec: GuardSpec): FileChange[] {
   return [

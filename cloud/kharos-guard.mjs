@@ -226,7 +226,7 @@ export function toolActions(tool, input) {
 }
 
 /**
- * The commits a ref carries that change kharos's files, newest first: those it has beyond the commit the
+ * The commits a ref carries that add or change kharos's files, newest first (one that only removes them carries none): those it has beyond the commit the
  * launch started from and beyond the launch branch as this clone knows it. `side` marks kharos's own commit
  * for this launch. A ref git cannot resolve carries nothing it can tell.
  * @param {Git} git
@@ -239,7 +239,7 @@ export function kharosCommits(git, ref, cfg) {
   const tip = candidates.map((c) => git(['rev-parse', '--verify', '-q', `${c}^{commit}`])).find((r) => r.status === 0)?.stdout.trim();
   if (!tip) return [];
   const not = [cfg.baseCommit, `refs/remotes/origin/${cfg.base}`].filter((r) => git(['rev-parse', '--verify', '-q', `${r}^{commit}`]).status === 0);
-  const log = git(['log', '--format=%H%x09%s', tip, ...(not.length ? ['--not', ...not] : []), '--', ...KHAROS_PATHSPECS]);
+  const log = git(['log', '--no-renames', '--diff-filter=d', '--format=%H%x09%s', tip, ...(not.length ? ['--not', ...not] : []), '--', ...KHAROS_PATHSPECS]);
   if (log.status !== 0) return [];
   return log.stdout
     .split('\n')

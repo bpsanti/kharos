@@ -281,7 +281,8 @@ The session is asked to take the commit out before it opens a pull request; thre
 2. The guard refuses what would carry the commit where it can be merged.
    `.claude/hooks/kharos-guard.mjs`, a copy of [`cloud/kharos-guard.mjs`](../cloud/kharos-guard.mjs), runs as a `PreToolUse` hook of Bash and of the GitHub connector tools that create a pull request, only in cloud sessions, with the launch's id, branch, commit and expiry in its command.
    Before `gh pr create`, `gh api` posting to a repository's pulls, `hub pull-request`, or such a connector tool, it looks at the head of the pull request in the session's clone, and before a `git push` into the launch branch, at what the push sends.
-   When that carries a commit that changes a kharos hook script or rules file beyond the commit the launch started from and the launch branch as the clone knows it, it refuses the call, with the two commands that take the commit out.
+   When that carries a commit that adds or changes a kharos hook script or rules file beyond the commit the launch started from and the launch branch as the clone knows it, it refuses the call, with the two commands that take the commit out.
+   A commit that only removes those files goes through, since removing them is how a branch that carries them by mistake is cleaned up.
    A push of any other branch goes through: the session is asked to push its work in progress every 30 minutes, so an idle machine that is reclaimed loses nothing, and its branch carries the commit until the end, since taking the commit out takes the hook scripts out of the working tree and the hooks stop answering.
    It reads the command text, so a pull request opened another way (a `curl` to the API, say) or a head the clone does not have goes through, and so does a pull request a person opens on github.com from a branch the session pushed: the expiry covers those.
    Past the launch's expiry the guard says nothing.
