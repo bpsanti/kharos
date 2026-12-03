@@ -79,7 +79,8 @@ Not tested yet:
 ## Unblock all
 
 `/kharos:permissions` (in a shell, `kharos permissions unblock-all show`) frees every prompt kharos can free for this Claude account, in one step.
-It lists, once, everything it frees and where each part stands, with one token for that exact change, and changes nothing until the person confirms all of it.
+It asks one question, on one screen, whose answers say in plain words what each one does, with one token for that exact change in the command its answer runs, and changes nothing until the person picks it ([the permission question](setup.md#the-permission-question)).
+"See the details first" shows everything it frees and where each part stands, then asks again.
 `kharos permissions unblock-all on --expect <token>` then turns the parts on, in this order:
 
 1. The [unblock preset](#the-unblock-preset), confirmed for the organization's managed settings as they are now (their fingerprint).
@@ -94,9 +95,9 @@ When a part fails, the parts after it are not touched, and the error says which 
 `/kharos:permissions off` (`kharos permissions unblock-all show off`, then `off --expect <token>`) takes back what `on` turned on: it forgets the confirmation, puts `permission_hook`, `preflight_auto` and `permission_unblock` back as they were before, and sets the account's mode back to what it had.
 A part that was on before `on`, such as an account already in auto mode, is left as it is.
 `/kharos:permissions state` shows where it stands, and `/kharos:doctor` shows one `unblock all` line: on, partly on with what is missing, or off.
-`/kharos:setup` offers it as the `unblock-all` permission mode, first and labeled recommended whenever it has something to change of its own, with the same list and token; the label changes only the order, and nothing is turned on until you pick it with that token.
-When it would change nothing without the statement below, setup does not offer it, and offers as-is and the option with the statement.
-`show` also prints the confirmation as `/kharos:permissions` asks it: the text above paged over questions before the yes, and each option's preview holding only what it does, costs, leaves out and confirms ([recommended answers](setup.md#recommended-answers)).
+`/kharos:setup` offers it as the `unblock-all` permission mode, first and labeled recommended whenever it has something to change of its own, with the same question and token; the label changes only the order, and nothing is turned on until you pick it with that token.
+When it would change nothing without the statement below, and the plan does not settle that statement, it is not offered, and the question offers "Keep prompts" and the answer with the statement.
+`show` prints the question as `/kharos:permissions` asks it, then the details that "See the details first" shows, then the command with the token of each change.
 
 ### No copy of the organization's settings
 
@@ -109,6 +110,10 @@ If a copy appears later, even an empty one, the fingerprint changes: kharos stop
 If that copy is removed later, the statement does not come back: the preset stays off until you confirm again, with or without the statement.
 `unblock-all off` forgets the statement with the confirmation, and `/kharos:doctor` shows in its `managed policy` line whether there is a copy, no copy, or none by your statement.
 Make the statement only when you know it is true: kharos cannot check it, and if the account does have organization settings, their rules are not known here.
+
+On a Pro or Max plan, as `claude auth status` names it, the plan settles the statement: Claude Code's server-managed settings exist only on Team and Enterprise plans.
+So there, with no copy, the question offers unblock all with the statement as its first and recommended answer, says it as a fact about the plan ("no company manages this account, which matches its Max plan"), and its details are those of that change; the command, the token and what kharos records are the same as for the statement anywhere else.
+On a Team or Enterprise plan, on Ultra until it is known to be a plan of one person, and when the plan cannot be read, the statement stays an answer of its own, "No organization settings", after the others and never recommended, and the details give the check to make first.
 
 ## The permission hook
 

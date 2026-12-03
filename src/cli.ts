@@ -3,7 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { readAuthStatus } from './account.ts';
+import { accountPlan, readAuthStatus } from './account.ts';
 import { action } from './actions.ts';
 import { appendLine, StateError } from './fsutil.ts';
 import * as cmd from './commands.ts';
@@ -509,7 +509,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           const statement = args.flags['no-org-settings'] === true;
           if (statement && what !== 'on') throw new cmd.CommandError('--no-org-settings goes only with on: it is a statement made when unblock all is turned on');
           const policy = withNoOrgSettings(readAccountPolicy(paths, env), statement);
-          if (what === 'show' && (target === undefined || target === 'on' || target === 'off')) out(showUnblockAll(paths, env, target ?? 'on', policy));
+          if (what === 'show' && (target === undefined || target === 'on' || target === 'off')) {
+            // The plan settles the statement of no organization settings on a plan of one person; only turning it on asks it.
+            const on = target !== 'off';
+            out(showUnblockAll(paths, env, on ? 'on' : 'off', policy, on ? accountPlan(readAuthStatus(env)) : null));
+          }
           else if ((what === 'on' || what === 'off') && target === undefined) out(applyUnblockAll(paths, env, what, flag(args, 'expect'), now, policy));
           else throw new cmd.CommandError('permissions unblock-all takes show [on|off], or on or off with --expect <token> (on also with --no-org-settings, when show offered it)');
         } else if (sub === 'preflight') {

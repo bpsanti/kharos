@@ -10,6 +10,16 @@
 - A `.kharos/environment.json` on the launch branch wins over the saved one, and `/kharos:doctor` offers to delete a saved one it outranks. When the repository's script a saved environment names changes, the launch and `/kharos:doctor` say so and offer `kharos env review <owner/repo> --revision <branch>`.
 - Sharing with the team is a step of its own: `kharos env share <owner/repo>` shows the files and, on your yes, opens the pull request from a new branch `kharos/environment-<id>`, as setup did before. `kharos env` lists the saved environments, `kharos env show` prints one, and `kharos env delete` deletes it.
 - Profiles with the in-session setup on, and repositories whose declaration is merged, work as before.
+- The permission question of `/kharos:setup` and `/kharos:permissions` is one question on one screen, drawn as a list with no previews and no pages: "Unblock all" (recommended), "Keep prompts" and "See the details first".
+  Each answer says what it does in plain words, all at once: cloud sessions never stop at a permission prompt, every Claude Code session of this account on this computer starts in auto mode, not only kharos launches, how many of the organization's ask rules it answers and deny rules stay, what it leaves out here and why, and the undo.
+  The pick answers it, with no tabs and no Submit step, and it fits a terminal of 100 by 30.
+  The whole text is shown only when you pick "See the details first", which answers nothing and asks again; the token of each change is unchanged, in the command its answer runs.
+  `/kharos:permissions off` asks "Turn unblock all off for this Claude account?" the same way.
+- On a Pro or Max plan with no copy of the organization's settings, "Unblock all" now frees the cloud sessions too: it makes the statement that the account has no organization settings, which the plan settles, since only Team and Enterprise plans have them, and says so ("no company manages this account, which matches its Max plan").
+  Before, the recommended answer there only turned auto mode on, and the statement was the last option.
+  On Team, Enterprise, Ultra, or a plan kharos cannot read, the statement stays an answer of its own, "No organization settings", after the others and never recommended.
+- When unblock all has nothing left to turn on for the account, or the organization rules all of it out, setup no longer asks the permission question with a single answer: the profile records which one holds.
+  The open sessions question is no longer asked in the same call as the permission question; it comes right after it.
 
 ## 0.5.0
 

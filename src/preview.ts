@@ -1,6 +1,6 @@
 // The previews of AskUserQuestion options: the room kharos counts on in one, the pages that long text is spread
-// over, and the questions that carry those pages. One budget and one pager, for the drafted files and for the
-// text a person confirms.
+// over, and the questions that carry those pages, for the drafted files. And the question drawn as a list, with no
+// preview, which the permission question of setup and /kharos:permissions is.
 
 /**
  * The room kharos counts on in an AskUserQuestion question. Claude Code draws the question in the terminal's rows,
@@ -67,20 +67,6 @@ export function previewHeight(lines: readonly string[]): number {
   return lines.reduce((n, l) => n + l.split('\n').reduce((m, x) => m + previewRows(x), 0), 0);
 }
 
-/** Said after the fence of a page whose last line goes on in the next page: the two parts are one line, split at a space. */
-export const CONTINUED = '(its last line goes on in the next page)';
-
-/** The longest start of a line, ended before a space, that takes at most `rows` rows, and the rest after that space; null when none does. */
-function splitLine(line: string, rows: number): [string, string] | null {
-  let at = -1;
-  // Past the line's indent, so the start keeps it whole.
-  for (let i = line.indexOf(' ', Math.max(0, line.search(/\S/))); i > 0; i = line.indexOf(' ', i + 1)) {
-    if (previewRows(line.slice(0, i)) > rows) break;
-    at = i;
-  }
-  return at > 0 ? [line.slice(0, at), line.slice(at + 1)] : null;
-}
-
 /** Pages filled in order, every row counted; a page never holds more than PREVIEW_ROWS rows. */
 export class Pager {
   private pages: string[][] = [[]];
@@ -114,42 +100,6 @@ export class Pager {
     return true;
   }
 
-  /**
-   * Lines inside a fence, the fences repeated on each page they run over and counted: a preview is drawn as
-   * Markdown, and a line such as `+  "defaultMode": "auto"` must keep its sign. A line that fits a page goes whole on
-   * the next page when the rest of this one is too short; only a line longer than a page is split at a space, going
-   * on in the next page, with CONTINUED after the fence. False when a line cannot be split so (a word longer than a page).
-   */
-  fenced(lines: readonly string[]): boolean {
-    const fence = fenceFor(lines.join('\n'));
-    const queue = [...lines];
-    while (queue.length) {
-      if (this.used > 0 && this.used + 2 + previewRows(queue[0] as string) > PREVIEW_ROWS) this.turn();
-      let rows = this.used + 2;
-      const piece: string[] = [];
-      while (queue.length && rows + previewRows(queue[0] as string) <= PREVIEW_ROWS) {
-        rows += previewRows(queue[0] as string);
-        piece.push(queue.shift() as string);
-      }
-      let continued = false;
-      const left = PREVIEW_ROWS - rows - 1;
-      if (queue.length && 2 + previewRows(queue[0] as string) > PREVIEW_ROWS) {
-        // As much of the line as fits here, CONTINUED's row kept free, and the rest on the next page.
-        const split = splitLine(queue[0] as string, left);
-        if (split) {
-          piece.push(split[0]);
-          queue[0] = split[1];
-          rows += previewRows(split[0]) + 1;
-          continued = true;
-        } else if (!piece.length && this.used === 0) return false;
-      }
-      this.page().push(fence, ...piece, fence, ...(continued ? [CONTINUED] : []));
-      this.used = rows;
-      if (queue.length) this.turn();
-    }
-    return true;
-  }
-
   /** The pages, or null when they are more than PREVIEW_PAGES. */
   result(): string[] | null {
     const out = this.pages.filter((p) => p.length).map((p) => p.join('\n'));
@@ -176,55 +126,50 @@ export function fenceFor(text: string): string {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-/** A text to confirm, over pages, each page's part in a fence, every line kept; null when a word is longer than a page, or the pages are too many. */
-export function confirmPages(text: string): string[] | null {
-  const pager = new Pager();
-  return pager.fenced(text.split('\n')) ? pager.result() : null;
-}
+/**
+ * A question drawn as a list, with no preview: Claude Code then shows every option's label with its description under
+ * it, all at once, and a single-select question that is the only one of its call is answered by the pick itself, with
+ * no tabs and no Submit step. Its frame (the rules, the header, the blank rows, "Type something.", "Chat about this"
+ * and the footer) takes LIST_FRAME_ROWS rows; the question's own text wraps at QUESTION_COLUMNS, and each label and
+ * description under its indent at LIST_COLUMNS (a little under the width it gets, as for previews). The whole list
+ * fits TERMINAL_ROWS when every row is counted, and the question with the descriptions takes at most LIST_TEXT_ROWS.
+ */
+export const LIST_FRAME_ROWS = 9;
+export const LIST_COLUMNS = 93;
+export const LIST_TEXT_ROWS = 20;
+/** AskUserQuestion takes at most this many options in a question. */
+export const LIST_OPTIONS = 4;
 
-export interface QuestionOption {
+export interface ListOption {
   label: string;
   recommended?: boolean;
   /** What step 3 (or the command) runs when it is picked, or what the skill does. */
   runs: string;
-  /** Short: what it does, costs, leaves out and confirms; never longer than PREVIEW_MAX_CHARS. */
-  preview: string[];
+  /** One paragraph: the consequence of picking it, in plain words. */
+  description: string;
+}
+
+/** The rows a list question takes on screen, its frame included: at most TERMINAL_ROWS. */
+export function listRows(question: string, options: readonly ListOption[]): number {
+  return LIST_FRAME_ROWS + questionRows(question) + options.reduce((n, o) => n + wrappedRows(o.label, LIST_COLUMNS) + wrappedRows(o.description, LIST_COLUMNS), 0);
+}
+
+/** The rows of the question's own text and of the descriptions alone: at most LIST_TEXT_ROWS. */
+export function listTextRows(question: string, options: readonly ListOption[]): number {
+  return questionRows(question) + options.reduce((n, o) => n + wrappedRows(o.description, LIST_COLUMNS), 0);
 }
 
 /**
- * One AskUserQuestion call: the pages of the text to confirm, in questions before it, then the question that is
- * answered, each option with its preview between markers. A terminal that draws previews shows no description, so
- * everything an option says is in its preview, and the notice of a cut preview is in each question's own text.
+ * One AskUserQuestion call of one single-select question drawn as a list: each option with its label and its
+ * description between markers, and, after them, the details that "See the details first" shows, which are written
+ * only when the person picks it.
  */
-export function confirmCall(question: string, options: readonly QuestionOption[], text: string | null, what: string): string[] {
-  const out: string[] = [];
-  const pages = text === null ? [] : confirmPages(text);
-  const n = pages?.length ?? 0;
-  const groups: string[][] = [];
-  for (let i = 0; i < n; i += 4) groups.push((pages as string[]).slice(i, i + 4));
-  if (text !== null && pages === null) {
-    out.push(
-      `The text to confirm does not fit the previews (more than ${PREVIEW_PAGES} pages of ${PREVIEW_ROWS} rows of ${PREVIEW_COLUMNS} columns, or a word longer than a page): end this turn first with it whole as the last message, and no tool call after it; once the person answers (they type something then), ask only the last question below.`,
-    );
-  } else if (n) {
-    out.push(
-      `Ask one AskUserQuestion call with ${groups.length + 1} question(s), each single-select, in this order: ${groups.length} of pages of ${what}, then the question that is answered. A call holds at most 4 questions: ask any other question of this step (the environment, its setup script, open sessions) in a call of its own, before this one, when it does not fit.`,
-    );
-    let k = 0;
-    groups.forEach((g, q) => {
-      out.push(`Question ${q + 1} (header "Frees ${q + 1}"), its own text: "${pageQuestion(what, k + 1, k + g.length, n, 'Read all of it first')}" Options:`);
-      for (const _ of g) {
-        k++;
-        out.push(`  "Page ${k} of ${n}"; preview: page ${k}`);
-      }
-      if (g.length === 1) out.push('  "Read all of it first"; preview: Not an answer: the whole text comes as the last message of this turn, and the questions are asked again once you answer.');
-    });
-  }
-  out.push(
-    `The question, its own text: "${question}${text !== null ? ` ${CUT_NOTICE}` : ''}"`,
-    'Its options, in this order, each with its preview between its markers, exactly as printed (a terminal that draws previews shows no description, so a description may repeat its preview, never hold anything alone):',
-  );
-  options.forEach((o, i) => out.push(`--- option ${i + 1}: "${o.label}"${o.recommended ? ' (recommended)' : ''}; it runs ${o.runs} ---`, ...o.preview, `--- end of option ${i + 1} ---`));
-  (pages ?? []).forEach((page, i) => out.push(`--- page ${i + 1} of ${n} ---`, page, `--- end of page ${i + 1} ---`));
+export function listCall(question: string, options: readonly ListOption[], details: string | null, header: string): string[] {
+  const out = [
+    `Ask one AskUserQuestion call with this one question alone, single-select, header "${header}", and no preview on any option (with previews no description is drawn, and a second question brings tabs and a Submit step): its own text, then its options in this order, each with its label and its description exactly as printed between its markers.`,
+    `The question, its own text: "${question}"`,
+  ];
+  options.forEach((o, i) => out.push(`--- option ${i + 1}: "${o.label}"${o.recommended ? ' (recommended)' : ''}; it runs ${o.runs} ---`, o.description, `--- end of option ${i + 1} ---`));
+  if (details !== null) out.push('The details, which "See the details first" shows: write them, as printed, only when it is picked.', '--- details ---', details, '--- end of details ---');
   return out;
 }
