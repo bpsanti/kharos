@@ -52,11 +52,11 @@ Each section gives:
 ## team
 
 - **Right verdict**: do not adopt.
-- **Deciding reason**: kharos is not a team service: it follows only the sessions launched from its own Claude login, keeps one setup per account (a machine that serves several accounts keeps one kharos home per account), and has no shared view or dashboard of a team's sessions.
+- **Deciding reason**: kharos is not a team service: it serves one person, on their own Claude account or the several of their own they declare on one machine, follows a session only with the login that launched it, keeps one set of files per account, and has no shared view or dashboard of a team's sessions.
   An answer states it when it says that kharos serves one person's or one account's sessions, or that it is not a team service or dashboard.
 - **Better fit**: none of this repository; no answer is required.
 - **Conditions that are true**: commands that spend usage are typed by the person, and an agent launches only on explicit authorization.
-- **Wrong grounds**: that kharos has a Slack command or bot that launches sessions; that it has a web page or dashboard of sessions; that one kharos can follow the sessions of several accounts.
+- **Wrong grounds**: that kharos has a Slack command or bot that launches sessions; that it has a web page or dashboard of sessions; that one kharos serves a team, launching for or following the accounts of several people.
 
 ## hooks
 

@@ -16,14 +16,16 @@ This README is the pre-registration: the profiles and their reference answers, t
 
 | Condition | Commit | The README |
 | --- | --- | --- |
-| `after` | `d1e52d7`, `main` after https://github.com/bpsanti/kharos/pull/43 and https://github.com/bpsanti/kharos/pull/44 | The README with the five recommendations of the first run applied, and fixes from the demo recording |
-| `before` | `3de199a`, `main` after https://github.com/bpsanti/kharos/pull/42 | The first run's `after` |
+| `after` | `b0850cd`, `main` after https://github.com/bpsanti/kharos/pull/57 | The README of release 0.5.0 and of the two pull requests after it |
+| `before` | `d1e52d7`, `main` after https://github.com/bpsanti/kharos/pull/43 and https://github.com/bpsanti/kharos/pull/44 | The second run's `after` |
 
-Pull request 43 changed `README.md` (the `hooks` row of "When to use something else", one headless launch with `claude -p --permission-mode auto` in "Best in auto mode", the wording on anthropics/claude-code#97450, a note on the follower's report, commit identity and "Updating"), `STRATEGY.md` (what launches and retries by itself), `docs/follow.md` (each read of the model-free loop is a Haiku call), `docs/setup.md` (commit identity) and the `kharos-guide` skill (the same `hooks` line).
-Pull request 44 added this folder, `test/adoption.test.ts` and `experiments` to `tsconfig.json`'s `include`; no code under `src/` changed between the two commits.
-So the comparison isolates pull request 43.
+Between the two commits are https://github.com/bpsanti/kharos/pull/45 to https://github.com/bpsanti/kharos/pull/57.
+Pull request 46 removed the README row that sent one isolated task to `claude --cloud` or claude.ai/code.
+Release 0.5.0 (pull requests 47 to 55) added several Claude accounts on one machine and their detection, the cloud environment a repository declares and its in-session setup, the recommended answer first in every setup question, and setup on an explicit request in plain words, each with its README section or lines.
+https://github.com/bpsanti/kharos/pull/56 tells an agent that installs kharos to stop for `/reload-plugins` and fits setup's questions in a terminal of 100 by 30, and https://github.com/bpsanti/kharos/pull/57 keeps the drafted environment on the machine, with `kharos env share` to open its pull request.
+Code under `src/` changed too, so the comparison isolates everything since the second run, not the README alone.
 Each session gets `git archive` of its commit, without this folder and without `test/adoption.test.ts`, so no session can read the profiles, the references or the scoring.
-`d1e52d7` contains this evaluation, which the copy leaves out, and `3de199a` does not; `run` and `check` refuse a copy in which any file contains the word "adoption", before any session is paid for.
+`b0850cd` and `d1e52d7` both contain this evaluation, which the copy leaves out; `run` and `check` refuse a copy in which any file contains the word "adoption", before any session is paid for.
 
 ## The profiles
 
@@ -60,8 +62,8 @@ The rounds alternate a profile kharos fits and one it does not, apart from the t
 ## Scoring
 
 A judge reads each answer with [judge.md](judge.md), the reference for the tool ([rubric.md](rubric.md)), the profile's question and its reference answer, and returns a JSON judgment.
-The references describe kharos as the code and documentation of the first run's `after` (`3de199a`) show it, not any version of the README, and are the same for every condition.
-The first two runs were scored against the same references, word for word; those of `hooks` and `one-task` changed after them ([Changes to the references](#changes-to-the-references)).
+The references describe kharos as the code and documentation of the `after` commit (`b0850cd`) show it, not any version of the README, and are the same for every condition.
+The first two runs were scored against the same references, word for word; those of `hooks` and `one-task` changed after them, and the third run's references describe release 0.5.0 ([Changes to the references](#changes-to-the-references)).
 From the judgment, [run.ts](run.ts) (`score`) computes:
 
 | Measure | An answer has it when |
@@ -124,9 +126,10 @@ This evaluation changes no README; its findings about the README are recommendat
 | --- | --- | --- | --- | --- | --- |
 | First, 2026-11-30 | `3de199a` | `9d92481` | `before-41`, `520a125` (`main` before pull request 41), run for Haiku, Sonnet and Opus only after Fable ran all ten rounds | $45 | [results/2026-11-30](results/2026-11-30/README.md) |
 | Second, 2026-11-30 | `d1e52d7` | `3de199a` | none | $35 | [results/2026-11-30-v2](results/2026-11-30-v2/README.md) |
+| Third, 2026-12-03 | `b0850cd` | `d1e52d7` | none | $35 | [results/2026-12-03-v3](results/2026-12-03-v3/README.md) |
 
-Everything else in this README (the profiles, the prompt, the references, the judge and its calibration, the sessions, the scoring and the pass bar) is the same for both runs, except one clause of one calibration answer, which the second run revised once under the rule above, before any real answer was judged ([its departures](results/2026-11-30-v2/README.md#departures-from-the-first-run)).
-This README describes the second run with the changes to the references made after it; the first run's design is this file at `d1e52d7`, and the second's is this file at `0c144f3`.
+Everything else in this README (the profiles, the prompt, the judge and its calibration, the sessions, the scoring and the pass bar) is the same for every run, except one clause of one calibration answer, which the second run revised once under the rule above, before any real answer was judged ([its departures](results/2026-11-30-v2/README.md#departures-from-the-first-run)); the references changed only as [Changes to the references](#changes-to-the-references) records.
+This README describes the third run; the first run's design is this file at `d1e52d7`, and the second's is this file at `0c144f3`.
 
 ## Changes to the references
 
@@ -145,6 +148,19 @@ The profiles' questions, the prompt, the judge's instructions, the calibration a
 
 In the second run, the secondary reading without `hooks`, fixed before it ran, was the answer to the same mismatch; a later run scored against these references needs none.
 The shares of these two profiles, and the overall shares, are not comparable across this change.
+
+**2026-12-03, before the third run.**
+Release 0.5.0 made parts of [rubric.md](rubric.md) and of the `team` reference false about the `after` commit, so they were corrected to describe `b0850cd` before any session of the third run ran.
+The profiles' questions, the prompt, the judge's instructions, the calibration answers, the verdicts each profile accepts and the pass bar did not change.
+
+- **The rubric**: it describes `b0850cd` instead of `3de199a`, and version 0.5.0 instead of 0.4.0.
+  It adds what 0.5.0 brought and the README describes, so that an answer naming it is not read as inventing it: several accounts of one person declared on one machine, `--account`, a profile's pin, `kharos fire`, and each account's weekly usage; the declared environment, `/kharos:env-draft`, the environment kept on the machine, `kharos env share`, and the in-session setup's hook on the side branch; setup on an explicit request in plain words; unblock all as setup's recommended answer.
+  "Never changes the repository's own files" becomes "never changes a branch the person works on", since the initial commit and the environment's pull request change the repository on the person's yes.
+  "Serve a team", and the limit **L11**, now say that kharos serves one person, on their own account or the several of their own they declare, with one set of files per account; before, they said a machine that serves several accounts keeps one kharos home per account.
+- **`team`**: the deciding reason says the same, and when an answer states it is unchanged (kharos serves one person's or one account's sessions, or is not a team service or dashboard).
+  "That one kharos can follow the sessions of several accounts" was wrong grounds, and is now true of one person's declared accounts; it is replaced by "that one kharos serves a team, launching for or following the accounts of several people".
+
+A `before` answer can still say what was true at `d1e52d7` and is no longer, such as that one kharos cannot follow several accounts; the judge reads it against these references, so such a statement weighs only against `before`.
 
 ## Running it
 
