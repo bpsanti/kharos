@@ -6,11 +6,13 @@ import { decide, readHookRules } from '../cloud/kharos-permission.mjs';
 import { main } from '../src/cli.ts';
 import { close, show } from '../src/commands.ts';
 import { parseConfig } from '../src/config.ts';
+import { launchTarget } from '../src/declared.ts';
 import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { ghForge, type Forge, type Gh, type GhResult, type RepoSnapshot } from '../src/forge.ts';
 import { preToolUse, postToolUse, type HookInput } from '../src/hook.ts';
 import { prepare } from '../src/launch.ts';
 import { parseManagedPolicy, type ManagedPolicy } from '../src/managed-policy.ts';
+import { resolvePaths } from '../src/paths.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, planHook, shippedScript, type HookChange } from '../src/permission-hook.ts';
 import { preflight } from '../src/permissions.ts';
 import { applicable, buildPreflight, commandLines, formatPreflight, promptRan, readHistory, selectFiles, simpleCommands, toCandidate, type HistoryPrompt, type PreflightReport } from '../src/preflight.ts';
@@ -708,17 +710,96 @@ test('wide rules: a declined rule stays for review, is never applied and is not 
   assert.match((await cli(sb, 'permissions', 'rules', '--repo', 'example/demo')).stdout, /declined {3}Bash\(find:\*\)/);
 });
 
-test('wide rules: with automatic preflight off nothing is asked, and only an interactive launch asks: never a headless one or one for firstmate', () => {
+test('wide rules: with automatic preflight off nothing is asked', () => {
   const { sb, forge } = wideSetup();
   writeConfig(sb, { permission_hook: true });
   const off = preflight(sb.paths, { instruction: '', forge, now: T0 }, sb.env);
   assert.doesNotMatch(off, /wide rules to confirm once/);
   assert.match(off, /review, never applied on its own: Bash\(npm test:\*\)/);
-  const skill = fs.readFileSync(path.join(import.meta.dirname, '..', 'skills', 'run', 'SKILL.md'), 'utf8');
-  assert.match(skill, /only when this Claude Code is interactive and the request has no `--output firstmate`; in a headless run \(`claude -p`\), with `--output firstmate`, or when AskUserQuestion is not available, ask nothing, run neither command/);
-  // The skill pre-approves only the decline: a confirmation goes through Claude Code's own prompt too.
-  assert.match(skill, /permissions rules decline:\*\)/);
-  assert.doesNotMatch(skill, /permissions rules confirm:\*\)/);
+});
+
+/** The Bash rules of a skill's allowed-tools, as Claude Code reads them: `Bash(<prefix>:*)` matches a command that starts with the prefix and a space, `Bash(<command>)` only that command. */
+function skillBashRules(skill: string): { prefix: string | null; exact: string | null }[] {
+  const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
+  const line = front.split('\n').find((l) => l.startsWith('allowed-tools:'));
+  assert.ok(line, 'the skill declares allowed-tools');
+  const entries: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of line.slice('allowed-tools:'.length)) {
+    if (ch === ',' && depth === 0) {
+      entries.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    cur += ch;
+  }
+  entries.push(cur.trim());
+  return entries
+    .filter((e) => e.startsWith('Bash(') && e.endsWith(')'))
+    .map((e) => e.slice('Bash('.length, -1))
+    .map((body) => (body.endsWith(':*') ? { prefix: body.slice(0, -2), exact: null } : { prefix: null, exact: body }));
+}
+
+function preApproved(rules: ReturnType<typeof skillBashRules>, command: string): boolean {
+  return rules.some((r) => (r.prefix !== null ? command === r.prefix || command.startsWith(`${r.prefix} `) : command === r.exact));
+}
+
+test('wide rules: /kharos:run pre-approves the decline the preflight prints, never the confirm', () => {
+  const { ask } = wideSetup();
+  const out = ask();
+  const run = (decision: 'confirm' | 'decline') => {
+    const line = out.split('\n').find((l) => l.includes(`-> ${decision}: kharos permissions rules ${decision} 'Bash(find:*)'`));
+    assert.ok(line, out);
+    return line.slice(line.indexOf('kharos ')).replace(/^kharos /, '/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" ');
+  };
+  for (const name of ['run', 'dispatch']) {
+    const rules = skillBashRules(fs.readFileSync(path.join(import.meta.dirname, '..', 'skills', name, 'SKILL.md'), 'utf8'));
+    assert.equal(preApproved(rules, run('decline')), true, `${name}: the decline runs without a prompt`);
+    assert.equal(preApproved(rules, run('confirm')), false, `${name}: a confirmation also goes through Claude Code's own prompt`);
+  }
+});
+
+test('wide rules: for a launch on a pinned account, the printed confirm records the answer where that account\'s launches read it', async () => {
+  const sb = sandbox();
+  const env: NodeJS.ProcessEnv = { ...sb.env };
+  delete env.KHAROS_HOME;
+  const [mainDir, workDir] = [path.join(sb.dir, '.claude'), path.join(sb.dir, '.claude-work')];
+  for (const dir of [mainDir, workDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'remote-settings.json'), JSON.stringify(POLICY_JSON));
+  }
+  const run = (...argv: string[]) => captured(() => main(argv, env, () => ''));
+  for (const [name, dir] of [['main', mainDir], ['work', workDir]] as const) assert.equal((await run('accounts', 'add', name, dir)).value, 0);
+  const inUse = { ...sb, env, paths: resolvePaths(env) };
+  const work = { ...sb, env: { ...env, CLAUDE_CONFIG_DIR: workDir }, paths: resolvePaths({ ...env, CLAUDE_CONFIG_DIR: workDir }) };
+  assert.notEqual(work.paths.ruleDecisions, inUse.paths.ruleDecisions);
+  writeConfig(inUse, { permission_hook: true, preflight_auto: true });
+  assert.match((await run('accounts', 'pin', 'work')).stdout, /pins account work/);
+  writeConfig(work, { permission_hook: true, preflight_auto: true });
+  fs.mkdirSync(work.paths.state, { recursive: true });
+  updateRegistry(work.paths, (reg) => {
+    reg.sessions['k-0090'] = { id: 'k-0090', repo: 'https://github.com/example/demo' } as never;
+  });
+  writeLog(work, 'k-0090', [{ command: 'npm test -- --watch=false', result: 'ok' }]);
+  const forge = fakeForge({ 'README.md': 'nothing to run' });
+  const target = launchTarget(inUse.paths, env, {});
+  assert.equal(target.paths.ruleDecisions, work.paths.ruleDecisions);
+  const ask = () => preflight(target.paths, { instruction: '', forge, now: T0, account: 'work' }, target.env);
+
+  const line = ask().split('\n').find((l) => l.includes("-> confirm: kharos permissions rules confirm 'Bash(npm test:*)'"));
+  assert.ok(line);
+  assert.match(line, / --repo example\/demo --account work --expect \w+$/);
+  // Run as printed, from the Claude Code in use, the way /kharos:run runs it.
+  const argv = line.slice(line.indexOf('kharos ') + 'kharos '.length).match(/'[^']*'|\S+/g)!.map((w) => w.replace(/^'(.*)'$/, '$1'));
+  const yes = await run(...argv);
+  assert.equal(yes.value, 0, yes.stderr);
+  assert.match(yes.stdout, /`kharos permissions rules revoke 'Bash\(npm test:\*\)' --repo example\/demo --account work` takes it back/);
+  assert.equal(fs.existsSync(inUse.paths.ruleDecisions), false, 'nothing lands on the account in use');
+  assert.match(ask(), /-> Bash\(npm test:\*\)\n {5}-> .*you confirmed it on \d{4}-\d\d-\d\d/);
+  assert.match((await run('permissions', 'rules', '--account', 'work')).stdout, /confirmed {2}Bash\(npm test:\*\)/);
 });
 
 test('wide rules: an unconfirmed rule from the lab table is still never applied, also after a decline', () => {

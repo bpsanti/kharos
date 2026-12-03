@@ -48,13 +48,18 @@ function shellQuote(s: string): string {
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The command that records an answer, as the preflight prints it. */
-export function answerCommand(decision: 'confirm' | 'decline', repo: string, rule: string): string {
-  return `kharos permissions rules ${decision} ${shellQuote(rule)} --repo ${repoSlug(repo)} --expect ${ruleToken(repo, rule)}`;
+/** ` --account <name>` when the answer belongs to a declared account other than the one in use, else nothing. */
+function onAccount(account: string | undefined): string {
+  return account === undefined ? '' : ` --account ${shellQuote(account)}`;
+}
+
+/** The command that records an answer, as the preflight prints it, on the account whose launches read it. */
+export function answerCommand(decision: 'confirm' | 'decline', repo: string, rule: string, account?: string): string {
+  return `kharos permissions rules ${decision} ${shellQuote(rule)} --repo ${repoSlug(repo)}${onAccount(account)} --expect ${ruleToken(repo, rule)}`;
 }
 
 /** Records the person's answer for a wide rule; the token must be the one the preflight printed for it. */
-export function answerRule(paths: Paths, repo: string, rule: string, decision: RuleDecision, expect: string | undefined, now: number): string {
+export function answerRule(paths: Paths, repo: string, rule: string, decision: RuleDecision, expect: string | undefined, now: number, account?: string): string {
   if (!expect) throw new CommandError(`--expect needs the token the permission preflight printed for ${rule}, so only the rule the person saw is answered`);
   if (expect !== ruleToken(repo, rule)) throw new CommandError(`the token ${expect} is not the one for ${rule} on ${repoSlug(repo)}: run the command the permission preflight printed, exactly`);
   const key = normalizeRepo(repo);
@@ -62,9 +67,10 @@ export function answerRule(paths: Paths, repo: string, rule: string, decision: R
     const book = loadBook(paths);
     writeJsonAtomic(paths.ruleDecisions, { ...book, [key]: { ...(book[key] ?? {}), [rule]: { decision, at: new Date(now).toISOString() } } });
   });
+  const revoke = `kharos permissions rules revoke ${shellQuote(rule)} --repo ${repoSlug(repo)}${onAccount(account)}`;
   return decision === 'confirmed'
-    ? `confirmed ${rule} for ${repoSlug(repo)}: automatic preflight applies it at each launch from now on, and it allows any command it covers in this repository's cloud sessions; \`kharos permissions rules revoke ${shellQuote(rule)} --repo ${repoSlug(repo)}\` takes it back`
-    : `declined ${rule} for ${repoSlug(repo)}: it stays listed for review, is never applied, and is not asked again; \`kharos permissions rules revoke ${shellQuote(rule)} --repo ${repoSlug(repo)}\` forgets the answer`;
+    ? `confirmed ${rule} for ${repoSlug(repo)}: automatic preflight applies it at each launch from now on, and it allows any command it covers in this repository's cloud sessions; \`${revoke}\` takes it back`
+    : `declined ${rule} for ${repoSlug(repo)}: it stays listed for review, is never applied, and is not asked again; \`${revoke}\` forgets the answer`;
 }
 
 /** Forgets the answer for a rule, so the next launch asks again; true when there was one. */

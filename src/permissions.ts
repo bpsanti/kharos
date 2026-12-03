@@ -63,6 +63,8 @@ export interface PreflightRequest {
   revision?: string;
   /** The launch instruction, if known: a program it names comes first. */
   instruction: string;
+  /** The declared account the launch goes to, when it is not the one in use. */
+  account?: string;
   forge?: Forge;
   now?: number;
 }
@@ -106,6 +108,7 @@ export function preflight(paths: Paths, req: PreflightRequest, env: NodeJS.Proce
   const auto = config.preflight_auto && config.permission_hook;
   const opts: FormatOptions = {
     auto,
+    ...(req.account !== undefined ? { account: req.account } : {}),
     after: auto
       ? [
           `automatic preflight is on: at launch kharos writes them to a side branch kharos/<id> of ${slug}, made from ${profile.revision}, and the session starts there; ${profile.revision} is not changed, and /kharos:close deletes the side branch.`,

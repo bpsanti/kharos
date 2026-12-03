@@ -666,6 +666,8 @@ export interface FormatOptions {
   after: string[];
   /** Automatic preflight is on, and the permission hook with it. */
   auto: boolean;
+  /** The declared account the launch goes to, when it is not the one in use: the answers belong to its state. */
+  account?: string;
 }
 
 export function formatPreflight(r: PreflightReport, o: FormatOptions): string {
@@ -700,7 +702,7 @@ export function formatPreflight(r: PreflightReport, o: FormatOptions): string {
     const repo = r.repo;
     lines.push(`wide rules to confirm once (${repoSlug(repo)}): each allows any command it covers in this repository's cloud sessions, with no person asked; your answer is remembered, and \`kharos permissions rules\` lists it`);
     asked.slice(0, MAX_ASKED).forEach((s, i) => {
-      lines.push(`  ${i + 1}. ${s.pattern}`, `     -> warning: ${s.refusal}`, `     -> confirm: ${answerCommand('confirm', repo, s.pattern)}`, `     -> decline: ${answerCommand('decline', repo, s.pattern)}`);
+      lines.push(`  ${i + 1}. ${s.pattern}`, `     -> warning: ${s.refusal}`, `     -> confirm: ${answerCommand('confirm', repo, s.pattern, o.account)}`, `     -> decline: ${answerCommand('decline', repo, s.pattern, o.account)}`);
     });
     if (asked.length > MAX_ASKED) lines.push(`  ${asked.length - MAX_ASKED} more wide rule(s) are asked at a later launch`);
   }
