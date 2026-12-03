@@ -1,0 +1,24 @@
+{
+  "name": "kharos-launch-video",
+  "private": true,
+  "description": "Editable source of the kharos launch video, built with Remotion.",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render KharosLaunch out/kharos-launch.mp4",
+    "still": "remotion still KharosLaunch",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.548",
+    "@remotion/fonts": "4.0.548",
+    "@remotion/media-utils": "4.0.548",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "typescript": "7.0.2"
+  }
+}
