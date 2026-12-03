@@ -16,7 +16,7 @@ import { accountEnv, claudeOn, configDirNote, type Account, type Declared } from
 import { assess, parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
 import { hooksBlocked, noCopyText, readManagedPolicy, staleMirror, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, loadConfirmation } from './org-confirmations.ts';
-import { BROAD_RISK, UNBLOCK_RISK, broadRules, hasHookEntry, hookState, HOOK_RULES_PATH, HOOK_SCRIPT_PATH } from './permission-hook.ts';
+import { BROAD_RISK, UNBLOCK_RISK, broadRules, hasHookEntry, hookState, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, ignoredPrefixes } from './permission-hook.ts';
 import { readRemoteFile, readRemoteHookFiles, readRemoteSettings, type RemoteHookFiles, type RemoteSettings } from './permissions.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { followerProblems, queueLines } from './commands.ts';
@@ -664,6 +664,11 @@ function checkHook(
   const stale = rules ? staleMirror(policy, rules.mirror) : null;
   if (stale) problems.push(stale);
   if (rules?.unblock) problems.push(`the unblock preset is on: ${UNBLOCK_RISK}`);
+  const ignored = rules ? ignoredPrefixes(rules) : [];
+  if (ignored.length) {
+    const who = st.script === 'current' ? 'the hook ignores them' : "the script this kharos puts on each launch's side branch ignores them, but the older copy on this branch does not";
+    problems.push(`${ignored.length} prefix rule(s) allow a program with any arguments, which amounts to allowing any command, and ${who}: ${ignored.join(', ')}`);
+  }
   const broad = rules ? broadRules(rules) : [];
   const what = rules
     ? `${rules.allow.length} allow pattern(s), ${rules.prefix?.length ? `${rules.prefix.length} prefix rule(s), ` : ''}${rules.mirror.length} mirrored organization ask rule(s), any other prompt denied with the allowed forms${broad.length ? `; ${broad.length} broad rule(s), which ${BROAD_RISK}: ${broad.join(', ')}` : ''}`

@@ -10,7 +10,7 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { bashRuleMatches, broadPatternWhy, broadRuleWhy, parsePattern, prefixOf, prefixRuleWhy, readHookRules, type HookRules } from '../cloud/kharos-permission.mjs';
+import { bashRuleMatches, broadPatternWhy, broadRuleWhy, parsePattern, prefixOf, prefixRuleWhy, readHookRules, safePrefix, type HookRules } from '../cloud/kharos-permission.mjs';
 import { mirrorRefusal, planMirror, staleMirror, type ManagedPolicy, type MirrorPlan } from './managed-policy.ts';
 import { parseSettings, readRules, renderSettings, SETTINGS_PATH, SettingsError } from './settings.ts';
 
@@ -116,6 +116,14 @@ export function isBroadPattern(pattern: string): boolean {
 /** The broad rules of a rules file: allow patterns, mirrored organization rules and prefix rules. */
 export function broadRules(r: HookRules): string[] {
   return [...r.allow.filter(isBroadPattern), ...r.mirror.filter((m) => broadRuleWhy(m) !== null), ...(r.prefix ?? []).filter((m) => broadRuleWhy(m) !== null)];
+}
+
+/**
+ * The prefix rules of a rules file that the hook ignores: those outside its short list (SAFE_PREFIXES), in a
+ * file that does not say `"broad": true`. An older kharos applied such rules on its own.
+ */
+export function ignoredPrefixes(r: HookRules): string[] {
+  return r.broad === true ? [] : (r.prefix ?? []).filter((p) => !safePrefix(p));
 }
 
 export const BROAD_RISK = "allow any command they cover in this repository's cloud sessions, with no person asked";
@@ -232,6 +240,8 @@ export function planHook(files: HookFiles, change: HookChange, policy: ManagedPo
   for (const p of change.prefix) {
     const refusal = prefixRefusal(p, change.unblock, policy, repoDeny);
     if (refusal) throw new HookError(refusal);
+    // Outside the hook's short list, a prefix rule amounts to allowing any command: only the preset allows that.
+    if (!change.unblock && !safePrefix(p)) throw new HookError(`prefix rule "${p}" is refused: it allows ${prefixOf(p)} with any arguments, which amounts to allowing any command`);
   }
   const mirror = change.unblock ? planMirror(policy.status === 'found' ? policy.ask : [], true) : null;
   const prefix = [...basePrefix, ...change.prefix.filter((p, i, a) => a.indexOf(p) === i && !basePrefix.includes(p))];

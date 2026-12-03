@@ -8,15 +8,18 @@
 //   3. the Bash permission prompts kharos recorded in earlier sessions on the same repository, each
 //      reduced to a prefix rule of its program and subcommands, so none of its values reaches a rule.
 // A suggestion goes through the same safety filter as the hook's own plan: never a broad pattern, and
-// never one a deny rule covers.
+// never one a deny rule covers. What automatic preflight may apply on its own is narrower still: a
+// command the repository runs, word for word, or a prefix rule of the hook's short list (SAFE_PREFIXES)
+// learned from a call that ran. Anything wider (a `*` in a pattern, a prefix rule for any other program)
+// can be made to run any command, so it is listed for review and never applied.
 
 import path from 'node:path';
-import { bashRuleMatches, broadRuleWhy, commandHead, decide, MAX_ALLOWED_LENGTH, parsePattern, prefixMatches, prefixOf, showPattern, splitCommand, type HookRules } from '../cloud/kharos-permission.mjs';
+import { bashRuleMatches, broadRuleWhy, commandHead, decide, MAX_ALLOWED_LENGTH, parsePattern, prefixMatches, prefixOf, REFUSAL_PREFIX, safePrefix, showPattern, splitCommand, type HookRules } from '../cloud/kharos-permission.mjs';
 import { promptCommand } from './approvals.ts';
 import { isPermissionPrompt } from './classify.ts';
 import { normalizeRepo } from './config.ts';
 import type { RepoSnapshot } from './forge.ts';
-import { readStoredEvents } from './logparse.ts';
+import { readStoredEvents, type LogEvent } from './logparse.ts';
 import { hooksBlocked, type ManagedPolicy } from './managed-policy.ts';
 import { allowRefusal, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hookState, prefixRefusal, type HookFiles } from './permission-hook.ts';
 import { parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
@@ -254,7 +257,10 @@ export interface Suggestion {
   sources: Source[];
   /** The instruction names the program. */
   mentioned: boolean;
-  /** review: a prefix rule whose subcommand could not be told apart from its options, shown for a person to review and never added on its own. */
+  /**
+   * review: shown for a person to review and never applied on its own: a pattern with a `*`, a prefix rule
+   * outside the hook's short list (both can be made to run any command), or one no earlier call shows ran.
+   */
   status: 'suggested' | 'covered' | 'refused' | 'review';
   /** For status covered: the suggested prefix rule that covers it; null when the hook on the branch does. */
   coveredBy: string | null;
@@ -263,8 +269,8 @@ export interface Suggestion {
 }
 
 export interface AskEntry extends AskRule {
-  /** What answers it: a suggestion of this report, the hook as it is now, nothing, or nothing possible. */
-  state: 'suggested' | 'hook' | 'open' | 'not-bash' | 'every-command';
+  /** What answers it: a suggestion of this report, the hook as it is now, a rule listed for review only, nothing, or nothing possible. */
+  state: 'suggested' | 'hook' | 'review' | 'open' | 'not-bash' | 'every-command';
   mentioned: boolean;
 }
 
@@ -299,6 +305,31 @@ export interface HistoryPrompt {
   tool: string;
   /** The Bash command, or null for another tool or a line too cut to read. */
   command: string | null;
+  /**
+   * The call ran after the prompt: the log shows its result, and the result is not an error. The log has no
+   * line for the answer itself, so this is the only sign that someone (a person, or the hook) approved it;
+   * a prompt nobody answered, a refusal and a call that failed all read as false.
+   */
+  ran: boolean;
+}
+
+/** Whether the call a permission prompt (at index `at`) asked about ran, by the rule of HistoryPrompt.ran. */
+export function promptRan(events: readonly LogEvent[], at: number): boolean {
+  let open = 0;
+  for (let i = 0; i < at; i++) {
+    const kind = (events[i] as LogEvent).kind;
+    if (kind === 'tool_use') open++;
+    else if (kind === 'tool_result') open--;
+  }
+  // With calls in parallel, the next result may be another call's: nothing can be told.
+  if (open !== 1) return false;
+  for (let i = at + 1; i < events.length; i++) {
+    const e = events[i] as LogEvent;
+    if (e.kind === 'tool_result') return e.tool !== 'ERROR' && !/^\s*ERROR\b/.test(e.text) && !e.text.includes(REFUSAL_PREFIX);
+    // The session moved on with no result for the call. A message from a person queued behind the prompt does not answer it.
+    if (e.kind === 'tool_use' || isPermissionPrompt(e) || ['assistant', 'result', 'init'].includes(e.kind)) return false;
+  }
+  return false;
 }
 
 /** The permission prompts kharos recorded in the stored logs of earlier sessions on a repository. */
@@ -311,11 +342,11 @@ export function readHistory(paths: Paths, repo: string, exclude: string | null =
     const events = readStoredEvents(logPath(paths, s.id));
     if (events.length === 0) continue;
     sessions++;
-    for (const e of events) {
-      if (!isPermissionPrompt(e)) continue;
+    events.forEach((e, i) => {
+      if (!isPermissionPrompt(e)) return;
       const tool = e.tool ?? 'unknown tool';
-      prompts.push({ session: s.id, tool, command: tool === 'Bash' ? promptCommand(e.text) : null });
-    }
+      prompts.push({ session: s.id, tool, command: tool === 'Bash' ? promptCommand(e.text) : null, ran: promptRan(events, i) });
+    });
   }
   return { prompts, sessions };
 }
@@ -346,6 +377,9 @@ function mentions(instruction: string, program: string): boolean {
   return new RegExp(`(?:^|[^\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(instruction);
 }
 
+/** Whether the hook counts a prefix rule of these rules: see SAFE_PREFIXES in the hook. */
+const honored = (rule: string, rules: HookRules) => rules.broad === true || safePrefix(rule);
+
 const sample = (words: readonly (string | null)[]) => words.map((w) => (w === null ? 'x' : w)).join(' ');
 
 /**
@@ -356,8 +390,26 @@ function allowsSources(rule: string, texts: Iterable<string>): boolean {
   return [...texts].every((t) => !splitCommand(t).ok || t.length > MAX_ALLOWED_LENGTH || decide({ tool_name: 'Bash', tool_input: { command: t } }, { allow: [], mirror: [], prefix: [rule] }).behavior === 'allow');
 }
 
+/**
+ * A command of the repository written out in full stays a pattern of its own; commands with a `*` word
+ * merge by program, first argument and length, since a `*` is reviewed anyway.
+ */
 function groupKey(words: readonly (string | null)[]): string {
-  return [words[0], words[1] ?? '*', words.length].join('\u0000');
+  return words.includes(null) ? ['wide', words[0], words[1] ?? '*', words.length].join('\u0000') : ['literal', ...words].join('\u0000');
+}
+
+/** Why a rule wider than one command must not be applied on its own; the end of each review reason for one. */
+const ANY_COMMAND = 'so kharos counts it as allowing any command, and only the unblock preset (/kharos:permissions) allows that much, after your confirmation';
+
+/** Why a prefix rule for a program outside the hook's short list is only reviewed. */
+export function widePrefixWhy(head: string): string {
+  const program = head.split(' ')[0] as string;
+  return `it would allow ${head} with any arguments, and most programs take an argument that makes them run another command or write any file (${program} may well be one), ${ANY_COMMAND}`;
+}
+
+/** Why an allow pattern with a `*` is only reviewed. */
+export function widePatternWhy(program: string): string {
+  return `each * allows any value there, and a value can make ${program} run another command or write any file, ${ANY_COMMAND}`;
 }
 
 /** Two candidates of one group as one pattern: the words that differ become `*`. */
@@ -402,6 +454,8 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
     rule: string | null;
     /** A prefix rule to review only: see prefixRule. */
     review: boolean;
+    /** Some earlier call it was learned from ran: see HistoryPrompt.ran. */
+    ran: boolean;
     texts: Set<string>;
     sources: Source[];
   }
@@ -412,17 +466,18 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
       groups.set(key, fresh);
       return null;
     }
+    g.ran ||= fresh.ran;
     g.texts.add(text);
     if (!g.sources.some((s) => JSON.stringify(s) === JSON.stringify(source))) g.sources.push(source);
     return g;
   };
   const add = (c: Candidate, source: Source) => {
-    const g = join(groupKey(c.words), { words: [...c.words], rule: null, review: false, texts: new Set([c.text]), sources: [source] }, c.text, source);
+    const g = join(groupKey(c.words), { words: [...c.words], rule: null, review: false, ran: false, texts: new Set([c.text]), sources: [source] }, c.text, source);
     if (g?.words) g.words = merge(g.words, c.words);
   };
-  const addPrefix = (c: Candidate, source: Source) => {
+  const addPrefix = (c: Candidate, source: Source, ran: boolean) => {
     const { rule, review } = prefixRule(c);
-    join(`prefix\u0000${rule}`, { words: null, rule, review, texts: new Set([c.text]), sources: [source] }, c.text, source);
+    join(`prefix\u0000${rule}`, { words: null, rule, review, ran, texts: new Set([c.text]), sources: [source] }, c.text, source);
   };
 
   // 2. Commands the repository runs, when an ask rule covers them.
@@ -449,7 +504,7 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
     const asked = parts.filter((c) => asksOf(c.text).length);
     const chosen = asked.length ? asked : parts.length === 1 && simpleCommands(h.command).length === 1 ? parts : [];
     if (chosen.length === 0) chained++;
-    for (const c of chosen) addPrefix(c, { kind: 'history', session: h.session });
+    for (const c of chosen) addPrefix(c, { kind: 'history', session: h.session }, h.ran);
   }
 
   const repoDeny = repoRules.deny;
@@ -465,16 +520,24 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
     const matched = narrowAsks.filter((a) => [...g.texts, shown].some((t) => bashRuleMatches(a.rule, t)));
     const refusal = g.rule ? prefixRefusal(g.rule, false, policy, repoDeny) : allowRefusal(pattern, false, policy, repoDeny);
     const covered = g.rule
-      ? current !== null && ((current.prefix ?? []).some((r) => coversHead(r, shown, true)) || current.mirror.some((r) => coversHead(r, shown, false)))
+      ? current !== null && ((current.prefix ?? []).some((r) => honored(r, current) && coversHead(r, shown, true)) || current.mirror.some((r) => coversHead(r, shown, false)))
       : current !== null && decide({ tool_name: 'Bash', tool_input: { command: shown } }, current).behavior === 'allow';
     const p = g.words ? parsePattern(pattern, true) : null;
-    const review = refusal || covered || g.rule === null
+    const review = refusal || covered
       ? null
-      : g.review
-        ? `the subcommand of ${program} could not be told apart from its options; it would allow ${program} with any arguments`
-        : allowsSources(g.rule, g.texts)
-          ? null
-          : 'by the hook\'s own decision, it does not allow a command it was learned from';
+      : g.rule === null
+        ? (g.words as (string | null)[]).includes(null)
+          ? widePatternWhy(program)
+          : null
+        : g.review
+          ? `the subcommand of ${program} could not be told apart from its options; ${widePrefixWhy(program)}`
+          : !safePrefix(g.rule)
+            ? widePrefixWhy(head as string)
+            : !g.ran
+              ? 'no earlier session shows a call it was learned from ran after its prompt, so nobody is known to have approved one'
+              : allowsSources(g.rule, g.texts)
+                ? null
+                : 'by the hook\'s own decision, it does not allow a command it was learned from';
     suggestions.push({
       kind: g.rule ? 'prefix' : 'pattern',
       pattern,
@@ -491,12 +554,13 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
   // A pattern of the repository that a suggested prefix rule allows anyway is not suggested twice.
   const prefixes = suggestions.filter((s) => s.kind === 'prefix' && s.status === 'suggested');
   for (const s of suggestions) {
-    if (s.kind !== 'pattern' || s.status !== 'suggested') continue;
+    if (s.kind !== 'pattern' || (s.status !== 'suggested' && s.status !== 'review')) continue;
     const p = parsePattern(s.pattern, true);
     const by = p.ok ? prefixes.find((x) => prefixMatches(x.pattern, sample(p.words).split(' '))) : undefined;
     if (by) {
       s.status = 'covered';
       s.coveredBy = by.pattern;
+      s.refusal = null;
     }
   }
   suggestions.sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || b.sources.length - a.sources.length || a.pattern.localeCompare(b.pattern));
@@ -513,13 +577,14 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
       (current.mirror.includes(a.rule) ||
         (current.prefix ?? []).some((r) => {
           const head = programOf(a.rule) === null ? null : a.rule.replace(/^Bash\(/, '').replace(/(?::\*| \*)?\)$/, '');
-          return head !== null && !head.includes('*') && coversHead(r, head, true);
+          return head !== null && !head.includes('*') && honored(r, current) && coversHead(r, head, true);
         }) ||
         current.allow.some((p) => {
           const w = parsePattern(p, true);
           return w.ok && bashRuleMatches(a.rule, sample(w.words));
         }));
     if (byHook) return { ...a, state: 'hook', mentioned };
+    if (suggestions.some((s) => s.status === 'review' && s.asks.some((x) => x.rule === a.rule && x.origin === a.origin))) return { ...a, state: 'review', mentioned };
     return { ...a, state: 'open', mentioned };
   });
   entries.sort((a, b) => Number(b.mentioned) - Number(a.mentioned));
@@ -542,7 +607,10 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
   };
 }
 
-/** The rules automatic preflight may apply: suggested ones only, which are narrow and pass every filter. */
+/**
+ * The rules automatic preflight may apply: suggested ones only, which pass every filter and allow no more
+ * than a command the repository runs, word for word, or a prefix rule of the hook's short list.
+ */
 export function applicable(r: PreflightReport): { allow: string[]; prefix: string[] } {
   const suggested = r.suggestions.filter((s) => s.status === 'suggested');
   return { allow: suggested.filter((s) => s.kind === 'pattern').map((s) => s.pattern), prefix: suggested.filter((s) => s.kind === 'prefix').map((s) => s.pattern) };
@@ -564,7 +632,7 @@ function why(s: Suggestion): string {
   if (files.length) out.push(`the repository runs it (${some(files)})`);
   if (sessions.length) out.push(`earlier sessions on this repository waited on it (${some(sessions)})`);
   if (s.mentioned) out.push(`the instruction mentions ${s.program}`);
-  if (s.kind === 'prefix') out.push(`it allows ${prefixOf(s.pattern)} with any arguments`);
+  if (s.kind === 'prefix') out.push(`it allows ${prefixOf(s.pattern)} with any arguments, and ${s.program} only reads and prints, whatever its arguments`);
   return out.join('; ');
 }
 
@@ -601,7 +669,7 @@ export function formatPreflight(r: PreflightReport, o: FormatOptions): string {
   const byHook = r.asks.filter((a) => a.state === 'hook');
   if (covered.length || byHook.length) lines.push(`already answered by the kharos permission hook on this branch: ${some([...covered.map((s) => s.pattern), ...byHook.map((a) => a.rule)], 6)}`);
   for (const s of r.suggestions.filter((x) => x.status === 'refused')) lines.push(`not suggested: ${s.refusal}`);
-  for (const s of r.suggestions.filter((x) => x.status === 'review')) lines.push(`review before adding: ${s.pattern} (${s.refusal}; so it is never applied on its own)`);
+  for (const s of r.suggestions.filter((x) => x.status === 'review')) lines.push(`review, never applied on its own: ${s.pattern} (${s.refusal})`);
   const every = r.asks.filter((a) => a.state === 'every-command');
   if (every.length) lines.push(`${some(every.map((a) => a.rule))}: an ask rule for every command makes every Bash call prompt; only commands found above are suggested`);
   const notBash = r.asks.filter((a) => a.state === 'not-bash');

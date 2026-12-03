@@ -37,6 +37,13 @@ Setup also reads the environment list of the current Claude Code.
   On Team, Enterprise, Ultra, or a plan kharos cannot read, the statement stays an answer of its own, "No organization settings", after the others and never recommended.
 - When unblock all has nothing it can turn on for the account, setup no longer asks the permission question with a single answer: the profile records `unblock-all` only when all of it is on, and `as-is` otherwise, and setup says it was set without a question, since there was nothing to choose.
   The open sessions question is no longer asked in the same call as the permission question; it comes right after it.
+- Automatic preflight no longer applies a rule wider than one command on its own ([#60](https://github.com/bpsanti/kharos/issues/60)).
+  A prefix rule such as `Bash(find:*)` allows the program with any arguments, and most programs take an argument that runs another command or writes any file, so it amounted to allowing any command.
+  Now automatic preflight applies only commands the repository runs, written out in full, and prefix rules for a short list of programs that only read and print (`cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`).
+  Every other prefix rule, and every pattern with a `*` learned from the repository's files, is listed as `review, never applied on its own`, with why: only the unblock preset allows that much, after your confirmation.
+- A prefix rule learned from an earlier session is applied only when the log shows the call ran after its prompt; a prompt nobody answered, a refusal or a failed call no longer teaches a rule for the next launch.
+- The permission hook script is now version 6: it ignores a prefix rule off that short list unless its rules file says `"broad": true`, so a rules file an older kharos wrote stops allowing such calls, and `/kharos:doctor` lists the rules it ignores.
+  With the unblock preset the hook still allows every prompt, so unblock all works as before.
 
 ## 0.5.0
 
