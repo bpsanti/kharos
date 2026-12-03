@@ -10,7 +10,7 @@ For a first session, follow the [quickstart](../README.md#quickstart).
 | Command | Options | What it does |
 |---|---|---|
 | `/kharos:setup [owner/repo]` | `--profile <name>`, `--revision <branch>` | Takes this Claude account from zero to ready for a repository, once, then writes its launch profile ([setup.md](setup.md)) |
-| `/kharos:env-draft [notes]` | | Drafts `.kharos/environment.json` and the setup script of the checkout you are in, for you to review: what it found, what it drafted, what it could not determine. It never commits, launches or runs the script ([setup.md](setup.md#declaring-what-the-environment-needs)); `/kharos:setup` offers the same draft when the launch branch has no declaration, shows both files, and on one yes after that opens a pull request with them ([setup.md](setup.md#drafting-it-from-setup)) |
+| `/kharos:env-draft [notes]` | | Drafts `.kharos/environment.json` and the setup script of the checkout you are in, for you to review: what it found, what it drafted, what it could not determine. It never commits, launches or runs the script ([setup.md](setup.md#declaring-what-the-environment-needs)); `/kharos:setup` offers the same draft when the launch branch has no declaration, shows a summary, and on one yes after that keeps it on this machine, not in the repository ([setup.md](setup.md#drafting-it-from-setup)) |
 | `/kharos:doctor` | `--profile <name>`, `--verbose` | Checks login, plan, configuration, repository, Claude access, environment and permission rules, with the action for each gap, and shows a newer kharos release ([Updating](#updating)); `--verbose` adds limits and policy counts |
 | `/kharos:run "<instruction>"` | `--account <name>`, `--profile <name>`, `--revision <branch>`, `--model <model>`, `--title <title>`, `--file <path>`, `--no-push`, `--queue`, `--output firstmate`, `--status-file <file>`, `--firstmate-home <home>`, `--firstmate-mode <mode>` | Launches one cloud session, records it, and starts its follower. `--account` names the declared account it goes to ([setup.md](setup.md#several-accounts-on-one-machine)); `--file` reads the instruction from a file; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the request to push work in progress; `--queue` waits for a slot instead of being refused when every one is taken; the last four are the firstmate adapter ([outputs.md](outputs.md#the-firstmate-adapter)) |
 | `/kharos:run --resume <id>` | | Finishes a launch that stopped midway, without firing twice ([launch.md](launch.md#when-an-answer-is-lost)) |
@@ -32,6 +32,9 @@ The plugin runs `kharos` by itself; from a shell of your own, install it with `n
 `kharos help` prints every command with its flags.
 A command refuses any flag it does not take.
 
+`kharos env` lists the cloud environments `/kharos:setup` saved on this machine, and `kharos env show <owner/repo>` prints one.
+`kharos env share <owner/repo>` shows its files and, on your yes with its token, opens a pull request with them ([setup.md](setup.md#sharing-it-with-the-team)); `kharos env review <owner/repo> [--revision <branch>]` shows the repository's script it names when that changed on that branch, and on your yes records the new version; `kharos env delete <owner/repo>` deletes it ([setup.md](setup.md#the-environment-kept-on-this-machine)).
+
 ## Updating
 
 `/kharos:doctor` shows the installed kharos and the latest release on GitHub, and when a newer one is out, what changed between them from `CHANGELOG.md`.
@@ -50,7 +53,7 @@ Set `"update": { "notify": false }` in the configuration to turn the line off.
 `~/.config/kharos/config.json` ([schema](../schema/config.schema.json)) holds the profiles, the `watch` thresholds, the outputs, and the permission switches.
 Setup writes the profiles and `watch.max_open`, and unblock all the permission switches.
 The rest is yours to edit, such as the `model`, `allowed_tools` and `connectors` of a profile.
-A profile's `session_setup`, which setup writes when you pick it, is the [in-session setup](setup.md#the-in-session-setup).
+A profile's `session_setup`, which setup writes when you pick it, or when you save an environment on this machine, is the [in-session setup](setup.md#the-in-session-setup).
 
 ## Files
 
@@ -58,6 +61,7 @@ A profile's `session_setup`, which setup writes when you pick it, is the [in-ses
 |---|---|
 | `~/.config/kharos/config.json` | Profiles, thresholds and outputs ([schema](../schema/config.schema.json)) |
 | `~/.config/kharos/accounts.json` | The accounts you declared on this machine: each one's name and folder |
+| `~/.config/kharos/environments/<owner>/<name>.json` | The cloud environment `/kharos:setup` saved for a repository: the declaration as you saw it, and the setup script kharos drafted, whole, or the repository's own, by its SHA-256 ([setup.md](setup.md#the-environment-kept-on-this-machine)) |
 | `~/.local/state/kharos/sessions.json` | The registry, mode 0600, written atomically under a lock |
 | `~/.local/state/kharos/events.jsonl` | The journal: every event, with its `delivered` and `acknowledged` marks |
 | `~/.local/state/kharos/logs/<id>.jsonl` | The events read from each session, deleted 14 days after it is closed |
@@ -73,13 +77,14 @@ A profile's `session_setup`, which setup writes when you pick it, is the [in-ses
 | `~/.local/state/kharos/org-confirmations.json` | Your confirmation of the unblock preset, with the fingerprint of the managed settings it holds for |
 | `~/.local/state/kharos/release.json` | The latest kharos release, as the last daily read found it, and when its notice was last shown |
 | `~/.local/state/kharos/usage.json` | The account's usage percentages as last read, kept 5 minutes; only while accounts are declared |
-| `~/.local/state/kharos/drafts/` | The environment declarations `/kharos:setup` drafts: a folder and a record (`.json`) per repository and launch branch, with the pull request it opened; shared by every account ([setup.md](setup.md#drafting-it-from-setup)) |
+| `~/.local/state/kharos/drafts/` | The drafts `/kharos:setup` makes: a folder and a record (`.json`) per repository and launch branch until the drafted environment is saved, and the pull request `kharos env share` opened ([setup.md](setup.md#drafting-it-from-setup)) |
 | `~/.local/state/kharos/npm.json` | The version of a `kharos` installed globally from npm, as npm last answered, so the doctor asks npm at most once a day while it is current |
 
 The state folder also holds kharos's own bookkeeping (`repos.json`, `environments.json`, `intents.json`, `outbox.json`, `login.json`, `account-mode.json`, `unblock-all.json`, `dispatch.json`, `migration.json`, `hook-errors.log`).
 `KHAROS_NODE` names the Node.js to run kharos with, and `KHAROS_CLAUDE_BIN` the `claude` binary.
 
 Each Claude account has its own files: with a `CLAUDE_CONFIG_DIR` other than `~/.claude`, they are under `accounts/<folder>-<hash>/` of both folders, and the first `/kharos:setup` there moves that account's profiles and sessions out of the files every account shared before.
+`accounts.json`, the saved environments (`environments/`) and the drafts (`drafts/`) are the same for every account.
 `KHAROS_HOME` puts everything under one folder of your choice instead, and declared accounts are not used then.
 
 ## Limits to know

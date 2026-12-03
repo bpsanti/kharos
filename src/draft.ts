@@ -53,8 +53,8 @@ function checkScript(root: string, d: Declaration, rel: string): { problems: str
   return { problems, notes };
 }
 
-export function checkDraft(root: string): DraftCheck {
-  const lines = [`kharos env-check: ${root}`];
+export function checkDraft(root: string, shown: string = root, then: 'commit' | 'save' = 'commit'): DraftCheck {
+  const lines = [`kharos env-check: ${shown}`];
   const file = read(path.join(root, DECLARATION_PATH));
   if (file === null) return { ok: false, lines: [...lines, `declaration: missing ${DECLARATION_PATH}`, 'result: not ready'] };
   const needs = readNeeds('error' in file ? { status: 'unreadable', error: file.error } : { status: 'found', text: file.text });
@@ -70,6 +70,6 @@ export function checkDraft(root: string): DraftCheck {
   const manual = manualParts(d);
   lines.push(`still manual on claude.ai/code: ${manual.length ? manual.join('; ') : 'nothing; a launch works on the "Default" environment with the in-session setup'}`);
   const ok = problems.length === 0;
-  lines.push(ok ? 'result: ready to review and commit' : 'result: not ready');
+  lines.push(ok ? `result: ready to review and ${then}` : 'result: not ready');
   return { ok, lines };
 }

@@ -193,9 +193,19 @@ export type Preflight =
  * is written before the side branch is made, as there.
  */
 export type SessionSetup =
-  | { status: 'creating'; branch: string; base: string; script: string }
-  | { status: 'applied'; branch: string; base: string; commit: string; script: string; deleted_at: string | null }
+  | { status: 'creating'; branch: string; base: string; script: string; local?: LocalUse }
+  | { status: 'applied'; branch: string; base: string; commit: string; script: string; deleted_at: string | null; local?: LocalUse }
   | { status: 'skipped'; reason: string };
+
+/**
+ * The environment saved on this machine, when the launch carried it because its branch declares none: when it was
+ * saved, when the person last kept a new version of the repository's script it names, and whether that script changed since.
+ */
+export interface LocalUse {
+  saved_at: string;
+  reviewed_at?: string;
+  script_changed: boolean;
+}
 
 /** The side branch of a launch, whichever of the two made it; null when the session starts on the branch asked for. */
 export function sideBranch(s: Session): Exclude<Preflight, { status: 'skipped' }> | Exclude<SessionSetup, { status: 'skipped' }> | null {
