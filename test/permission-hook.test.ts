@@ -200,6 +200,17 @@ test('permission hook: a prefix rule off its short list, from a rules file an ol
   const broad = ask({ ...old, broad: true }, 'find . -name x');
   assert.equal(broad.hookSpecificOutput.decision.behavior, 'allow');
   assert.match(broad.systemMessage ?? '', /by the broad prefix rule Bash\(find:\*\)/);
+  // A prefix rule the person confirmed is listed under "confirmed": the hook counts it, and the log marks it broad.
+  const confirmed = ask({ ...old, confirmed: ['Bash(find:*)'] }, 'find . -name x');
+  assert.equal(confirmed.hookSpecificOutput.decision.behavior, 'allow');
+  assert.match(confirmed.systemMessage ?? '', /by the broad prefix rule Bash\(find:\*\)/);
+  assert.equal(ask({ ...old, confirmed: ['Bash(find:*)'] }, 'tar -tf a.tar').hookSpecificOutput.decision.behavior, 'deny', 'only the rule confirmed counts');
+  assert.throws(() => readHookRules({ ...old, confirmed: ['Bash(curl:*)'] }), /confirmed rule "Bash\(curl:\*\)" is not one of the prefix rules/);
+  // The planner writes the mark only for the confirmed rules it is given, and refuses a wide rule nobody confirmed.
+  const empty = { settings: null, script: null, rules: null };
+  const plan = planHook(empty, { ...NO_CHANGE, prefix: ['Bash(ls:*)', 'Bash(npm test:*)'], confirmed: ['Bash(npm test:*)'] }, policyOf());
+  assert.deepEqual(JSON.parse(plan.changes.find((c) => c.path === HOOK_RULES_PATH)?.after ?? '{}'), { version: 1, allow: [], prefix: ['Bash(ls:*)', 'Bash(npm test:*)'], confirmed: ['Bash(npm test:*)'], mirror: [] });
+  assert.throws(() => planHook(empty, { ...NO_CHANGE, prefix: ['Bash(npm test:*)', 'Bash(find:*)'], confirmed: ['Bash(npm test:*)'] }, policyOf()), /prefix rule "Bash\(find:\*\)" is refused: .*nobody confirmed it/);
   // With the unblock preset, the hook allows every call before any rule counts: unblock all is unchanged.
   for (const command of [exec, `awk 'BEGIN{system("touch P")}'`, "bash -c 'touch P'", 'find . -name x; touch P']) {
     const all = ask({ ...old, unblock: true }, command);

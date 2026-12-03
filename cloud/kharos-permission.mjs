@@ -15,7 +15,8 @@
 //   program, or that subcommand of it, with any arguments. The known global options a program takes
 //   before its subcommand are skipped (`Bash(git log:*)` covers `git --no-pager log`). Most programs take
 //   an argument that runs another command or writes any file, so a prefix rule counts on its own only for
-//   the few programs of SAFE_PREFIXES; any other counts only in a rules file that says `"broad": true`.
+//   the few programs of SAFE_PREFIXES; any other counts only when the rules file lists it under
+//   `confirmed` (a person confirmed it, knowing it allows any command) or says `"broad": true`.
 // - A broad rule (an allow pattern, a mirrored rule or a prefix rule for a shell, an interpreter, a wrapper or any
 //   program) counts only when the rules file says `"broad": true`, which kharos writes only when the
 //   rules hold a broad rule. Only the unblock preset brings one: it mirrors the organization's broad ask
@@ -48,7 +49,7 @@ export const UNBLOCK_RULE = 'unblock';
 export const REFUSAL_PREFIX = 'Refused by the kharos permission hook';
 
 /**
- * @typedef {{ allow: string[], mirror: string[], prefix?: string[], broad?: boolean, unblock?: boolean }} HookRules
+ * @typedef {{ allow: string[], mirror: string[], prefix?: string[], confirmed?: string[], broad?: boolean, unblock?: boolean }} HookRules
  * @typedef {{ ok: true, words: string[] } | { ok: false, why: string }} Split
  * @typedef {{ ok: true, words: (string | null)[] } | { ok: false, why: string }} Pattern
  * @typedef {{ behavior: 'allow', rule: string, source: 'allow' | 'mirror' | 'prefix' | 'unblock', broad: boolean }} Allow
@@ -380,7 +381,7 @@ export function prefixMatches(rule, words) {
  * the BSDs, runs another program or writes a file, so any arguments it is given still only read and print.
  * Most programs are not like that (find, sed, awk, tar, make, npm, docker, curl and git all take an argument
  * that runs another command or writes any file), so a prefix rule for any other program amounts to allowing
- * any command, and counts only in a rules file that says `"broad": true`.
+ * any command, and counts only when the rules file lists it under `confirmed` or says `"broad": true`.
  * @type {readonly (readonly string[])[]}
  */
 export const SAFE_PREFIXES = [
@@ -400,6 +401,16 @@ export const SAFE_PREFIXES = [
 export function safePrefix(rule) {
   const words = prefixOf(rule).split(' ');
   return SAFE_PREFIXES.some((safe) => safe.length <= words.length && safe.every((w, i) => words[i] === w));
+}
+
+/**
+ * Whether the hook counts a prefix rule of these rules: one of SAFE_PREFIXES, one a person confirmed (listed
+ * under `confirmed`), or any in a rules file that allows broad rules.
+ * @param {string} rule
+ * @param {{ confirmed?: string[], broad?: boolean }} rules
+ */
+export function prefixCounts(rule, rules) {
+  return rules.broad === true || safePrefix(rule) || (rules.confirmed ?? []).includes(rule);
 }
 
 /** The literal words a prefix rule starts a command with.
@@ -444,9 +455,12 @@ export function readHookRules(value) {
     const why = prefixRuleWhy(r, broad);
     if (why) throw new Error(`prefix rule "${r}" is not valid: ${why}${why.startsWith('it is broad') ? ', and the rules file does not say "broad": true' : ''}`);
   }
+  const confirmed = list(o.confirmed, 'confirmed');
+  for (const r of confirmed) if (!prefix.includes(r)) throw new Error(`confirmed rule "${r}" is not one of the prefix rules`);
   /** @type {HookRules} */
   const out = broad ? { allow, mirror, broad } : { allow, mirror };
   if (prefix.length) out.prefix = prefix;
+  if (confirmed.length) out.confirmed = confirmed;
   if (o.unblock === true) out.unblock = true;
   return out;
 }
@@ -508,9 +522,9 @@ export function decide(input, rules) {
     const allowed = (r) => !others || (broad && broadRuleWhy(r) !== null);
     const mirrored = rules.mirror.find((r) => bashRuleMatches(r, command) && allowed(r));
     if (mirrored !== undefined) return { behavior: 'allow', rule: mirrored, source: 'mirror', broad: broadRuleWhy(mirrored) !== null };
-    // A prefix rule outside SAFE_PREFIXES allows any command, so it counts only where broad rules do; a
-    // rules file an older kharos wrote can hold one without that mark, and it is ignored.
-    const prefixed = (rules.prefix ?? []).find((r) => prefixMatches(r, split.words) && allowed(r) && (broad || safePrefix(r)));
+    // A prefix rule outside SAFE_PREFIXES allows any command, so it counts only when a person confirmed it or
+    // broad rules count; a rules file an older kharos wrote can hold one with neither mark, and it is ignored.
+    const prefixed = (rules.prefix ?? []).find((r) => prefixMatches(r, split.words) && allowed(r) && prefixCounts(r, rules));
     if (prefixed !== undefined) return { behavior: 'allow', rule: prefixed, source: 'prefix', broad: broadRuleWhy(prefixed) !== null || !safePrefix(prefixed) };
   }
 

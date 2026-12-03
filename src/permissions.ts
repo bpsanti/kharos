@@ -12,6 +12,7 @@ import { sharedPaths, type Paths } from './paths.ts';
 import { unmigratedNote } from './accounts.ts';
 import { readAuthStatus } from './account.ts';
 import { buildPreflight, formatPreflight, readHistory, selectFiles, snapshotAsk, type FormatOptions } from './preflight.ts';
+import { loadRuleDecisions } from './rule-decisions.ts';
 import { recordRepoRules } from './repo.ts';
 import { parseSettings, SETTINGS_PATH, SettingsError } from './settings.ts';
 
@@ -113,7 +114,7 @@ export function preflight(paths: Paths, req: PreflightRequest, env: NodeJS.Proce
       : [`/kharos:permissions (unblock all) answers every prompt at each launch, on a side branch of ${slug} made from ${profile.revision}, after one confirmation; ${profile.revision} is never changed.`],
   };
   const history = readHistory(paths, profile.repo);
-  const report = buildPreflight({ snapshot, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction: req.instruction });
+  const report = buildPreflight({ snapshot, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction: req.instruction, decisions: loadRuleDecisions(paths, profile.repo) });
   report.notes.unshift(...notes);
   return formatPreflight(report, opts);
 }

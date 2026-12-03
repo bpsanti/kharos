@@ -145,14 +145,15 @@ A prefix rule, `Bash(<program> <subcommands>:*)`, allows that program, or that s
 Its words are literal (no wildcard).
 Any arguments is wider than it looks: most programs take an argument that makes them run another command or write any file (`find -exec` is one), so a prefix rule for such a program amounts to allowing any command.
 The hook therefore counts a prefix rule on its own only for a program of its short list, `SAFE_PREFIXES` in the script: `cat`, `head`, `tail`, `wc`, `ls`, `pwd` and `grep`, which only read files and print, whatever their arguments.
-Any other prefix rule counts only in a rules file that says `"broad": true`, which a person accepted (the unblock preset, or a broad rule of an older kharos); in any other file the hook ignores it, and `/kharos:doctor` lists it.
-That matters for rules files an older kharos wrote, which can hold such rules without the mark.
+Any other prefix rule counts only when the rules file lists it under `confirmed`, which kharos writes only for a rule the person confirmed (see [Wide rules you confirm once](#wide-rules-you-confirm-once)), or says `"broad": true`, which a person accepted (the unblock preset, or a broad rule of an older kharos).
+Otherwise the hook ignores it, and `/kharos:doctor` lists it.
+That matters for rules files an older kharos wrote, which can hold such rules with neither mark.
 kharos never writes a pattern or prefix rule that a deny rule of the managed settings or of the repository covers, since a hook cannot approve what a deny rule refuses.
 
 A broad pattern is one whose program is a wildcard (`* foo`), or a shell, an interpreter or a wrapper (`bash *`, `python3 *`, `env *`, `sudo *`, `xargs *` and the like).
 Automatic preflight never writes one: it would allow any command in the repository's cloud sessions with no person asked, since auto mode drops such rules from settings, but a hook's allow counts whatever pattern produced it.
-For the same reason it never writes an allow pattern with a `*`, nor a prefix rule off the hook's short list: a `*` or any arguments can make the program run another command.
-Only the unblock preset allows that much, and it says so before the person confirms it.
+For the same reason it never writes an allow pattern with a `*`, nor a prefix rule off the hook's short list, unless the person confirmed that rule: a `*` or any arguments can make the program run another command.
+The unblock preset allows that much for every prompt, and it says so before the person confirms it.
 
 kharos reads only `permissions.ask`, `permissions.deny`, `disableBypassPermissionsMode` and `allowManagedHooksOnly` from the local copy of the organization's managed settings, `~/.claude/remote-settings.json` (under `CLAUDE_CONFIG_DIR` when that is set), which Claude Code writes when it fetches them; it never writes that file.
 With no copy, or one it cannot read, the unblock preset is unavailable and kharos says so: it never guesses the rules.
@@ -215,7 +216,8 @@ The hook skips the same options when it matches a prefix rule, with the same par
 Options that set what the program runs are not skipped: `git -c` (a pager or an alias), `git --exec-path`, `git --config-env`, `npm --script-shell` and `npm --node-options` stop the match, so `git -c core.pager=less log` gives the bare `Bash(git:*)` for review.
 Some skipped options do load configuration that can run commands: `git -C`, `--git-dir` and `--work-tree` read that repository's config (its pager or fsmonitor), `kubectl --kubeconfig` can run the credential plugin of that file, and `docker -H` or `--config` can run ssh or load another config.
 When an option kharos does not know comes first, or no subcommand follows, the subcommand cannot be told apart from the options, and the rule is the bare program (`Bash(git:*)`).
-A prefix rule allows any arguments of that program or subcommand, so only one for a program of the hook's short list is suggested; any other is listed under `review, never applied on its own`, with why: it amounts to allowing any command, and only the unblock preset allows that much, after your confirmation.
+A prefix rule allows any arguments of that program or subcommand, so on its own only one for a program of the hook's short list is suggested.
+Any other, and any pattern with a `*`, is a wide rule: it amounts to allowing any command, so it is applied only once you confirmed it (see below), and otherwise listed under `review, never applied on its own`, with why.
 A prefix rule of the short list is suggested only when an earlier session shows a call it was learned from ran after its prompt (its result is in the log, and is not an error).
 The log has no line for the answer itself, so a call that ran is the only sign someone approved it; a prompt nobody answered, a refusal and a call that failed teach no rule that is applied, so a session cannot get a permission for the next launch just by asking for it.
 A suggested rule must also allow, by the hook's own decision, each command it was learned from; one that does not is listed for review instead.
@@ -226,6 +228,22 @@ An ask rule that nothing found runs is listed with no rule to suggest, and the f
 A program the instruction names comes first.
 Other tools that prompted in earlier sessions are listed too; the hook answers only Bash calls.
 
+### Wide rules you confirm once
+
+A wide rule is a prefix rule for a program off the hook's short list, such as `Bash(npm test:*)` or `Bash(psql:*)`, or an allow pattern with a `*` from the repository's files.
+While automatic preflight is on, the preflight output lists the wide rules you have not answered yet under `wide rules to confirm once`, at most 4 per launch, each with its warning and two commands: `kharos permissions rules confirm` and `kharos permissions rules decline`, each with the rule, `--repo` and a token for that rule.
+`/kharos:run` asks you about each one, once, with the warning as printed, and runs the command for your answer; a question you leave unanswered is asked again at the next launch.
+It asks nothing in a headless run (`claude -p`) or for a launch whose output goes to firstmate: there the rules stay for review, and no launch ever records an answer by itself.
+The token must be the one printed for that rule and repository, so a command can only answer the rule you saw.
+
+- **Confirmed**: automatic preflight applies the rule at each launch of that repository from then on, and the rules file of the side branch lists it under `confirmed`, so the hook counts it.
+  It allows any command it covers in the repository's cloud sessions, with no person asked.
+- **Declined**: the rule stays listed for review, with the date you declined it, is never applied, and is not asked again.
+
+Answers are kept for each repository in `rule-decisions.json` of the state folder, for the Claude account that launches.
+`kharos permissions rules` lists them (`--repo owner/name` for one repository), and `kharos permissions rules revoke <rule> --repo owner/name` forgets one, so the next launch asks again.
+A rule that a deny rule covers, or one for a shell, an interpreter or a wrapper, is never asked: it stays refused.
+
 ### Automatic preflight
 
 Automatic preflight is part 2 of [unblock all](#unblock-all) (`preflight_auto: true`, with `permission_hook` on).
@@ -233,7 +251,7 @@ While it is off, the preflight only suggests.
 While it is on, each launch does this before the routine is created:
 
 1. It runs the preflight on the branch the profile launches from.
-2. It plans the change to the hook with the suggested allow patterns and prefix rules: only commands of the repository written out in full and prefix rules of the hook's short list, never a broad rule or a pattern with a `*`, never one a deny rule covers.
+2. It plans the change to the hook with the suggested allow patterns and prefix rules: commands of the repository written out in full, prefix rules of the hook's short list, and the wide rules you confirmed; never a broad rule, never a wide rule you did not confirm, never one a deny rule covers.
    With `permission_unblock` on and the confirmation of the unblock preset still matching the managed settings, it adds the preset, which mirrors the organization's Bash ask rules.
 3. It writes that change as one commit on top of the launch branch, to a new branch `kharos/<id>` (`<id>` is the kharos session id), through the GitHub Git data API with your `gh`; no checkout is touched, and an existing branch is never overwritten.
 4. The routine starts the session on `kharos/<id>`, and the instruction tells the session that the branch is the launch branch plus one hook commit, to work on a branch of its own, and to take that commit out (`git rebase --onto FETCH_HEAD <commit>` after `git fetch origin <base>`) before it opens a pull request against the launch branch.

@@ -21,7 +21,8 @@ import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, parseRulesText, planHook, type FileChange } from './permission-hook.ts';
 import { SETTINGS_PATH, SettingsError } from './settings.ts';
 import { readRemoteHookFiles, type RemoteHookFiles } from './permissions.ts';
-import { applicable, buildPreflight, hookFilesOf, readHistory, selectFiles, snapshotAsk } from './preflight.ts';
+import { applicable, buildPreflight, confirmedPrefixes, hookFilesOf, readHistory, selectFiles, snapshotAsk } from './preflight.ts';
+import { loadRuleDecisions } from './rule-decisions.ts';
 import { loadRepos, readRemoteHeads, recentRepoRules, recordRepoRules, type RemoteHeads } from './repo.ts';
 
 export interface PrepareOptions {
@@ -294,8 +295,9 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   const unreadable = [SETTINGS_PATH, HOOK_SCRIPT_PATH, HOOK_RULES_PATH].filter((p) => snap.unreadable.has(p));
   if (unreadable.length) return { skipped: `${unreadable.join(', ')} could not be read as text; nothing was applied` };
   const history = readHistory(paths, profile.repo);
-  const report = buildPreflight({ snapshot: snap, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction });
+  const report = buildPreflight({ snapshot: snap, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction, decisions: loadRuleDecisions(paths, profile.repo) });
   const suggested = applicable(report);
+  const confirmed = confirmedPrefixes(report);
   const patterns = [...suggested.allow, ...suggested.prefix];
   // The unblock preset, with permission_unblock, only while the person's remembered confirmation matches
   // the organization's managed settings; it also mirrors the organization's Bash ask rules.
@@ -312,7 +314,7 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   let changes: FileChange[];
   let mirrored: string[] = [];
   try {
-    const plan = planHook(hookFilesOf(snap), { allow: suggested.allow, prefix: suggested.prefix, unblock }, policy);
+    const plan = planHook(hookFilesOf(snap), { allow: suggested.allow, prefix: suggested.prefix, confirmed, unblock }, policy);
     if (!plan.token) return { skipped: `the suggested rules are on the branch already${note ? `; ${note}` : ''}` };
     changes = plan.changes;
     mirrored = plan.mirror?.converted ?? [];

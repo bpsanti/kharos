@@ -98,7 +98,7 @@ test('preflight: a prompt of an earlier session becomes a prefix rule of its pro
   assert.deepEqual(applicable(r), { allow: [], prefix: [] });
   assert.deepEqual(r.suggestions.find((s) => s.pattern === 'Bash(git push:*)')?.sources, [{ kind: 'history', session: 'k-0001' }], 'the same prefix from two prompts is one rule');
   const text = formatPreflight(r, { after: [], auto: false });
-  assert.match(text, /review, never applied on its own: Bash\(psql:\*\) \(it would allow psql with any arguments, and most programs take an argument that makes them run another command or write any file \(psql may well be one\), so kharos counts it as allowing any command, and only the unblock preset \(\/kharos:permissions\) allows that much, after your confirmation\)/);
+  assert.match(text, /review, never applied on its own: Bash\(psql:\*\) \(it would allow psql with any arguments, and most programs take an argument that makes them run another command or write any file \(psql may well be one\), so kharos counts it as allowing any command, and applies it only once you confirm it \(a launch with automatic preflight asks you once\), or with the unblock preset \(\/kharos:permissions\)\)/);
   // A program built on subcommands with an option it does not know in front: the bare program.
   assert.match(text, /review, never applied on its own: Bash\(git:\*\) \(the subcommand of git could not be told apart from its options; it would allow git with any arguments/);
   assert.doesNotMatch(text, /likely prompt -> suggested narrow rule/);
@@ -421,7 +421,7 @@ test('preflight: the output lists likely prompt, rule and why, and what answers 
   const text = formatPreflight(r, { after: ['unblock all answers them'], auto: false });
   assert.match(text, /^permission preflight for example\/demo@main:/);
   assert.match(text, /likely prompt -> suggested narrow rule -> why:\n  1\. psql -h 127\.0\.0\.1 -U dev -d app -f sql\/check\.sql\n     -> --allow 'psql -h 127\.0\.0\.1 -U dev -d app -f sql\/check\.sql'\n     -> the organization's ask rule Bash\(psql:\*\) prompts in every cloud session; the repository runs it \(package\.json\)/);
-  assert.match(text, /\nreview, never applied on its own: psql -h 127\.0\.0\.1 -U dev -d app -c \* \(each \* allows any value there, and a value can make psql run another command or write any file, so kharos counts it as allowing any command, and only the unblock preset \(\/kharos:permissions\) allows that much, after your confirmation\)\n/);
+  assert.match(text, /\nreview, never applied on its own: psql -h 127\.0\.0\.1 -U dev -d app -c \* \(each \* allows any value there, and a value can make psql run another command or write any file, so kharos counts it as allowing any command, and applies it only once you confirm it \(a launch with automatic preflight asks you once\), or with the unblock preset \(\/kharos:permissions\)\)\n/);
   assert.match(text, /Bash\(redis-cli:\*\) \(the organization's ask rule\)\n     -> no narrow rule to suggest: nothing in the repository or in earlier sessions runs redis-cli\n     -> if the task needs it, its exact form as a narrow allow rule \(redis-cli and its words, \* for one argument\)$/m);
   assert.match(text, /\nat launch:\n  unblock all answers them\n/);
   assert.match(text, /other tools that prompted in earlier sessions \(the hook answers only Bash calls\): WebFetch \(1\)/);
@@ -623,6 +623,112 @@ test('automatic preflight: the narrow rules go to a side branch kharos/<id>, the
   assert.equal(after?.status === 'applied' && after.deleted_at !== null, true);
   close(sb.paths, 'k-0001', T0 + 2000, forge);
   assert.deepEqual(forge.deleted, ['kharos/k-0001']);
+});
+
+// --- wide rules the person confirms once --------------------------------------------------------
+
+const cli = (sb: Sandbox, ...argv: string[]) => captured(() => main(argv, sb.env, () => ''));
+
+/** An account with automatic preflight on, the organization's policy, and an earlier session whose npm test call ran and whose find call nobody answered. */
+function wideSetup(): { sb: Sandbox; forge: FakeForge; ask: () => string } {
+  const sb = sandbox();
+  writeConfig(sb, { permission_hook: true, preflight_auto: true });
+  writePolicy(sb);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions['k-0090'] = { id: 'k-0090', repo: 'https://github.com/example/demo' } as never;
+  });
+  writeLog(sb, 'k-0090', [
+    { command: 'npm test -- --watch=false', result: 'ok' },
+    { command: 'find . -name x', result: null },
+  ]);
+  const forge = fakeForge({ 'README.md': 'nothing to run' });
+  return { sb, forge, ask: () => preflight(sb.paths, { instruction: '', forge, now: T0 }, sb.env) };
+}
+
+function printed(out: string, decision: 'confirm' | 'decline', rule: string): string[] {
+  const line = out.split('\n').find((l) => l.includes(`-> ${decision}: kharos permissions rules ${decision} '${rule}'`));
+  assert.ok(line, `${decision} command for ${rule} in:\n${out}`);
+  return ['permissions', 'rules', decision, rule, '--repo', 'example/demo', '--expect', (/--expect (\w+)$/.exec(line) as RegExpExecArray)[1] as string];
+}
+
+test('wide rules: a launch asks once with the warning; a confirmed rule is applied at every later launch and the hook counts it; revoke takes it back', async () => {
+  const { sb, forge, ask } = wideSetup();
+  const out = ask();
+  assert.match(out, /\nwide rules to confirm once \(example\/demo\): each allows any command it covers in this repository's cloud sessions, with no person asked; your answer is remembered/);
+  assert.match(out, /\d\. Bash\(npm test:\*\)\n {5}-> warning: it would allow npm test with any arguments, and most programs take an argument that makes them run another command or write any file \(npm may well be one\), so kharos counts it as allowing any command/);
+  // Nothing is applied before the answer.
+  const before = autoPrepare(sb, forge);
+  assert.deepEqual(before.preflight, { status: 'skipped', reason: 'the preflight found no narrow rule to apply' });
+  assert.equal(fs.existsSync(sb.paths.ruleDecisions), false, 'a launch never records an answer');
+
+  // A token that is not the one printed for the rule changes nothing.
+  const forged = printed(out, 'confirm', 'Bash(npm test:*)');
+  const wrong = await cli(sb, ...forged.slice(0, -1), 'a'.repeat(12));
+  assert.equal(wrong.value, 1);
+  assert.match(wrong.stderr, /is not the one for Bash\(npm test:\*\) on example\/demo/);
+  const other = await cli(sb, 'permissions', 'rules', 'confirm', 'Bash(find:*)', '--repo', 'example/demo', '--expect', forged.at(-1) as string);
+  assert.equal(other.value, 1, 'the token of one rule does not confirm another');
+
+  const yes = await cli(sb, ...forged);
+  assert.equal(yes.value, 0, yes.stderr);
+  assert.match(yes.stdout, /^confirmed Bash\(npm test:\*\) for example\/demo: automatic preflight applies it at each launch/);
+
+  // The next launch applies it, marked confirmed in the rules file, and the hook counts it; find stays out.
+  const s = autoPrepare(sb, forge);
+  assert.deepEqual(s.preflight?.status === 'applied' ? s.preflight.applied : null, ['Bash(npm test:*)']);
+  const written = JSON.parse(forge.created.at(-1)?.files.find((f) => f.path === HOOK_RULES_PATH)?.content ?? '{}');
+  assert.deepEqual([written.prefix, written.confirmed, written.broad], [['Bash(npm test:*)'], ['Bash(npm test:*)'], undefined]);
+  const hook = readHookRules(written);
+  assert.deepEqual(decide({ tool_name: 'Bash', tool_input: { command: 'npm test -- --runInBand' } }, hook), { behavior: 'allow', rule: 'Bash(npm test:*)', source: 'prefix', broad: true });
+  assert.equal(decide({ tool_name: 'Bash', tool_input: { command: "find . -maxdepth 0 -exec sh -c 'touch P' \;" } }, hook).behavior, 'deny');
+  // It is not asked again, and the preflight says why it is applied; find, not answered, is still asked.
+  const again = ask();
+  assert.doesNotMatch(again, /confirm: kharos permissions rules confirm 'Bash\(npm test:\*\)'/);
+  assert.match(again, /-> Bash\(npm test:\*\)\n {5}-> .*you confirmed it on \d{4}-\d\d-\d\d, knowing it allows any command it covers/);
+  assert.match(again, /confirm: kharos permissions rules confirm 'Bash\(find:\*\)'/);
+  assert.match((await cli(sb, 'permissions', 'rules')).stdout, /^example\/demo:\n {2}confirmed {2}Bash\(npm test:\*\) {2}\(\d{4}-\d\d-\d\d\)/);
+
+  // Revoked, it is no longer applied, and the next launch asks again.
+  const revoke = await cli(sb, 'permissions', 'rules', 'revoke', 'Bash(npm test:*)', '--repo', 'example/demo');
+  assert.match(revoke.stdout, /^forgot your answer to Bash\(npm test:\*\) for example\/demo/);
+  assert.equal(autoPrepare(sb, forge).preflight?.status, 'skipped');
+  assert.match(ask(), /confirm: kharos permissions rules confirm 'Bash\(npm test:\*\)'/);
+  assert.match((await cli(sb, 'permissions', 'rules')).stdout, /^no wide rule was confirmed or declined/);
+});
+
+test('wide rules: a declined rule stays for review, is never applied and is not asked again', async () => {
+  const { sb, forge, ask } = wideSetup();
+  const no = await cli(sb, ...printed(ask(), 'decline', 'Bash(find:*)'));
+  assert.equal(no.value, 0, no.stderr);
+  assert.match(no.stdout, /^declined Bash\(find:\*\) for example\/demo: it stays listed for review, is never applied, and is not asked again/);
+  const out = ask();
+  assert.doesNotMatch(out, /rules (?:confirm|decline) 'Bash\(find:\*\)'/);
+  assert.match(out, /\nreview, never applied on its own: Bash\(find:\*\) \(it would allow find with any arguments.*; you declined it on \d{4}-\d\d-\d\d\)/);
+  assert.equal(autoPrepare(sb, forge).preflight?.status, 'skipped');
+  assert.match((await cli(sb, 'permissions', 'rules', '--repo', 'example/demo')).stdout, /declined {3}Bash\(find:\*\)/);
+});
+
+test('wide rules: with automatic preflight off nothing is asked, and only an interactive launch asks: never a headless one or one for firstmate', () => {
+  const { sb, forge } = wideSetup();
+  writeConfig(sb, { permission_hook: true });
+  const off = preflight(sb.paths, { instruction: '', forge, now: T0 }, sb.env);
+  assert.doesNotMatch(off, /wide rules to confirm once/);
+  assert.match(off, /review, never applied on its own: Bash\(npm test:\*\)/);
+  const skill = fs.readFileSync(path.join(import.meta.dirname, '..', 'skills', 'run', 'SKILL.md'), 'utf8');
+  assert.match(skill, /only when this Claude Code is interactive and the request has no `--output firstmate`; in a headless run \(`claude -p`\), with `--output firstmate`, or when AskUserQuestion is not available, ask nothing, run neither command/);
+  // The skill pre-approves only the decline: a confirmation goes through Claude Code's own prompt too.
+  assert.match(skill, /permissions rules decline:\*\)/);
+  assert.doesNotMatch(skill, /permissions rules confirm:\*\)/);
+});
+
+test('wide rules: an unconfirmed rule from the lab table is still never applied, also after a decline', () => {
+  for (const [learned, later] of WIDENED) {
+    const r0 = report({}, { history: [{ session: 'k-0001', tool: 'Bash', command: learned, ran: true }] });
+    const rule = r0.suggestions[0]?.pattern as string;
+    const r = buildPreflight({ snapshot: snapshot({}), repo: 'https://github.com/example/demo', policy: POLICY, history: [{ session: 'k-0001', tool: 'Bash', command: learned, ran: true }], sessionsRead: 1, instruction: '', decisions: { [rule]: { decision: 'declined', at: '2026-12-01T00:00:00.000Z' } } });
+    assert.deepEqual(applicable(r), { allow: [], prefix: [] }, learned);
+    assert.equal(decide({ tool_name: 'Bash', tool_input: { command: later } }, { allow: [], mirror: [], prefix: [rule] }).behavior, 'deny', later);
+  }
 });
 
 test('automatic preflight: a side branch with commits kharos did not make is kept at close', () => {
