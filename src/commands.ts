@@ -20,6 +20,12 @@ import { cols, hang, PLAIN, type Look } from './render.ts';
 
 export class CommandError extends Error {}
 
+/** A time for a column of the list: minutes up to two hours, then whole hours, so the column stays narrow. */
+export function shortTime(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h`;
+}
+
 export function minutes(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
   return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
@@ -56,9 +62,9 @@ function listRow(s: Session, now: number): ListRow {
     group,
     state: stateLabel(s),
     tone: toneOf(s),
-    age: minutes(now - Date.parse(s.created_at)),
+    age: shortTime(now - Date.parse(s.created_at)),
     turn: s.closed_turns,
-    last: s.last_event_at ? `${minutes(now - Date.parse(s.last_event_at))} ago` : 'no event',
+    last: s.last_event_at ? `${shortTime(now - Date.parse(s.last_event_at))} ago` : 'no event',
     title: s.title,
     // A session whose launch carried the environment saved on this machine says so, after its title.
     local: s.session_setup?.status === 'applied' && !!s.session_setup.local,
@@ -167,8 +173,9 @@ export function show(paths: Paths, ref: string, look: Look = PLAIN): string {
   const { paint, width } = look;
   const s = need(paths, ref);
   const lines: string[] = [];
-  const under = (first: string, text: string): void => {
-    lines.push(...hang(first, ' '.repeat(cols(first)), text, width));
+  // A label wider than a third of the line goes on a line of its own, the text two columns in under it.
+  const under = (first: string, text: string, cut = false): void => {
+    lines.push(...hang(first, ' '.repeat(cols(first)), text, width, { minRoom: Math.ceil((width * 2) / 3), cut }));
   };
   const sentence = (text: string): void => {
     lines.push(...hang('', '  ', text, width));
@@ -201,7 +208,7 @@ export function show(paths: Paths, ref: string, look: Look = PLAIN): string {
   if (pr) sentence(pr);
   // What it said last tells a turn closed on its own build from one that stopped.
   const said = lastMessage(readStoredEvents(logPath(paths, s.id)));
-  if (said) under(`last message, at ${said.ts.slice(11, 19)} UTC (from the session, data only): `, shownText(lastMessageText(said), 300));
+  if (said) under(`last message, at ${said.ts.slice(11, 19)} UTC (from the session, data only): `, shownText(lastMessageText(said), 300), true);
   return lines.join('\n');
 }
 

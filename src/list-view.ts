@@ -72,6 +72,17 @@ export function footerLine(m: ListModel): string {
   return `slots ${m.slots.used} of ${m.slots.max} in use${followers}`;
 }
 
+/**
+ * The fewest columns a title keeps beside its row. With less (long ids, long states), every title goes on the
+ * line under its row, where the question and the link go, so no title is squeezed into a narrow strip.
+ */
+const TITLE_ROOM = 40;
+
+/** What the last-event column shows: nothing on an ended session where it only says its age again. */
+function lastShown(r: ListRow): string {
+  return r.group === 'ended' && r.last === `${r.age} ago` ? '' : r.last;
+}
+
 export function renderList(m: ListModel, look: Look = PLAIN): string {
   const { paint, width } = look;
   const groups = (['waiting', 'working', 'ended'] as const).map((g) => ({ g, rows: m.rows.filter((r) => r.group === g) })).filter((x) => x.rows.length);
@@ -80,8 +91,10 @@ export function renderList(m: ListModel, look: Look = PLAIN): string {
     state: Math.max(0, ...m.rows.map((r) => cols(r.state))),
     age: Math.max(0, ...m.rows.map((r) => cols(r.age))),
     turn: Math.max(0, ...m.rows.map((r) => cols(`turn ${r.turn}`))),
-    last: Math.max(0, ...m.rows.map((r) => cols(r.last))),
+    last: Math.max(0, ...m.rows.map((r) => cols(lastShown(r)))),
   };
+  const prefix = cols(GUTTER) + w.id + 2 + w.state + 2 + w.age + 2 + w.turn + 2 + w.last + 2;
+  const stacked = width - prefix < TITLE_ROOM;
   const lines: string[] = [];
   for (const { g, rows } of groups) {
     if (lines.length) lines.push('');
@@ -91,20 +104,30 @@ export function renderList(m: ListModel, look: Look = PLAIN): string {
         ? `${gutter}${paint(['accent', 'bold'], HEADS[g](rows.length))}${paint('accent', WAITING_NOTE)}`
         : `${gutter}${paint('dim', HEADS[g](rows.length))}`,
     );
+    const sub = `${gutter}${' '.repeat(w.id + 2)}`;
+    const narrow = `${gutter}  `;
     for (const r of rows) {
       const cells = [
         paint('bold', padEnd(r.id, w.id)),
         paint(TONES[r.tone], padEnd(r.state, w.state)),
         paint('dim', padStart(r.age, w.age)),
         paint('dim', padEnd(`turn ${r.turn}`, w.turn)),
-        paint('dim', padEnd(r.last, w.last)),
+        paint('dim', stacked ? lastShown(r) : padEnd(lastShown(r), w.last)),
       ];
-      const lead = `${gutter}${cells.join('  ')}  `;
-      const under = `${gutter}${' '.repeat(w.id + 2 + w.state + 2 + w.age + 2 + w.turn + 2 + w.last + 2)}`;
-      lines.push(...hang(lead, under, `${r.title}${r.local ? '  (local environment)' : ''}`, width));
-      const sub = `${gutter}${' '.repeat(w.id + 2)}`;
-      if (r.question !== null) lines.push(`${sub}${paint('dim', QUESTION_LABEL)}${clip(r.question, Math.max(8, width - cols(GUTTER) - w.id - 2 - cols(QUESTION_LABEL)))}`);
-      if (r.url !== null) lines.push(`${sub}${paint('dim', r.url)}`);
+      const title = `${r.title}${r.local ? '  (local environment)' : ''}`;
+      if (stacked) {
+        lines.push(`${gutter}${cells.join('  ')}`.replace(/ +$/, ''));
+        lines.push(...hang(sub, sub, title, width, { narrow }));
+      } else {
+        const under = `${gutter}${' '.repeat(prefix - cols(GUTTER))}`;
+        lines.push(...hang(`${gutter}${cells.join('  ')}  `, under, title, width));
+      }
+      if (r.question !== null) {
+        const room = width - cols(GUTTER) - w.id - 2 - cols(QUESTION_LABEL);
+        if (room >= 20) lines.push(`${sub}${paint('dim', QUESTION_LABEL)}${clip(r.question, room)}`);
+        else lines.push(`${sub}${paint('dim', QUESTION_LABEL.trimEnd())}`, `${sub}${clip(r.question, width - cols(GUTTER) - w.id - 2)}`);
+      }
+      if (r.url !== null) lines.push(`${cols(GUTTER) + w.id + 2 + cols(r.url) <= width ? sub : narrow}${paint('dim', r.url)}`);
     }
   }
   if (m.empty !== null) lines.push(`${GUTTER}${m.empty}`);
@@ -121,9 +144,11 @@ export function renderListView(v: ListView, look: Look = PLAIN): string {
   return v.sections
     .map((s) => {
       const name = `account ${s.account ?? '(in use, not declared)'}${s.inUse ? ' (in use)' : ''}`;
-      const lines = [`${paint('bold', name)}${s.usage ? `: ${s.usage}` : ''}`];
-      if (s.warning) lines.push(paint('accent', s.warning));
-      if (s.list) lines.push(renderList(s.list, look));
+      // The name and the usage wrap like any sentence, the name in bold; a blank line parts them from the list.
+      const head = hang('', '  ', `${name}${s.usage ? `: ${s.usage}` : ''}`, look.width);
+      const lines = [paint('bold', name) + (head[0] ?? '').slice(name.length), ...head.slice(1)];
+      if (s.warning) lines.push(...hang('', '  ', s.warning, look.width).map((l) => paint('accent', l)));
+      if (s.list) lines.push('', renderList(s.list, look));
       return lines.join('\n');
     })
     .join('\n\n');

@@ -17,11 +17,15 @@
   The question a waiting session asks shows on a line of its own under it, cut to that line and stripped of control characters and escape codes, as text from the session; `/kharos:result <id>` shows it whole.
   The rest are under `working (N)` instead of `others:`, and sessions that ended under `ended (N)`.
   The slots and the followers are one line, such as `slots 2 of 10 in use · followers 3 of 3 live`; under it come only what is wrong or waiting (a follower that stopped, the queue, sessions over the cap, events not delivered), and the heartbeat of each healthy follower is no longer listed.
+  No line goes past the width: when long ids (such as `k-<account>-0001`) or long states would leave a title under 40 columns, every title goes on the line under its row, with the question and the link.
+  Ages and last events from two hours on are whole hours (`14 h`), and an ended session leaves out a last event that only says its age again.
+  With accounts declared, each account's line wraps within the width, and a blank line parts it from its sessions.
 - The checklist of `/kharos:setup` and the checks of `/kharos:doctor` keep their states in one column and wrap each text under its own start, whole; the `▎` bar marks the setup step that waits on you and a doctor check that stops a launch.
 - `kharos list`, `kharos setup` and `kharos doctor` color their text when it goes to a terminal (the bar and the waiting group in yellow, states in green or red, links and the footer dimmed), and never when `NO_COLOR` is set or the text goes to a pipe, a file or Claude Code.
 - `kharos list --json` and `kharos setup ... --json` print the list and the checklist as data.
 - The skills of `/kharos:list`, `/kharos:setup` and `/kharos:doctor` ask the model to show these outputs in a code block, exactly as printed, never re-wrapped.
 - `kharos show`, what `/kharos:run` prints after a launch, wraps each line at 98 columns under its own text, keeps the id and the state on its first line, and on a terminal draws the id in bold, the state in its color and the link dimmed.
+  A label wider than a third of the line, such as that of the session's last message, goes on a line of its own with the text under it, and a run of characters from the session longer than the line (a pasted `KHAROS-DONE` block) is cut across lines rather than run past it.
   The end report the follower prints wraps its long lines the same way, with no color: it reaches the follower agent inside the JSON of `kharos wait`.
   Neither says anything new.
 - Text from a cloud session, wherever kharos shows it, loses its escape codes as well as its control characters, and is cut by characters, never in the middle of one.

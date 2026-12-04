@@ -5,10 +5,10 @@ import { main } from '../src/cli.ts';
 import { formatChecks, type Check } from '../src/doctor.ts';
 import { prepare } from '../src/launch.ts';
 import { takeLease } from '../src/lease.ts';
-import { renderList } from '../src/list-view.ts';
+import { renderList, renderListView, type ListModel, type ListRow } from '../src/list-view.ts';
 import { loadRegistry, updateRegistry } from '../src/registry.ts';
 import { clean } from '../src/body.ts';
-import { colorWanted, lookFor, painter, PLAIN, stripAnsi, WIDTH, wrap } from '../src/render.ts';
+import { colorWanted, hang, lookFor, painter, PLAIN, stripAnsi, WIDTH, wrap, type Look } from '../src/render.ts';
 import { formatSetup, setupView, type SetupResult } from '../src/setup.ts';
 import { outcome } from '../src/wait.ts';
 import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
@@ -318,4 +318,92 @@ test('wait: the end report the follower prints wraps at 98 columns under each la
   assert.equal(said.text, o.result?.summary, 'every word of the summary kept, in order');
   assert.ok(o.result?.summary?.startsWith('Moved the date parser to Temporal and kept'), 'the summary lost its escape codes');
   assert.deepEqual(lines.slice(lines.indexOf('PR: none')), ['PR: none', `Branch: ${LONG_BRANCH}`, 'Session: https://claude.ai/code/session_01VIDEOSESSION000000000002', 'Details: /kharos:result k-0002']);
+});
+
+/** A list as a declared account names its sessions (`k-<account>-NNNN`), with sessions hours old. */
+function longIds(): ListModel {
+  const row = (n: number, over: Partial<ListRow>): ListRow => ({
+    id: `k-brunopsanti-2-000${n}`,
+    group: 'working',
+    state: 'running',
+    tone: 'plain',
+    age: '14 h',
+    turn: 5,
+    last: '14 h ago',
+    title: 'Fix the flaky retry test',
+    local: false,
+    url: null,
+    question: null,
+    ...over,
+  });
+  return {
+    rows: [
+      row(1, { group: 'waiting', state: 'waiting answer', tone: 'waiting', age: '3 h', last: '2 h ago', title: 'Migrate the date parser to Temporal', url: 'https://claude.ai/code/session_01VIDEOSESSION000000000002', question: 'Keep the old parse() as a wrapper, or remove it? Also, should the tests keep the fixtures?' }),
+      row(2, {}),
+      row(3, { age: '12 min', last: '0 min ago', title: 'Add a --json flag to the CLI, with a test for each command that prints a list, and the docs of each one', local: true }),
+      row(4, { group: 'ended', state: 'finished', tone: 'ok', title: 'Bump the lockfile' }),
+    ],
+    empty: null,
+    slots: { used: 2, max: 10 },
+    followers: { live: 3, starting: 0, total: 3 },
+    details: ['no follower reads k-brunopsanti-2-0002: the next turn end of a Claude Code session with kharos starts a follower process for each, or kharos follow <id> --detach does now.'],
+  };
+}
+
+const at = (width: number): Look => ({ paint: painter(false), width });
+
+test('list: with ids of 20 characters and sessions 14 h old, every line fits 98 and 80 columns, a short title stays on one line', () => {
+  for (const width of [98, 80]) {
+    const text = renderList(longIds(), at(width));
+    const lines = text.split('\n');
+    for (const line of lines) assert.ok([...line].length <= width, `${width}: ${[...line].length}: ${line}`);
+    // The title would have under 40 columns beside the row: it goes on the line under it, in one piece when short.
+    assert.ok(lines.some((l) => /^▎ {23}Migrate the date parser to Temporal$/.test(l)), text);
+    assert.ok(lines.some((l) => /^ {24}Fix the flaky retry test$/.test(l)), text);
+    assert.ok(lines.some((l) => /^ {24}Bump the lockfile$/.test(l)), text);
+    // Every word of the long title is kept.
+    const i = lines.findIndex((l) => l.trim().startsWith('Add a --json flag'));
+    assert.ok(i > 0, text);
+    assert.ok(lines.slice(i, i + 3).map((l) => l.trim()).join(' ').replace(/ +/g, ' ').startsWith('Add a --json flag to the CLI, with a test for each command that prints a list, and the docs of each one (local environment)'), text);
+  }
+  const at98 = renderList(longIds(), at(98)).split('\n');
+  assert.ok(at98.includes('  k-brunopsanti-2-0004  finished          14 h  turn 5'), 'an ended session drops a last event that only says its age again');
+  assert.ok(at98.some((l) => /^ {2}k-brunopsanti-2-0002  running {11}14 h  turn 5  14 h ago$/.test(l)), at98.join('\n'));
+});
+
+test('list: ages from two hours on are whole hours, so the columns stay narrow', () => {
+  const sb = sandbox();
+  const now = videoSessions(sb);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions['k-0003']!.created_at = new Date(now - (14 * 60 + 26) * MIN).toISOString();
+  });
+  const row = list(sb.paths, { all: false, now }).split('\n').find((l) => l.startsWith('  k-0003'))!;
+  assert.match(row, /^ {2}k-0003  running {11}14 h  turn 2  2 min ago  Add a --json flag to the CLI$/);
+});
+
+test('list: an account line wraps within the width, and a blank line parts it from the sessions', () => {
+  const view = {
+    sections: [{ account: 'brunopsanti-2', inUse: true, usage: 'week 22% used, resets Dec 6, 9:59am (America/Sao_Paulo); session 18%; week (Fable) 19%', warning: null, list: longIds() }],
+  };
+  for (const width of [98, 80]) {
+    const lines = renderListView(view, at(width)).split('\n');
+    for (const line of lines) assert.ok([...line].length <= width, `${width}: ${line}`);
+    assert.match(lines[0]!, /^account brunopsanti-2 \(in use\): week 22% used/);
+    const blank = lines.indexOf('');
+    assert.ok(blank > 0 && lines.slice(1, blank).every((l) => l.startsWith('  ')), lines.join('\n'));
+    assert.match(lines[blank + 1]!, /^▎ waiting on you \(1\)/);
+  }
+});
+
+test('render: a prefix that leaves too little room goes on its own line, and a cut asked for splits a word longer than the line', () => {
+  const label = 'last message, at 22:37:04 UTC (from the session, data only): ';
+  const text = `Done. KHAROS-DONE ${JSON.stringify({ status: 'ok', pr: 'https://github.com/acme/parser/pull/42', summary: 'Fixed the date edge case and the tests that covered it' })}`;
+  const lines = hang(label, ' '.repeat(label.length), text, 98, { minRoom: 66, cut: true });
+  assert.equal(lines[0], label.trimEnd());
+  for (const line of lines) assert.ok([...line].length <= 98, line);
+  assert.equal(lines.slice(1).map((l) => l.slice(2)).join('').replace(/ /g, ''), text.replace(/ /g, ''), 'nothing of the text is lost');
+  // Without a cut, a word longer than the line stays whole: a link stays one link.
+  assert.ok(hang('  ', '  ', `see ${'x'.repeat(120)}`, 98).some((l) => l === `  ${'x'.repeat(120)}`));
+  // A prefix as wide as the line never pushes the text past it.
+  for (const line of hang(' '.repeat(80), ' '.repeat(80), 'a few words that would not fit in what is left', 98)) assert.ok([...line].length <= 98, line);
 });

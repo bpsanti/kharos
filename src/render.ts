@@ -87,34 +87,54 @@ export function clip(text: string, width: number): string {
 }
 
 /**
- * A text broken at its spaces into lines of at most `width` columns. A word is never cut: one longer than a line,
- * such as a link, a path or a branch name, goes on a line of its own, whole, and runs past the width. Every word
- * is kept, in order, so nothing of the text is lost to the layout.
+ * A text broken at its spaces into lines of at most `width` columns. A word is never cut unless `cut` asks for it:
+ * one longer than a line, such as a link, a path or a branch name, goes on a line of its own, whole, and runs past
+ * the width. Every word is kept, in order, so nothing of the text is lost to the layout.
  */
-export function wrap(text: string, width: number): string[] {
+export function wrap(text: string, width: number, cut = false): string[] {
+  const w = Math.max(1, width);
   const out: string[] = [];
   let line = '';
   for (const word of text.split(' ')) {
-    if (line !== '' && cols(line) + 1 + cols(word) <= width) {
+    if (line !== '' && cols(line) + 1 + cols(word) <= w) {
       line = `${line} ${word}`;
       continue;
     }
     if (line !== '') out.push(line.trimEnd());
-    line = word;
+    let rest = [...word];
+    while (cut && rest.length > w) {
+      out.push(rest.slice(0, w).join(''));
+      rest = rest.slice(w);
+    }
+    line = rest.join('');
   }
   out.push(line.trimEnd());
   return out;
 }
 
+export interface HangOptions {
+  /** Cut a word longer than the room, for text from a session, where one run of characters can be any length. */
+  cut?: boolean;
+  /** The fewest columns the text may have after the prefix; with less, the prefix goes on a line of its own. */
+  minRoom?: number;
+  /** The prefix of the text's lines when the prefix goes on a line of its own: two columns in by default. */
+  narrow?: string;
+}
+
 /**
  * A text after a prefix: `first` starts the first line and `next` the others, so the continuation lines sit
- * under the text when both are as wide, or hang further in when `next` is wider. Lines break within `width`,
- * except where one word is longer than the room, or where a prefix so wide leaves the text its least room,
- * MIN_TEXT columns.
+ * under the text when both are as wide, or hang further in when `next` is wider. When the prefix leaves the text
+ * less than `minRoom` columns, the prefix is a line of its own and the text goes under it, `narrow` in, so a wide
+ * label never squeezes the text into a strip. No line passes `width`, but for a word longer than a line when
+ * `cut` is off.
  */
-export function hang(first: string, next: string, text: string, width: number): string[] {
-  const room = Math.max(MIN_TEXT, width - Math.max(cols(stripAnsi(first)), cols(stripAnsi(next))));
-  return wrap(text, room).map((line, i) => `${i === 0 ? first : next}${line}`);
+export function hang(first: string, next: string, text: string, width: number, opts: HangOptions = {}): string[] {
+  const room = width - Math.max(cols(stripAnsi(first)), cols(stripAnsi(next)));
+  if (room >= (opts.minRoom ?? MIN_TEXT)) return wrap(text, room, opts.cut).map((line, i) => `${i === 0 ? first : next}${line}`);
+  const narrow = opts.narrow ?? '  ';
+  const body = wrap(text, width - cols(stripAnsi(narrow)), opts.cut).map((line) => `${narrow}${line}`);
+  const label = first.replace(/ +$/, '');
+  return stripAnsi(label).trim() === '' ? body : [label, ...body];
 }
 
 // An escape sequence: a CSI (ESC [ ... final byte), an OSC (ESC ] ... BEL or ESC \), or a lone ESC with one character.
@@ -151,8 +171,9 @@ export function renderChecklist(rows: readonly CheckRow[], look: Look): string[]
     const mark = wMark ? `${padEnd(r.mark, wMark)} ` : '';
     const lead = `${gutter}${mark}${paint(r.tone, padEnd(r.state, wState))}  `;
     const under = `${gutter}${' '.repeat(cols(mark) + wState + 2)}`;
-    lines.push(...hang(lead, under, r.text, width));
-    for (const m of r.more) lines.push(...hang(under, under, m, width));
+    const narrow = `${gutter}    `;
+    lines.push(...hang(lead, under, r.text, width, { narrow }));
+    for (const m of r.more) lines.push(...hang(under, under, m, width, { narrow }));
   }
   return lines;
 }
