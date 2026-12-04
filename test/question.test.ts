@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { QUESTIONS_END, QUESTIONS_START } from '../src/preflight.ts';
+import { QUESTIONS_END, QUESTIONS_START, wideRuleQuestions, type Suggestion } from '../src/preflight.ts';
 import { cappedList, DETAILS_RUNS, fencedFile, LIST_COLUMNS, LIST_FRAME_ROWS, listCall, listRows, listTextRows, oneByOneCalls, wrappedRows } from '../src/question.ts';
 import { assertQuestionFits, listOf, listsOf, type ListQuestion } from './helpers.ts';
 
@@ -103,12 +103,19 @@ test('question: the questions the doctor and run skills write out are one list e
   for (const q of [...doctor, ...run]) assertQuestionFits(q);
 });
 
-test('question: the run skill asks the wide rules one call each from the questions the preflight prints, and shows the person everything but them', () => {
+test('question: every marker the run skill names for the wide-rule questions is a line the preflight prints', () => {
   const skill = fs.readFileSync(path.join(ROOT, 'skills/run/SKILL.md'), 'utf8');
-  assert.ok(skill.includes(`except the text between \`${QUESTIONS_START}\` and \`${QUESTIONS_END}\``), 'the person is not shown the questions block');
-  assert.match(skill, /ask one AskUserQuestion call that holds that question alone, single-select, with the header it names/);
-  assert.match(skill, /never put two questions in one call/);
-  assert.match(skill, /each under its own `--- question i of N ---` line: ask them in turn, in the order printed, one call each, and run the command of each answer before you ask the next/);
-  assert.match(skill, /Label neither option as recommended, and never answer for the person/);
-  assert.doesNotMatch(skill, /one question per rule, in the order listed/, 'the old call with one question per rule is gone');
+  const markers = [...skill.matchAll(/`(--- [^`]+ ---)`/g)].map((m) => m[1] as string);
+  const callStart = /after a line that starts with `([^`]+)`/.exec(skill)?.[1];
+  const rule = (p: string) => ({ pattern: `Bash(${p}:*)`, prompt: `${p} <any arguments>`, refusal: `it would allow ${p} with any arguments` }) as Suggestion;
+  const lines = wideRuleQuestions('example/demo', [rule('find'), rule('npm test')]);
+  assert.deepEqual([lines[0], lines.at(-1)], [QUESTIONS_START, QUESTIONS_END]);
+  assert.deepEqual(new Set(markers), new Set([QUESTIONS_START, QUESTIONS_END, '--- question i of N ---']));
+  assert.deepEqual(
+    lines.filter((l) => /^--- question \d+ of \d+ ---$/.test(l)),
+    ['--- question 1 of 2 ---', '--- question 2 of 2 ---'],
+  );
+  const first = listCall('Q?', [{ label: 'A', recommended: false, runs: 'a', description: 'a' }], null, 'H')[0] as string;
+  assert.ok(callStart !== undefined && first.startsWith(callStart), `a list call starts with what the skill quotes: ${callStart}`);
+  assert.equal(lines.filter((l) => l.startsWith(callStart)).length, 2, 'each wide rule is one list call');
 });
