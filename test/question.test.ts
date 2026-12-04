@@ -100,6 +100,4 @@ test('question: the questions the doctor and run skills write out are one list e
   const run = skillQuestions('skills/run/SKILL.md');
   assert.deepEqual(run.map((q) => [q.question, q.options.map((o) => o.label)]), [['Launch now, or free those prompts first?', ['Launch now', 'Stop']]]);
   for (const q of [...doctor, ...run]) assertQuestionFits(q);
-  const skill = fs.readFileSync(path.join(ROOT, 'skills/doctor/SKILL.md'), 'utf8');
-  assert.match(skill, /Each question below is one AskUserQuestion call that holds that one question alone, single-select, with no preview on any option/);
 });

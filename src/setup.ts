@@ -764,7 +764,7 @@ function maxOpenQuestion(q: MaxOpenQuestion): string[] {
     label: String(n),
     ...(i === 0 ? { recommended: true } : {}),
     runs: `step 3 with --max-open ${n}`,
-    description: `Up to ${n} cloud sessions open at once on this account; a launch past ${n} waits in kharos's queue and starts when one closes.`,
+    description: `Up to ${n} cloud sessions open at once on this account; a launch past ${n} is refused, or with --queue in auto mode waits in kharos's queue until one closes.`,
   }));
   const question = `How many cloud sessions may be open at once on this account? Open now: ${q.open}. Each open session spends plan usage like any other (ten at once spend ten times). Another number: type it in Other.`;
   return listCall(question, options, null, 'Sessions');
@@ -801,7 +801,7 @@ function envDraftQuestion(n: Extract<Next, { kind: 'ask-env-draft' }>): string[]
     `${n.offer.question}${n.session ? ` Here ${n.session}.` : ''}`,
     [
       { label: 'Draft it', recommended: true, runs: n.command, description: n.offer.draft },
-      { label: "Don't draft it", runs: 'step 3 with --env-draft off, kept from then on', description: 'Setup goes on as it is, with no drafted environment, and does not offer it again.' },
+      { label: "Don't draft it", runs: 'step 3 with --env-draft off, kept from then on', description: 'Setup goes on as it is, with no drafted environment, and does not offer it again in this run.' },
     ],
     null,
     'Environment',

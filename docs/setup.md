@@ -50,7 +50,7 @@ Every option keeps its whole explanation, what it does and what it costs.
 | `/kharos:permissions off` | none | you asked to take unblock all back |
 
 Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), alone, once every other step is settled and before the profile is written.
-It offers 10 (the default), 5 or 20, each saying that a launch past it waits in kharos's queue, and any other number can be typed.
+It offers 10 (the default), 5 or 20, each saying that a launch past it is refused, or waits in kharos's queue when made with `--queue` in auto mode, and any other number can be typed.
 The cap is kharos's own: each running session spends plan usage like any other session, the service publishes no limit on concurrent cloud sessions, and it caps runs started by hand at 30 per routine and 100 per account per hour.
 A session holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way; one stopped and waiting on you holds none, so answering several of them at once can run more than the cap for a while ([states.md](states.md#the-slot)).
 

@@ -195,7 +195,7 @@ test('env draft: a launch branch with no declaration gets the offer, with the co
   );
   assert.match(q.options[0]?.description ?? '', /^kharos copies main into a folder of its own \(your checkout is not touched\)/);
   assert.match(q.options[0]?.description ?? '', /nothing is run, and no pull request is opened\.$/);
-  assert.equal(q.options[1]?.description, 'Setup goes on as it is, with no drafted environment, and does not offer it again.');
+  assert.equal(q.options[1]?.description, 'Setup goes on as it is, with no drafted environment, and does not offer it again in this run.');
   assert.match(text, /next: ask-env-draft$/);
   assert.equal(loadConfig(sb.paths).exists, false, 'no profile before the answer');
   assert.equal(fs.existsSync(sb.paths.drafts), false, 'no copy before the yes');

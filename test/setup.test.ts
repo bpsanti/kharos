@@ -602,7 +602,7 @@ test('setup: asks once per account how many sessions may be open at once, alone 
       ['20', false, 'step 3 with --max-open 20'],
     ],
   );
-  assert.equal(q.options[0]?.description, "Up to 10 cloud sessions open at once on this account; a launch past 10 waits in kharos's queue and starts when one closes.");
+  assert.equal(q.options[0]?.description, "Up to 10 cloud sessions open at once on this account; a launch past 10 is refused, or with --queue in auto mode waits in kharos's queue until one closes.");
   assert.match(formatSetup(r), /next: ask-max-open$/);
   assert.equal(loadConfig(sb.paths).exists, false);
 
