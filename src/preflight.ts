@@ -25,6 +25,7 @@ import { hooksBlocked, type ManagedPolicy } from './managed-policy.ts';
 import { allowRefusal, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hookState, prefixRefusal, type HookFiles } from './permission-hook.ts';
 import { parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
 import type { Paths } from './paths.ts';
+import { listCall } from './question.ts';
 import { loadRegistry, logPath } from './registry.ts';
 import { answerCommand, type RepoDecisions, type RuleAnswer } from './rule-decisions.ts';
 
@@ -632,12 +633,60 @@ export function confirmedPrefixes(r: PreflightReport): string[] {
   return r.suggestions.filter((s) => s.status === 'suggested' && s.kind === 'prefix' && s.wide).map((s) => s.pattern);
 }
 
-/** Most wide rules one launch asks about: one question each, in one call. */
+/** Most wide rules one launch asks about: one question each, in its own call. */
 export const MAX_ASKED = 4;
 
 /** The wide rules the person has not answered yet, which a launch asks about, at most MAX_ASKED. */
 export function toConfirm(r: PreflightReport): Suggestion[] {
   return r.repo === null ? [] : r.suggestions.filter((s) => s.status === 'review' && s.wide && s.answer === null);
+}
+
+/**
+ * The question about one wide rule, as a list on one screen: keep it for review (the decline command) or confirm it
+ * (the confirm command), each saying in plain words what it does. Neither is recommended: only the person knows
+ * whether the repository's cloud sessions may run what the rule covers.
+ */
+function wideRuleQuestion(repo: string, s: Suggestion, account: string | undefined): string[] {
+  const slug = repoSlug(repo);
+  const oneLine = (t: string) => t.replace(/\s+/g, ' ').trim();
+  return listCall(
+    oneLine(`Confirm the wide rule ${s.pattern} for ${slug}? Warning: ${s.refusal ?? ''}`),
+    [
+      {
+        label: 'Keep it for review',
+        runs: answerCommand('decline', repo, s.pattern, account),
+        description: `It is never applied and is not asked again; it stays listed for review. \`kharos permissions rules revoke\` brings the question back.`,
+      },
+      {
+        label: 'Confirm it',
+        runs: answerCommand('confirm', repo, s.pattern, account),
+        description: oneLine(`Each launch of ${slug} applies it from now on: its cloud sessions run ${s.prompt} with no one asked, and an argument can make that run any other command or write any file. \`kharos permissions rules revoke\` takes it back.`),
+      },
+    ],
+    null,
+    'Permissions',
+  );
+}
+
+/** The markers around the questions the preflight output holds for the skill, which the person is not shown. */
+export const QUESTIONS_START = '--- questions ---';
+export const QUESTIONS_END = '--- end of questions ---';
+
+/**
+ * The questions about the wide rules a launch asks: one per rule, each in a call of its own, in turn (a call
+ * with several questions would bring tabs and a Submit step). Each answer runs its own command at once, so an
+ * answer given is kept when a later one is not.
+ */
+export function wideRuleQuestions(repo: string, rules: readonly Suggestion[], account?: string): string[] {
+  const calls = rules.map((s) => wideRuleQuestion(repo, s, account));
+  const out = [QUESTIONS_START];
+  if (calls.length === 1) out.push(...(calls[0] as string[]));
+  else {
+    out.push(`Ask the ${calls.length} questions below in turn, one call each and never two in one call; after each answer run what the option picked runs, then ask the next.`);
+    calls.forEach((c, i) => out.push(`--- question ${i + 1} of ${calls.length} ---`, ...c));
+  }
+  out.push(QUESTIONS_END);
+  return out;
 }
 
 function shellQuote(s: string): string {
@@ -709,6 +758,7 @@ export function formatPreflight(r: PreflightReport, o: FormatOptions): string {
       lines.push(`  ${i + 1}. ${s.pattern}`, `     -> warning: ${s.refusal}`, `     -> confirm: ${answerCommand('confirm', repo, s.pattern, o.account)}`, `     -> decline: ${answerCommand('decline', repo, s.pattern, o.account)}`);
     });
     if (asked.length > MAX_ASKED) lines.push(`  ${asked.length - MAX_ASKED} more wide rule(s) are asked at a later launch`);
+    lines.push(...wideRuleQuestions(repo, asked.slice(0, MAX_ASKED), o.account));
   }
   const every = r.asks.filter((a) => a.state === 'every-command');
   if (every.length) lines.push(`${some(every.map((a) => a.rule))}: an ask rule for every command makes every Bash call prompt; only commands found above are suggested`);
