@@ -33,7 +33,7 @@ The plugin runs `kharos` by itself; from a shell of your own, install it with `n
 A command refuses any flag it does not take.
 
 `kharos env` lists the cloud environments `/kharos:setup` saved on this machine, and `kharos env show <owner/repo>` prints one.
-`kharos env share <owner/repo>` shows its files and, on your yes with its token, opens a pull request with them ([setup.md](setup.md#sharing-it-with-the-team)); `kharos env review <owner/repo> [--revision <branch>]` shows the repository's script it names when that changed on that branch, and on your yes records the new version; `kharos env delete <owner/repo>` deletes it ([setup.md](setup.md#the-environment-kept-on-this-machine)).
+`kharos env share <owner/repo>` asks whether to open a pull request with its files, shown whole on request (a script kharos drafted always), and on your yes with its token opens it ([setup.md](setup.md#sharing-it-with-the-team)); `kharos env review <owner/repo> [--revision <branch>]` asks whether to keep the repository's script it names when that changed on that branch, shown whole on request, and on your yes records the new version; `kharos env delete <owner/repo>` deletes it ([setup.md](setup.md#the-environment-kept-on-this-machine)).
 
 ## Updating
 

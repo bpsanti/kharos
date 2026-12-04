@@ -18,8 +18,7 @@ import type { RemoteSettings } from '../src/permissions.ts';
 import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
-import { assertFitsTerminal, captured, frontmatter, HEADS_OK, optionsOf, sandbox, T0, type Sandbox } from './helpers.ts';
-import { PREVIEW_MAX_CHARS } from '../src/preview.ts';
+import { assertListFits, captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = '#!/bin/bash\nset -e\necho setup\n';
@@ -180,20 +179,24 @@ test('setup: the in-session setup is offered for a declared script, and picking 
   const asked = setup(sb, d);
   assert.deepEqual(asked.next, { kind: 'ask-environment-ready', environment: 'Default', script: 'tools/cloud/setup.sh', changed: false, manual: [], session: { unavailable: null } });
   const text = formatSetup(asked);
-  assert.match(text, /Does "Default" run tools\/cloud\/setup\.sh\? Yes records it/);
-  assert.match(text, /The in-session setup \(recommended\), an option of its own \(--session-setup on\)/);
-  assert.match(text, /Offer the in-session setup first, as the recommended option/);
-  assert.match(text, /trade-off: the script runs at every session start without the platform cache/);
-  // Its options draw previews, so what each one does and turns on is in its preview, and the cut notice in the question.
-  assert.match(text, /The question, its own text: "Does "Default" run tools\/cloud\/setup\.sh, or should each session run the script instead\? A preview that says "N lines hidden" or "can't show the full preview" is cut: pick "Read all of it first"\."$/m);
-  for (const o of optionsOf(text)) assert.ok(o.preview.join('\\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\\n').length}`);
-  assertFitsTerminal(text);
-  const opts = optionsOf(text);
-  assert.deepEqual(opts.map((o) => [o.label, o.recommended]), [['In-session setup', true], ['Yes', false], ['No', false], ['Read all of it first', false]]);
-  assert.match(opts[0]?.preview[0] ?? '', /^Picking it turns the in-session setup on: each session runs tools\/cloud\/setup\.sh as it starts/);
-  assert.match(opts[0]?.preview[1] ?? '', /^does: a hook on the side branch of each launch runs the script as the session starts, unless the environment ran it/);
-  assert.match(opts[0]?.preview[2] ?? '', /^trade-off: no platform cache, so it runs at every session start/);
-  for (const o of opts) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
+  // One question on one screen: every option says what picking it does, the in-session setup first and recommended.
+  const q = assertListFits(text);
+  assert.equal(q.header, 'Environment');
+  assert.equal(q.question, 'Does "Default" run tools/cloud/setup.sh, or should each session run the script instead? Only you know what it has.');
+  assert.deepEqual(
+    q.options.map((o) => [o.label, o.recommended, o.runs]),
+    [
+      ['In-session setup', true, 'step 3 with --session-setup on, kept from then on, and without --confirmed'],
+      ['Yes', false, 'step 3 with --confirmed'],
+      ['No', false, 'the env-assist path with "Default"'],
+    ],
+  );
+  assert.match(q.options[0]?.description ?? '', /^Turns the in-session setup on: kharos puts a SessionStart hook on the side branch of each launch, and the cloud session runs the declared setup script of the launch branch as it starts/);
+  assert.match(q.options[0]?.description ?? '', /Trade-off: the script runs at every session start without the platform cache/);
+  assert.equal(q.options[1]?.description, '"Default" runs tools/cloud/setup.sh: setup records it, and the sessions do not run the script themselves.');
+  assert.equal(q.options[2]?.description, 'kharos env-guide prepares what to paste into "Default", or into a new environment.');
+  assert.equal(q.details, null, 'everything fits the descriptions: no "See ... first"');
+  assert.doesNotMatch(text, /Read all of it first|; preview:/);
   assert.equal(loadConfig(sb.paths).exists, false);
 
   assert.equal(setup(sb, d, { sessionSetup: true }).next.kind, 'ready');
@@ -224,11 +227,16 @@ test('setup: what only a person sets is asked with the script, stays asked after
   const manual = ['network access Full', 'the value of QUEUE_TOKEN'];
   const asked = setup(sb, d);
   assert.deepEqual(asked.next, { kind: 'ask-environment-ready', environment: 'Default', script: 'tools/cloud/setup.sh', changed: false, manual, session: { unavailable: null } });
-  assert.match(formatSetup(asked), /still yours to set on claude\.ai\/code, with either: network access Full; the value of QUEUE_TOKEN/);
+  const q = assertListFits(formatSetup(asked));
+  assert.equal(q.question, 'Does "Default" run tools/cloud/setup.sh, and have network access Full; the value of QUEUE_TOKEN, or should each session run the script instead? Only you know what it has.');
+  assert.match(q.options[0]?.description ?? '', / Still yours to set on claude\.ai\/code: network access Full; the value of QUEUE_TOKEN\.$/);
+  assert.equal(q.options[1]?.description, '"Default" runs tools/cloud/setup.sh, and has network access Full; the value of QUEUE_TOKEN: setup records it, and the sessions do not run the script themselves.');
 
   const rest = setup(sb, d, { sessionSetup: true });
   assert.deepEqual(rest.next, { kind: 'ask-environment-ready', environment: 'Default', script: null, changed: false, manual, session: null });
-  assert.match(formatSetup(rest), /Does "Default" have network access Full; the value of QUEUE_TOKEN\? Yes records it; no runs kharos env-guide, which prints what goes where\./);
+  const r = assertListFits(formatSetup(rest));
+  assert.equal(r.question, 'Does "Default" have network access Full; the value of QUEUE_TOKEN? Only you know what it has.');
+  assert.deepEqual(r.options.map((o) => [o.label, o.recommended]), [['Yes', false], ['No', false]], 'yes and no say what it has: neither is recommended');
 
   assert.equal(setup(sb, d, { sessionSetup: true, confirmed: true }).next.kind, 'ready');
   const recorded = findSetup(loadSetups(sb.paths), ME, 'example/demo', 'main');
@@ -271,7 +279,11 @@ test('setup: the in-session setup is refused where it cannot work, with the reas
   }
   // Without a declaration the question is the one it always was.
   const sb = sandbox();
-  assert.match(formatSetup(setup(sb, deps({ 'tools/cloud/bootstrap.sh': SCRIPT }))), /\nDoes "Default" run tools\/cloud\/bootstrap\.sh\? Yes records it; no runs kharos env-guide to paste it\.\nYes and no say what the environment has, which only you know, so neither is the recommended one\.\nnext: ask-environment-ready$/);
+  const plain = formatSetup(setup(sb, deps({ 'tools/cloud/bootstrap.sh': SCRIPT })));
+  const q = assertListFits(plain);
+  assert.equal(q.question, 'Does "Default" run tools/cloud/bootstrap.sh? Only you know what it has.');
+  assert.deepEqual(q.options.map((o) => [o.label, o.recommended]), [['Yes', false], ['No', false]]);
+  assert.match(plain, /\nnext: ask-environment-ready$/);
 });
 
 test('setup and doctor: a declaration that cannot be used is said, and does not stop a launch', () => {

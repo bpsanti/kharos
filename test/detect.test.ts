@@ -12,7 +12,7 @@ import { main } from '../src/cli.ts';
 import { loadDeclared } from '../src/declared.ts';
 import { detectAccounts, findConfigFolders, suggestName } from '../src/detect.ts';
 import { accountsFile } from '../src/paths.ts';
-import { captured } from './helpers.ts';
+import { assertListFits, captured, listsOf } from './helpers.ts';
 
 interface Home {
   dir: string;
@@ -88,7 +88,9 @@ test('detect: folders are found by what they hold, at the top of the home direct
   assert.match(r.stdout, /new account me \(recommended\): me@example\.com, organization me@example\.com's Organization, plan max; folder ~\/\.claude\n/);
   assert.match(r.stdout, /new account acme-corp \(recommended\): me@acme\.test, organization Acme Corp, plan team; folder ~\/work-claude\n/);
   assert.match(r.stdout, /folders outside the home directory, are not found: declare them with their folder, kharos accounts add <name> <folder>/);
-  assert.match(r.stdout, /kharos accounts detect --declare me=\S*\/\.claude acme-corp=\S*\/work-claude\nThe question says: [^\n]*\nIts options: [^\n]*\nnext: ask-accounts\n$/);
+  const q = assertListFits(r.stdout);
+  assert.match(q.options[0]?.runs ?? '', /^kharos accounts detect --declare me=\S*\/\.claude acme-corp=\S*\/work-claude$/);
+  assert.match(r.stdout, /\nnext: ask-accounts\n$/);
   assert.ok(!fs.existsSync(accountsFile(h.env)), 'nothing is written without the confirmation');
 });
 
@@ -149,12 +151,24 @@ test('detect: only what the person confirmed is declared, all or none, with the 
   const alt = folder(h, '.claude-alt', { email: 'me@acme.test', org: 'org-acme', orgName: 'Acme' });
   folder(h, '.claude-side', { email: 'me@side.test', org: 'org-side', orgName: 'Side' });
 
-  // Every new account is labeled recommended, "None of these" is last and unlabeled, and the question says what declaring does and costs.
+  // Several new accounts: one question, all of them (recommended), none, or each in turn, one question at a time.
   const shown = await h.run(['accounts', 'detect']);
   assert.equal(shown.stdout.match(/^ {2}new account [a-z0-9-]+ \(recommended\): /gm)?.length, 3, 'each detected account is labeled recommended');
-  assert.match(shown.stdout, /The question says: Declare which of these accounts\? Declaring stores only its name and folder: kharos can then launch on it when you name it, and shows its usage; it never picks an account for you\. It costs: each launch on it spends that account's plan usage, and kharos cannot tell whose account a folder holds, so only you know whether an account is yours to use for this work\./);
-  assert.match(shown.stdout, /Its options: each new account, in the order listed and labeled \(recommended\), then "None of these", last and unlabeled\. The label only says that declaring it is the easier answer: nothing is preselected, and an account is declared only when the person picks it\./);
-  assert.doesNotMatch(shown.stdout, /None of these" \(recommended\)|"None of these", (first|labeled)/);
+  const [all, ...each] = listsOf(shown.stdout);
+  assertListFits(shown.stdout);
+  assert.equal(all?.header, 'Accounts');
+  assert.match(all?.question ?? '', /^Declare these 3 accounts found on this machine: [a-z0-9-]+ \(me@example\.com\), [a-z0-9-]+ \(me@acme\.test\), [a-z0-9-]+ \(me@side\.test\)\? Only you know whether each is yours to use for this work\.$/);
+  assert.deepEqual(all?.options.map((o) => [o.label, o.recommended]), [['Declare all 3', true], ['Declare none', false], ['Choose one by one', false]]);
+  assert.equal(all?.options[0]?.description, "kharos can launch on each when you name it, and shows its usage; it never picks an account for you. Each launch on one spends that account's plan usage. Only its name and folder are kept.");
+  assert.equal(all?.options[1]?.runs, 'nothing: nothing is declared');
+  assert.match(shown.stdout, /^Only on "Choose one by one": ask the 3 questions below in turn, one call each and never two in one call; then run kharos accounts detect --declare once/m);
+  assert.equal(each.length, 3, 'one question per account');
+  for (const q of each) {
+    assert.match(q.question, /^Declare the account [a-z0-9-]+: me@\S+, organization .*, folder ~\/\.claude\S*\? Only you know whether it is yours to use for this work\. Another name or folder: type <name>=<folder> in Other\.$/);
+    assert.deepEqual(q.options.map((o) => [o.label, o.recommended]), [['Declare it', true], ["Don't declare it", false]]);
+    assert.match(q.options[0]?.runs ?? '', /^nothing yet: [a-z0-9-]+=\S+ goes in the one --declare run below$/);
+    assert.equal(q.options[0]?.description, "kharos can launch on it when you name it, and shows its usage; it never picks an account for you. Each launch on it spends that account's plan usage. Only its name and folder are kept.");
+  }
   assert.ok(!fs.existsSync(accountsFile(h.env)), 'showing them, recommended, declares none');
 
   const bad = await h.run(['accounts', 'detect', '--declare', 'job=~/.claude-alt', 'Bad=~/.claude-side']);
@@ -209,7 +223,14 @@ test('detect: an existing declaration is never replaced; only what is new is off
   folder(h, '.claude-new', { email: 'new@acme.test', org: 'org-acme', orgName: 'Acme' });
   const more = await h.run(['accounts', 'detect']);
   assert.match(more.stdout, /new account acme-new \(recommended\): new@acme\.test/);
-  assert.match(more.stdout, /--declare acme-new=.*\/\.claude-new\nThe question says: [^\n]*\nIts options: [^\n]*\nnext: ask-accounts\n$/);
+  // One new account: one question, declare it or not.
+  const one = listsOf(more.stdout);
+  assert.equal(one.length, 1);
+  assertListFits(more.stdout);
+  assert.match(one[0]?.question ?? '', /^Declare the account acme-new: new@acme\.test, organization Acme, plan max, folder ~\/\.claude-new\? /);
+  assert.deepEqual(one[0]?.options.map((o) => [o.label, o.recommended]), [['Declare it', true], ["Don't declare it", false]]);
+  assert.match(one[0]?.options[0]?.runs ?? '', /^kharos accounts detect --declare acme-new=.*\/\.claude-new$/);
+  assert.match(more.stdout, /\nnext: ask-accounts\n$/);
   const taken = await h.run(['accounts', 'detect', '--declare', 'acme=~/.claude-new']);
   assert.match(taken.stderr, /an account "acme" is declared already .*a declaration is never replaced/);
   assert.equal(fs.readFileSync(accountsFile(h.env), 'utf8'), before);
@@ -288,7 +309,7 @@ test('detect: each account is one shell-quoted <name>=<folder> argument, so any 
   const spaced = folder(h, 'a b, c', { email: 'one@acme.test', org: 'org-one', orgName: 'One' });
   const nasty = folder(h, "x'$(touch pwned)`id`;", { email: 'two@acme.test', org: 'org-two', orgName: 'Two' });
   const r = await h.run(['accounts', 'detect']);
-  const line = /--declare (.*)\n/.exec(r.stdout)?.[1] ?? assert.fail(r.stdout);
+  const line = /it runs kharos accounts detect --declare (.*) ---\n/.exec(r.stdout)?.[1] ?? assert.fail(r.stdout);
   // The shell reads the printed arguments back unchanged, and runs nothing.
   const { execFileSync } = await import('node:child_process');
   const echoed = execFileSync('/bin/sh', ['-c', `cd "${h.dir}" && printf '%s\\n' ${line}`], { encoding: 'utf8' }).split('\n').filter(Boolean);

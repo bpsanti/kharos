@@ -68,16 +68,13 @@ test('setup: it stays a command only the person types, and its steps ask the per
   assert.equal(frontmatter(setup)['disable-model-invocation'], 'true', 'only the explicit-request path opens, as for run');
   assert.equal(frontmatter(read('skills/run/SKILL.md'))['disable-model-invocation'], 'true');
   assert.match(setup, /When an agent follows these steps because the person asked in plain words to set kharos up, everything below holds unchanged: each question is asked to the person, and only their pick answers it\./);
-  // The questions that change something are asked with AskUserQuestion, the recommended answer first, in the steps the guide routes to.
-  for (const [next, recommended] of [
-    ['ask-initial-commit', /with Yes \(recommended\) first/],
-    ['ask-accounts', /Each account the output lists as `new account`, in that order, is labeled \(recommended\)/],
-  ] as const) {
-    const at = setup.indexOf(`\`next: ${next}\``);
-    assert.ok(at >= 0, `setup has the step ${next}`);
-    const step = setup.slice(at, setup.indexOf('\n   - `next:', at + 1) > 0 ? setup.indexOf('\n   - `next:', at + 1) : undefined);
-    assert.match(step, /AskUserQuestion/, `${next} is asked to the person`);
-    assert.match(step, recommended, `${next} puts the recommended answer first`);
+  // Every question the output prints is asked with AskUserQuestion, alone in its call, as printed: the recommended
+  // answer first and labeled so (the output's order, which setup.test.ts pins), in the steps the guide routes to.
+  assert.match(setup, /Every question the output asks is printed the same way, after a line that starts with `Ask one AskUserQuestion call with this one question alone`: ask one AskUserQuestion call that holds that question alone, single-select,/);
+  assert.match(setup, /its options in that order, each with the label and the description printed between its markers, exactly as printed and never shortened, the one marked \(recommended\) labeled so, and no preview on any option\./);
+  assert.match(setup, /never put two questions in one call/);
+  for (const next of ['ask-initial-commit', 'ask-accounts', 'ask-env-draft', 'ask-environment-ready', 'ask-permissions', 'ask-max-open', 'ask-adopt', 'ask-environment']) {
+    assert.ok(setup.includes(`\`next: ${next}\``), `setup has the step ${next}`);
   }
 });
 

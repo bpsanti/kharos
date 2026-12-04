@@ -24,11 +24,11 @@ It shows one list of everything a launch needs, in the order each step depends o
 
 ### Recommended answers
 
-A terminal that draws the previews of a question's options shows no description of any option, and does not draw a long preview at all: it shows "can't show the full preview" in its place.
-So in a question that uses previews (the setup script with the in-session setup, and the drafted environment) every option has one, and it holds only what the option says, in this order for an option that turns something on: its title, what picking it confirms, what it does and costs.
-kharos keeps each preview, with its question's own text, within a terminal of 100 columns by 30 rows, so a larger one shows them whole; on a smaller terminal what is cut is the end, the least critical part.
-The notice of a preview cut short or not drawn is in each question's own text, and "Read all of it first" shows the whole text without answering.
-A call holds at most 4 questions, so another question of the same step goes in a call of its own when it does not fit.
+Every question kharos asks is one AskUserQuestion question, alone in its call, single-select, drawn as a list with no preview: each answer shows its label with a description under it that says, in a sentence or two, what picking it does, all answers at once, and the pick answers it, with no tabs and no Submit step.
+Where there is more to read (every part of unblock all, the files of an environment, a script), it sits behind an answer "See ... first", which is not an answer: it shows the whole text, then the same question comes again.
+A setup script kharos drafted is the exception: it is new code that runs in every session, so it is shown whole before the question that saves or shares it, and the question says so.
+A question about several items (profiles, accounts) offers all of them, none, or "Choose one by one", which asks about each in turn, one question at a time.
+Each question, with its descriptions and its frame, fits a terminal of 100 columns by 30 rows, every row counted, and its own text with the descriptions takes at most 20 rows of 93 columns.
 
 Each question setup asks puts first, labeled recommended, the answer that makes kharos easier to use, when one does.
 The label changes only the order and the wording: it never answers for you, never skips a question, and turns nothing on; without your answer, or without the token a confirmation needs, setup stays at that question and writes nothing.
@@ -36,21 +36,21 @@ Every option keeps its whole explanation, what it does and what it costs.
 
 | Question | Recommended answer | Why |
 |---|---|---|
-| Create an initial commit | Yes | a cloud session cannot start from an empty repository; only your explicit yes writes it |
-| Cloud environment | the best fit for the repository, first | ranked by name and by the profiles of the repository |
-| Draft the environment declaration | Yes | it lets setup and each launch know what the sessions need; nothing is saved before the next question, and nothing goes to the repository |
-| Save the drafted environment on this machine | Yes | each launch then carries it to the cloud on its side branch; only your pick of yes saves it |
+| Create an initial commit | "Create it" | a cloud session cannot start from an empty repository; only your explicit yes writes it |
+| Cloud environment | the best fit for the repository, first | ranked by name and by the profiles of the repository; the three that fit best are offered by name, each with why it fits, then "A new environment", and another can be typed |
+| Draft the environment declaration | "Draft it" | it lets setup and each launch know what the sessions need; nothing is saved before the next question, and nothing goes to the repository |
+| Save the drafted environment on this machine | "Save" | each launch then carries it to the cloud on its side branch; only your pick of "Save" saves it |
 | Whether the environment runs the setup script | the in-session setup, when it is offered | nothing to paste; yes and no say what the environment has, which only you know, so neither is recommended |
 | Permission prompts | "Unblock all", whenever it has something to change of its own; otherwise "Keep prompts" | it frees every prompt kharos can free, and its description says what it leaves out here and why; it is still turned on only with its one confirmation. On a Pro or Max plan with no copy of the organization's settings it includes the statement below, which the plan settles. When it would change nothing without that statement on any other plan (an account in auto mode with no copy of the organization's settings), it is not offered, and "Keep prompts" is recommended |
 | "No organization settings": unblock all with the statement "this account has no organization settings" | none, and always after the other answers | on a Team, Enterprise or Ultra plan, or one kharos cannot read, it is your statement, which kharos cannot check |
-| "See the details first", in the permission question, and "Read all of it first", next to an option that carries text to confirm | none | it is not an answer: it shows the whole text, and the question comes again |
+| "See the details first", "See the files first", "See the script first" and "See what it needs first" | none | it is not an answer: it shows the whole text, and the question comes again |
 | Sessions open at once | 10, as before | no number is easier: a higher cap only spends more usage at once |
 | Profiles of the shared files that are yours | none | only you know which ones you made |
-| Other Claude accounts to declare | each account detected and logged in on this machine, first; "None of these" last, unlabeled | declaring lets kharos launch on it when you name it; the questions stay multiSelect, nothing is preselected, only what you pick is declared, and only you know whether an account is yours to use |
+| Other Claude accounts to declare | "Declare it", or "Declare all" for several; "Choose one by one" asks about each in turn | declaring lets kharos launch on it when you name it; only what you pick is declared, and only you know whether an account is yours to use |
 | `/kharos:permissions off` | none | you asked to take unblock all back |
 
-Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), with the question it asks anyway, or alone before the profile is written; never with the permission question, which stays alone in its call.
-It offers 10 (the default), 5 or 20, and any number can be named.
+Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), alone, once every other step is settled and before the profile is written.
+It offers 10 (the default), 5 or 20, each saying that a launch past it waits in kharos's queue, and any other number can be typed.
 The cap is kharos's own: each running session spends plan usage like any other session, the service publishes no limit on concurrent cloud sessions, and it caps runs started by hand at 30 per routine and 100 per account per hour.
 A session holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way; one stopped and waiting on you holds none, so answering several of them at once can run more than the cap for a while ([states.md](states.md#the-slot)).
 
@@ -88,7 +88,7 @@ Its descriptions say the consequence of each answer in plain words, so you can c
 - "See the details first": not an answer. It shows every part of unblock all, where each stands, what it frees and what it writes (the diff of the account's settings included), then asks the same question again.
 
 The question, with its descriptions and its frame, fits a terminal of 100 columns by 30 rows, every row counted, and its own text with the descriptions takes at most 20 rows of 93 columns.
-The open sessions question, and any other, goes in a call of its own: a second question in the same call brings back the tabs and the Submit step.
+The open sessions question, and every other, goes in a call of its own: a second question in the same call brings back the tabs and the Submit step.
 `/kharos:permissions` asks the same question, and `/kharos:permissions off` asks "Turn unblock all off for this Claude account?" with "Yes, turn it off", "Keep it on" and "See the details first".
 Each answer that turns something on or off runs the command with the token of that exact change, as before; the token never shows in the question.
 
@@ -176,7 +176,8 @@ At its end, `/kharos:setup` looks for the accounts of the machine and offers to 
 6. An account that is declared already, under any of its folders, is shown as declared and not offered again.
 7. While a declared folder cannot be checked (its `claude auth status` gives no answer, or it no longer holds a configuration), nothing new is offered, since an account that looks new may be that one; the output says which and how to check it, or `kharos accounts remove <name>`. A declared folder that answers that it is logged out holds nothing back.
 
-Nothing is written until you confirm: setup asks which accounts to declare, under which names, with each new account labeled recommended and "None of these" last; the question says what declaring does (kharos can launch on it when you name it, and never picks an account for you) and costs (each launch on it spends that account's plan usage, and only you know whether it is yours to use), and then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
+Nothing is written until you confirm: for one new account setup asks "Declare it" (recommended) or "Don't declare it"; for several, "Declare all" (recommended), "Declare none" or "Choose one by one", which asks about each in turn, and a name or folder can be changed by typing `<name>=<folder>` in Other.
+The answer that declares says what declaring does (kharos can launch on it when you name it, and never picks an account for you) and costs (each launch on it spends that account's plan usage), and the question says only you know whether it is yours to use; setup then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
 `/kharos:setup`, `/kharos:accounts` and their short forms pre-approve only the listing (`kharos accounts` and `kharos accounts detect`): outside auto mode, Claude Code also asks for your permission before it declares, removes or pins an account.
 Each folder named must be one the detection found logged into a new claude.ai account; a name or a folder that is declared already refuses the whole list, so a declaration is never replaced.
 An account logged in under no folder of your home directory, or a folder elsewhere, is not found: declare it with its folder, `kharos accounts add <name> <folder>`, which works as before.
@@ -289,18 +290,15 @@ It offers this for a launch branch whose name has only letters, digits, `_`, `.`
 Nothing goes to the repository, so your GitHub login does not need to push to it.
 It asks two questions, and no more:
 
-1. Whether to draft it (the offer), with yes first, as the recommended answer. On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts the declaration there, with a setup script when the repository has none.
+1. Whether to draft it (the offer), with "Draft it" first, as the recommended answer, then "Don't draft it". On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts the declaration there, with a setup script when the repository has none.
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
-2. Whether to keep it on this machine: one question, answered with the arrow keys and no typed answer, with "Yes, save it" first, as the recommended answer, then "Show the script whole first" (when there is a script), then "No".
-   Its own text is the question and a fixed line that says what each session of the repository does as it starts: it runs the script, or it cannot here and why, or there is no script.
-   The preview of each option holds the summary of the environment: the network level and its hosts, the names of the variables, and the script, by path, number of lines and where it comes from; a list too long for its rows is cut and says how many it leaves out, and the message before the question holds the declaration whole.
+2. Whether to keep it on this machine: one question, with "Save" first, as the recommended answer, then "Don't save", then "See the files first".
+   Its own text is the question, the summary of the environment (the network level and its hosts, the names of the variables, and the script, by path, number of lines and where it comes from; a long list is cut and says how many it leaves out), and a fixed line that says what each session of the repository does as it starts: it runs the script, or it cannot here and why, or there is no script.
+   "Save" says where it is kept and what each launch then does; "See the files first" shows the declaration and the script whole, with what the reading could not determine, then asks again.
    The question fits a terminal of 100 columns by 30 rows.
-   The repository's own script is only summarized; "Show the script whole first" shows it whole, then asks again.
-   A script kharos drafted, which the repository does not have, is shown whole before the yes; when the reading changed the repository's own script, that one stays as it is, and the drafted version goes to `.kharos/setup.sh` (or `.kharos/setup-2.sh` and on, the first the repository does not have), which the declaration then names, so a launch never writes over a file of the repository: `kharos env-draft show` pages it with the declaration, then what the reading could not determine and the result of `kharos env-check`, over the options of up to three questions before the last one, in the same call, one page per option.
-   Pages are filled in order, small files sharing one under their names; a page is at most 12 rows of 60 columns, every row counted (each file's name, its fences, and a line that wraps), under a question whose own text takes at most 2 rows, a budget for a terminal of 100 columns by 30 rows or larger, so a declaration with a script of about 15 lines takes one question of pages.
-   On a smaller terminal a page is cut and says how many lines it hides, and the question's own text says what to do then: pick "Show the script whole first"; the same text, with the folder of the files, is also written before the questions.
-   Files that take more than 12 pages (a script of about 90 lines or more), or a line longer than a page, come whole in the last message of a turn first, and the question comes after your answer, which then needs you to type something.
-   Only a pick of yes is a yes: a page, Other, a note, a change you ask for, a dismissed question, or an answer the question gave by itself when it timed out is not one, and a change is made, shown again and asked again.
+   The repository's own script is only summarized until you pick "See the files first".
+   A script kharos drafted, which the repository does not have, is new code that runs in every session, so it is shown whole, with the declaration, in the message right before the question, and the question says it is new code kharos drafted; when the reading changed the repository's own script, that one stays as it is, and the drafted version goes to `.kharos/setup.sh` (or `.kharos/setup-2.sh` and on, the first the repository does not have), which the declaration then names, so a launch never writes over a file of the repository.
+   Only a pick of "Save" is a yes: Other, a note, a change you ask for, a dismissed question, or an answer the question gave by itself when it timed out is not one, and a change is made, shown again and asked again.
    A drafted script keeps its executable bit; a declared setup script that is a link, not a regular file, gets no question until it is made one.
    On that one yes, kharos saves the environment on this machine ([below](#the-environment-kept-on-this-machine)), turns the in-session setup on in the profiles of the repository, and deletes the copy.
 
@@ -330,7 +328,7 @@ A script kharos drafted is not written over a file the launch branch has at that
 |---|---|---|
 | a `.kharos/environment.json` | the branch's, and its script runs in the session with `session_setup` on in the profile, as before | `/kharos:doctor` says the saved one is ignored, and offers to delete it (`kharos env delete <owner/repo>`) |
 | none, and a saved environment | the saved one, on the side branch, for a profile with `session_setup` on (your yes records it) | `/kharos:list` marks the session `(local environment)` |
-| none, and a saved environment whose repository script changed since you saved it | the saved one, with the script as it is now | the launch and `/kharos:doctor` say it changed, and offer `kharos env review <owner/repo> --revision <branch>`, which shows it whole and, on your yes, records that version |
+| none, and a saved environment whose repository script changed since you saved it | the saved one, with the script as it is now | the launch and `/kharos:doctor` say it changed, and offer `kharos env review <owner/repo> --revision <branch>`, which asks "Keep it", "Don't keep it" or "See the script first" and, on "Keep it", records that version |
 | none, and nothing saved | nothing, as before | setup offers to draft it |
 
 It works from the first launch, with no pull request to wait for.
@@ -341,7 +339,8 @@ Another machine does not have it, as with profiles and accounts, until someone s
 ### Sharing it with the team
 
 Sharing is a separate step, only when you want it: `kharos env share <owner/repo>`, or a request in plain words to Claude, which runs it and asks you its question.
-It shows the files whole, the declaration and a script kharos drafted (a script of the repository is on the branch already), paged over the previews, then asks whether to open a pull request with them: "Yes, open the pull request" first, as the recommended answer, then "Show the files whole first", then "No".
+It asks whether to open a pull request with the files, the declaration and a script kharos drafted (a script of the repository is on the branch already): "Open it" first, as the recommended answer, then "Don't open it", then "See the files first", which shows them whole and asks again.
+A script kharos drafted is new code, so it is shown whole before the question, which says so.
 On that one yes, with its token, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch: the one your profiles of the repository launch from when they agree, otherwise the default branch, or the one `--revision` names.
 It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists: when a branch of an earlier pull request has that name, the new one is `kharos/environment-<id>-2`, and so on.
 It shares nothing when the branch has a declaration already, when a repository script the saved environment names is not on it, or when a file is at the path of a script kharos drafted.

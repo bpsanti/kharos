@@ -20,7 +20,7 @@ import { DECLARATION_PATH, LEVEL, MAX_SCRIPT_BYTES, parseDeclaration, type Decla
 import { isObject, writeJsonAtomic } from './fsutil.ts';
 import type { Paths } from './paths.ts';
 import type { RemoteSettings } from './permissions.ts';
-import { previewRows } from './preview.ts';
+import { cappedList } from './question.ts';
 
 /** The setup script of a saved environment. */
 export interface LocalScript {
@@ -274,33 +274,20 @@ export function lineCount(text: string): number {
   return text.replace(/\n$/, '').split('\n').length;
 }
 
-/** A list in one line of a preview, cut to `rows` rows, with how many it leaves out; the message before the question holds it whole. */
-function capped(label: string, items: readonly string[], rows: number): string {
-  if (items.length === 0) return `${label}none`;
-  for (let n = items.length; n > 0; n--) {
-    const rest = items.length - n;
-    const line = `${label}${items.slice(0, n).join(', ')}${rest ? `, and ${rest} more` : ''}`;
-    if (previewRows(line) <= rows) return line;
-  }
-  return `${label}${items.length}, in the message above`;
-}
-
 /** What the script line of a summary says about where the script comes from. */
-export type ScriptOrigin = { path: string; from: 'repository' | 'kharos'; lines: number; paged: boolean } | null;
+export type ScriptOrigin = { path: string; from: 'repository' | 'kharos'; lines: number } | null;
 
 /**
- * The summary of an environment, short enough for the preview of a question: the network and its hosts, the
- * names of the variables, and the script, by path and number of lines. A list too long for its rows is cut and
- * says so; the message before the question holds it whole.
+ * The summary of an environment in one sentence, short enough for the text of a question: the network and its
+ * hosts, the names of the variables, and the script, by path, origin and number of lines. A long list is cut and
+ * says how many it leaves out; the files, shown on request, hold it whole.
  */
-export function summaryLines(d: Declaration, script: ScriptOrigin): string[] {
+export function summaryText(d: Declaration, script: ScriptOrigin): string {
   const optional = new Set(d.variables.filter((v) => !v.required).map((v) => v.name));
-  const where = script === null ? '' : script.from === 'repository' ? "the repository's" : `drafted by kharos${script.paged ? ', on the pages before' : ''}`;
-  return [
-    capped(`network: ${LEVEL[d.network.access]}; hosts: `, d.network.hosts, 1),
-    capped('variables: ', d.variables.map((v) => (optional.has(v.name) ? `${v.name} (optional)` : v.name)), 2),
-    script === null ? 'script: none' : `script: ${script.path} (${where}, ${script.lines} lines)`,
-  ];
+  const hosts = d.network.hosts.length ? `, hosts ${cappedList(d.network.hosts, 80)}` : '';
+  const variables = d.variables.length ? cappedList(d.variables.map((v) => (optional.has(v.name) ? `${v.name} (optional)` : v.name)), 120) : 'none';
+  const where = script === null ? '' : script.from === 'repository' ? "the repository's own" : 'drafted by kharos';
+  return `It declares network ${LEVEL[d.network.access]}${hosts}; variables ${variables}; ${script === null ? 'no setup script' : `the setup script ${script.path} (${where}, ${script.lines} lines)`}.`;
 }
 
 /** The fixed line of the question: what each session of the repository does at its start, or why it does not. */

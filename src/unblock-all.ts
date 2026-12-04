@@ -27,7 +27,7 @@ import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
 import { declaredEmpty, hooksBlocked, mirrorRefusal, noCopyText, type ManagedPolicy } from './managed-policy.ts';
 import { confirmationState, describeConfirmation, forgetConfirmation, loadConfirmation, policyFingerprint, readAccountPolicy, saveConfirmation } from './org-confirmations.ts';
 import { unblockOpens } from './permission-hook.ts';
-import { listCall, type ListOption } from './preview.ts';
+import { DETAILS_RUNS, listCall, type ListOption } from './question.ts';
 import { individualPlan, planName, type IndividualPlan } from './account.ts';
 import { unifiedDiff } from './settings.ts';
 import type { Paths } from './paths.ts';
@@ -42,8 +42,7 @@ export const UNBLOCK_ALL_SKILL = '/kharos:permissions';
 
 /** The label of the option that shows the details and asks again: it is not an answer. */
 export const DETAILS_LABEL = 'See the details first';
-/** What the skill does when "See the details first" is picked. */
-export const DETAILS_RUNS = 'nothing: write the details below as the last message of this turn, with no tool call after it, and ask this question again once the person answers';
+export { DETAILS_RUNS };
 /** The question setup and /kharos:permissions ask to turn unblock all on. */
 export const UNBLOCK_ALL_QUESTION = 'How should cloud sessions handle permission prompts on this Claude account?';
 /** What unblock all does on this computer, said word for word in the description of unblock all wherever it holds. */
@@ -491,10 +490,10 @@ export function permissionsQuestion(v: UnblockAllView, target: UnblockTarget): s
       { label: 'Keep it on', runs: 'nothing: nothing changes', description: 'Nothing changes.' },
       { label: DETAILS_LABEL, runs: DETAILS_RUNS, description: 'Not an answer. Shows each setting that goes back, then asks this again.' },
     ];
-    return listCall('Turn unblock all off for this Claude account?', options, v.details, 'Permissions');
+    return listCall('Turn unblock all off for this Claude account?', options, { option: DETAILS_LABEL, text: v.details }, 'Permissions');
   }
   const options = unblockAllOptions(v, { unblock: (t, s) => `kharos permissions unblock-all on${s ? ' --no-org-settings' : ''} --expect ${t}`, keep: 'nothing: nothing changes', again: `run ${UNBLOCK_ALL_SKILL} again` }, false);
-  return options.length ? listCall(UNBLOCK_ALL_QUESTION, options, v.details, 'Permissions') : [];
+  return options.length ? listCall(UNBLOCK_ALL_QUESTION, options, { option: DETAILS_LABEL, text: v.details }, 'Permissions') : [];
 }
 
 /** The same change with the statement that this account has no organization settings: offered only while there is no copy of them. */

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reportAsk } from '../src/body.ts';
-import { LIST_OPTIONS, LIST_TEXT_ROWS, listRows, listTextRows, PAGE_QUESTION_ROWS, previewHeight, QUESTION_ROOM, questionRows, TERMINAL_ROWS, type ListOption } from '../src/preview.ts';
+import { LIST_OPTIONS, LIST_TEXT_ROWS, listRows, listTextRows, TERMINAL_ROWS, type ListOption } from '../src/question.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { Ctx } from '../src/hook.ts';
 import type { RemoteHeads } from '../src/repo.ts';
@@ -148,26 +148,21 @@ export function frontmatter(text: string): Record<string, string> {
   return out;
 }
 
-/** The options of a question as setup prints them: label, recommended or not, and the preview between the markers. */
-export function optionsOf(text: string): Array<{ label: string; recommended: boolean; preview: string[] }> {
-  return [...text.matchAll(/^--- option (\d+): "([^"]+)"( \(recommended\))?; [^\n]* ---\n([\s\S]*?)\n--- end of option \1 ---$/gm)].map((m) => ({
-    label: m[2] as string,
-    recommended: !!m[3],
-    preview: (m[4] as string).split('\n'),
-  }));
-}
-
 /** A question drawn as a list, as kharos prints it: its own text, its options in order with what each runs, and the details. */
 export interface ListQuestion {
   header: string;
   question: string;
   options: Array<ListOption & { recommended: boolean }>;
   details: string | null;
+  /** The line before the details: whether they are written before the question too, and why. */
+  detailsLine: string | null;
 }
 
-/** The list question printed in the text: one question, no previews, and the details between their markers. */
-export function listOf(text: string): ListQuestion {
-  const header = /^Ask one AskUserQuestion call with this one question alone, single-select, header "([^"]+)", and no preview on any option/m.exec(text)?.[1];
+const ASK = /^Ask one AskUserQuestion call with this one question alone, single-select, header "([^"]+)", and no preview on any option/m;
+
+/** One list question, from the text of its call. */
+function parseList(text: string): ListQuestion {
+  const header = ASK.exec(text)?.[1];
   assert.ok(header, `a list question is printed:\n${text}`);
   const question = /^The question, its own text: "(.*)"$/m.exec(text)?.[1] ?? '';
   const options = [...text.matchAll(/^--- option (\d+): "([^"]+)"( \(recommended\))?; it runs ([^\n]*) ---\n([\s\S]*?)\n--- end of option \1 ---$/gm)].map((m) => ({
@@ -177,79 +172,43 @@ export function listOf(text: string): ListQuestion {
     description: m[5] as string,
   }));
   const details = /^--- details ---\n([\s\S]*?)\n--- end of details ---$/m.exec(text)?.[1] ?? null;
-  return { header, question, options, details };
+  const detailsLine = /^(The details, which .*)$/m.exec(text)?.[1] ?? null;
+  return { header, question, options, details, detailsLine };
 }
 
-/**
- * The list question fits a terminal of 100 columns by TERMINAL_ROWS rows, every row of its frame counted, and its own
- * text with the descriptions takes at most LIST_TEXT_ROWS rows; it is the only question of its call, with 2 to 4
- * options, each described in one paragraph, and no page or preview.
- */
-export function assertListFits(text: string): ListQuestion {
-  const q = listOf(text);
+/** Every list question printed in the text, in order: the one asked first, then those "Choose one by one" asks. */
+export function listsOf(text: string): ListQuestion[] {
+  const lines = text.split('\n');
+  const starts = lines.flatMap((l, i) => (ASK.test(l) ? [i] : []));
+  return starts.map((from, k) => parseList(lines.slice(from, starts[k + 1] ?? lines.length).join('\n')));
+}
+
+/** The first list question printed in the text, the one asked first. */
+export function listOf(text: string): ListQuestion {
+  const all = listsOf(text);
+  assert.ok(all.length > 0, `a list question is printed:\n${text}`);
+  return all[0] as ListQuestion;
+}
+
+/** One list question fits: the rows of a terminal of 100 by TERMINAL_ROWS, and 2 to 4 options of one paragraph each. */
+export function assertQuestionFits(q: ListQuestion): void {
+  const text = [q.question, ...q.options.map((o) => `${o.label}: ${o.description}`)].join('\n');
   assert.ok(q.header.length <= 12, `a header of at most 12 characters: ${q.header}`);
   assert.ok(q.options.length >= 2 && q.options.length <= LIST_OPTIONS, `2 to ${LIST_OPTIONS} options: ${q.options.map((o) => o.label).join(', ')}`);
   for (const o of q.options) assert.ok(o.description && !o.description.includes('\n'), `${o.label}: one paragraph`);
   assert.ok(listRows(q.question, q.options) <= TERMINAL_ROWS, `${listRows(q.question, q.options)} rows on screen, over ${TERMINAL_ROWS}:\n${text}`);
-  assert.ok(listTextRows(q.question, q.options) <= LIST_TEXT_ROWS, `${listTextRows(q.question, q.options)} rows of text, over ${LIST_TEXT_ROWS}`);
-  assert.equal(pagesOf(text).length, 0, 'no page');
-  assert.doesNotMatch(text, /^Question \d+ \(header|preview:/m, 'no other question, and no preview');
-  return q;
-}
-
-/** The pages printed between `--- page i of n ---` markers, in order. */
-export function pagesOf(text: string): string[] {
-  return [...text.matchAll(/^--- page (\d+) of \d+ ---\n([\s\S]*?)\n--- end of page \1 ---$/gm)].map((m) => m[2] as string);
+  assert.ok(listTextRows(q.question, q.options) <= LIST_TEXT_ROWS, `${listTextRows(q.question, q.options)} rows of text, over ${LIST_TEXT_ROWS}:\n${text}`);
 }
 
 /**
- * Every question of an AskUserQuestion call as kharos prints it: its own text, and the preview of each option, a page
- * included. It reads the questions of pages (`Question k (header ...)`), the last question of a draft (`Last question
- * (header ...)`), and the question that is answered (`The question, its own text`).
+ * Every list question in the text fits a terminal of 100 columns by TERMINAL_ROWS rows, every row of its frame
+ * counted, and its own text with the descriptions takes at most LIST_TEXT_ROWS rows; each is the only question of its
+ * call, with 2 to 4 options, each described in one paragraph, and no page or preview. Returns the first.
  */
-export function questionsOf(text: string): Array<{ text: string; pages: boolean; previews: string[][] }> {
-  const lines = text.split('\n');
-  const pages = pagesOf(text);
-  const out: Array<{ text: string; pages: boolean; previews: string[][] }> = [];
-  /** The options listed under a question, each `  "Label"; preview: ...` with its preview inline, a page, or on the lines under it. */
-  const listed = (from: number): string[][] => {
-    const previews: string[][] = [];
-    for (let i = from; i < lines.length && /^ {2}"/.test(lines[i] as string); i++) {
-      const m = /; preview:(?: (.*))?$/.exec(lines[i] as string);
-      assert.ok(m, `an option with its preview: ${lines[i]}`);
-      const page = /^page (\d+)$/.exec(m[1] ?? '');
-      if (page) previews.push((pages[Number(page[1]) - 1] as string).split('\n'));
-      else if (m[1] !== undefined) previews.push([m[1]]);
-      else {
-        const under: string[] = [];
-        for (; i + 1 < lines.length && (lines[i + 1] as string).startsWith('    '); i++) under.push((lines[i + 1] as string).slice(4));
-        previews.push(under);
-      }
-    }
-    return previews;
-  };
-  lines.forEach((line, i) => {
-    const asked = /^(Question \d+|Last question) \(header "[^"]+"\), its own text: "(.*)" Options(?: in this order)?:$/.exec(line);
-    const answered = /^The question, its own text: "(.*)"$/.exec(line);
-    if (asked) out.push({ text: asked[2] as string, pages: asked[1] !== 'Last question', previews: listed(i + 1) });
-    else if (answered) out.push({ text: answered[1] as string, pages: false, previews: optionsOf(text).map((o) => o.preview) });
-  });
-  return out;
-}
-
-/**
- * Every question printed in the text fits a terminal of 100 columns by TERMINAL_ROWS rows: its own text and the
- * preview of each of its options together, and a question of pages in at most PAGE_QUESTION_ROWS rows of its own.
- */
-export function assertFitsTerminal(text: string): void {
-  const questions = questionsOf(text);
-  assert.ok(questions.length > 0, 'a question is printed');
-  for (const q of questions) {
-    const rows = questionRows(q.text);
-    if (q.pages) assert.ok(rows <= PAGE_QUESTION_ROWS, `a question of pages takes ${rows} rows: "${q.text}"`);
-    assert.ok(q.previews.length > 0, `every option has a preview: "${q.text}"`);
-    for (const p of q.previews) {
-      assert.ok(rows + previewHeight(p) <= QUESTION_ROOM, `a question of ${rows} rows with a preview of ${previewHeight(p)} rows, over ${QUESTION_ROOM}: "${q.text}"\n${p.join('\n')}`);
-    }
-  }
+export function assertListFits(text: string): ListQuestion {
+  const all = listsOf(text);
+  assert.ok(all.length > 0, `a list question is printed:\n${text}`);
+  for (const q of all) assertQuestionFits(q);
+  assert.doesNotMatch(text, /^--- page \d+ of \d+ ---$|^Question \d+ \(header|preview:/m, 'no other question, no page and no preview');
+  return all[0] as ListQuestion;
 }

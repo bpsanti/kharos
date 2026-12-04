@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Every question kharos asks is now one question on one screen, the way the permission question already was: one AskUserQuestion question alone in its call, drawn as a list with no tabs, no previews and no pages, each answer saying what it does in a sentence or two, and the whole text only behind a "See ... first" answer, which answers nothing and asks again.
+  Each fits a terminal of 100 columns by 30 rows, and the tokens, the guards and what each answer runs are unchanged.
+- Saving the drafted environment in `/kharos:setup` asks "Save", "Don't save" or "See the files first", with the summary of the environment and what each session runs in the question, instead of the tabs "Files 1", "Files 2", "Environment" and "Submit" with pages of the files.
+  A setup script kharos drafted is new code that runs in every session, so it is still shown whole before the question, now as a message rather than pages, and the question says it is new code kharos drafted; the repository's own script is shown only on "See the files first".
+  A script too long for the pages no longer needs a typed answer first.
+- `kharos env share` asks "Open it", "Don't open it" or "See the files first", and `kharos env review` (offered by `/kharos:doctor`) asks "Keep it", "Don't keep it" or "See the script first", instead of paging the files.
+- Whether the environment runs the setup script is one list: "In-session setup" (when offered), "Yes" and "No", with what each does and costs in its description; a list of what to set by hand too long for the screen is behind "See what it needs first". "Read all of it first" is gone.
+- The questions of the initial commit ("Create it", "Stop here"), the environment draft ("Draft it", "Don't draft it"), the cloud environment (the three that fit best, each with why, then "A new environment"; another can be typed), and the open sessions cap (10, 5, 20, each saying a launch past it waits in the queue) say what each answer does.
+  The open sessions question is always asked alone, once the other steps are settled, instead of in the same call as another question.
+- Declaring accounts and adopting shared profiles are one question each, single-select: one account is "Declare it" or "Don't declare it"; several are "Declare all", "Declare none" or "Choose one by one", which asks about each in turn, one question at a time (the same for profiles, with no answer recommended). Before, they were multiSelect questions, up to four in one call.
+- `/kharos:doctor` asks its update and delete questions, and `/kharos:run` its preflight question, one at a time, each answer with what it does.
+
 ## 0.6.0
 
 The environment `/kharos:setup` drafts is now kept on this machine and shared on request with `kharos env share`, the permission question is one list on one screen, and "Unblock all" frees cloud sessions on Pro and Max plans.
