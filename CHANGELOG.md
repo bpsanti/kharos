@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0
+
+The environment `/kharos:setup` drafts is now kept on this machine and shared on request with `kharos env share`, the permission question is one list on one screen, and "Unblock all" frees cloud sessions on Pro and Max plans.
+Setup also reads the environment list of the current Claude Code.
+
 - `/kharos:setup` reads the environment lines of the current Claude Code, `- id: env_..., kind: anthropic_cloud, name: "Default"`, as well as the older `- Default (id: env_..., kind: anthropic_cloud)`; before, it stopped at step 4 saying Claude Code listed no environment for your account.
 - When Claude installs kharos from its link, it now stops after the install and asks you to run `/reload-plugins` (or restart Claude Code), then goes on once you tell it you did. The README, which Claude reads before it installs, says so, since kharos's guide loads only with the plugin; before, Claude could go on by reading the plugin's files from its cache, with a prompt to read outside the folder.
 - The questions of `/kharos:setup` and `/kharos:permissions` fit a terminal of 100 columns by 30 rows with no "N lines hidden" (the budget was 100 by 36). Pages of the drafted files and of what unblock all frees hold 12 rows, each question's own text is shorter, the previews of unblock all and of the in-session setup are shorter (the pages keep the whole text), and a line longer than a whole page goes on in the next one. Long repository, branch and folder names fit too. Drafted files that take more than 12 pages (a script of about 90 lines or more) come whole in a message first, as before.
