@@ -9,10 +9,11 @@
 
 import path from 'node:path';
 import { migrate } from './accounts.ts';
-import { ACCOUNT_AUTO_CAVEAT, ACCOUNT_AUTO_EFFECT, readAccountMode } from './account-mode.ts';
+import { ACCOUNT_AUTO_CAVEAT, readAccountMode } from './account-mode.ts';
 import { CommandError } from './commands.ts';
-import { applyUnblockAll, approveUnblockAll, describeUnblockAll, leftOut, leftOutShort, NO_ORG_SETTINGS_TITLE, preview, readUnblockAll, UNBLOCK_ALL_DOES, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_TRADEOFF, unblockAllPreview, withNoOrgSettings, type Part } from './unblock-all.ts';
-import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
+import { applyUnblockAll, approveUnblockAll, describeUnblockAll, preview, readUnblockAll, UNBLOCK_ALL_QUESTION, UNBLOCK_ALL_SKILL, unblockAllOptions, withNoOrgSettings, type Part, type UnblockAllView } from './unblock-all.ts';
+import { CUT_NOTICE, listCall } from './preview.ts';
+import { accountPlan, planName } from './account.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
@@ -26,7 +27,6 @@ import { clean } from './body.ts';
 import { DEFAULT_WATCH, isPermissionChoice, loadConfig, MAX_OPEN_CHOICES, MAX_OPEN_TRADEOFF, maxOpenChosen, normalizeRepo, otherAccount, PERMISSION_CHOICES, permissionChoice, repoSlug, saveConfig, type Config, type PermissionChoice, type Profile } from './config.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { accountChecks, CHECKED_BY_CLAUDE_CODE, LAUNCH_APPROVAL, runDoctor, type Check, type DoctorDeps } from './doctor.ts';
-import { UNBLOCK_RISK } from './permission-hook.ts';
 import type { Paths } from './paths.ts';
 import { accessFix, loadRepos, recordAccess } from './repo.ts';
 import { writeProfile } from './commands.ts';
@@ -171,18 +171,12 @@ export interface Step {
   action?: string;
 }
 
-/** A permission mode, with what it does, its trade-off, and whether this account can have it. */
+/** A permission mode, and whether this account can have it. */
 export interface PermissionOption {
   id: PermissionChoice;
   title: string;
-  does: string;
-  tradeoff: string;
   /** null when available; otherwise why not, for this account and organization. */
   unavailable: string | null;
-  /** Something the person should know before choosing it, such as a part left out here. */
-  note?: string;
-  /** The same, short, for the option's preview, whose pages say the rest. */
-  previewNote?: string;
 }
 
 export interface EnvironmentChoice {
@@ -212,8 +206,8 @@ export type Next =
       offer: PermissionChoice[];
       /** How a launch gets past its approval prompt on this account: the classifier in auto mode, otherwise the person. */
       approval: string;
-      /** What unblock-all frees and its token, the preview of that option; null when it is not offered. `noOrgSettings` is the token of the same change with the statement that this account has no organization settings, offered while there is no copy of them. */
-      unblockAll: { text: string; token: string | null; noOrgSettings: string | null } | null;
+      /** What unblock all frees, its tokens, its details and the plan, from which the question is made. */
+      unblockAll: UnblockAllView;
     }
   /** How many cloud sessions may be open at once (watch.max_open), asked once per account. */
   | { kind: 'ask-max-open' }
@@ -301,13 +295,7 @@ export function rankEnvironments(envs: Environment[], slug: string, config: Conf
 export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSettings = false): PermissionOption[] {
   return [
     unblockAllOption(unblockAll, noOrgSettings),
-    {
-      id: 'as-is',
-      title: 'Leave the rules as they are',
-      does: 'nothing changes; before each launch kharos lists the prompts the session is likely to hit, and tells you when one waits',
-      tradeoff: 'a session stops at every ask rule and after repeated classifier blocks, until you answer on its page',
-      unavailable: null,
-    },
+    { id: 'as-is', title: 'Leave the rules as they are', unavailable: null },
   ];
 }
 
@@ -320,23 +308,15 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
   if (noOrgSettings) {
     const option = unblockAllOption(parts, false);
     // Without the statement it would change nothing here: the plain option is not offered, only the option with the statement is.
-    if (option.unavailable) {
-      return {
-        ...option,
-        unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === ALREADY_IN_PLACE ? 'what it can turn on without that statement is on' : option.unavailable})`,
-      };
-    }
+    if (!option.unavailable) return option;
     return {
       ...option,
-      note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it`,
-      previewNote: `${option.previewNote ? `${option.previewNote}; ` : ''}with the statement of no organization settings, it frees all of it`,
+      unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === ALREADY_IN_PLACE ? 'what it can turn on without that statement is on' : option.unavailable})`,
     };
   }
-  const option: PermissionOption = {
+  return {
     id: 'unblock-all',
-    title: 'Unblock all (opt-in, for the whole account)',
-    does: UNBLOCK_ALL_DOES,
-    tradeoff: UNBLOCK_ALL_TRADEOFF,
+    title: 'Unblock all',
     unavailable: !parts
       ? null
       : out.length === parts.length
@@ -345,9 +325,6 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
           ? ALREADY_IN_PLACE
           : null,
   };
-  const note = parts ? leftOut(parts) : null;
-  const previewNote = parts ? leftOutShort(parts) : null;
-  return note && previewNote ? { ...option, note, previewNote } : option;
 }
 
 const CHOICE_TEXT: Record<PermissionChoice, string> = {
@@ -599,11 +576,14 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   // The account's own mode, which decides whether a launch stops for approval: part of unblock all, with the rest of what it frees.
   const acct = readAccountMode(input.env);
   const acctAuto = !('error' in acct) && acct.mode === 'auto';
-  const ua = preview(paths, input.env, 'on', policy);
+  // The plan settles the statement of no organization settings on a plan of one person (account.ts, INDIVIDUAL_PLANS).
+  const ua = preview(paths, input.env, 'on', policy, accountPlan(auth));
   const options = permissionOptions(ua.parts, ua.noOrgSettings !== null);
   const unblockAllOn = ua.token === null && ua.noOrgSettings === null;
   let choice: PermissionChoice | null = null;
   let permQuestion: Next | null = null;
+  /** Why the mode was settled without a question, when it was. */
+  let settled: string | null = null;
   if (input.permissions !== undefined) {
     // `default` is an older name of leaving the rules as they are.
     const wanted = input.permissions === 'default' ? 'as-is' : (permissionChoice(input.permissions) ?? input.permissions);
@@ -616,6 +596,13 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     if (picked.unavailable && !inPlace) throw new SetupError(`${picked.title} is not available here: ${picked.unavailable}`);
     choice = picked.id;
   } else if (existing?.permissions) choice = existing.permissions;
+  else if (unblockAllOn) {
+    // Nothing to ask: unblock all has nothing it can turn on for this account. The profile records unblock all only when
+    // all of it is on, and otherwise the rules as they are, saying that nobody chose it; nothing is turned on or off.
+    const state = describeUnblockAll(ua.parts);
+    choice = state.overall === 'on' ? 'unblock-all' : 'as-is';
+    if (choice === 'as-is') settled = `set without a question, since there is nothing to choose: unblock all has nothing it can turn on here (${state.text})`;
+  }
   // Unblock all, picked now: its one confirmation is the token of what it frees, asked with the mode when it is missing.
   const unblockNow = input.permissions !== undefined && choice === 'unblock-all' && ua.token !== null;
   const confirmUnblock = unblockNow && !input.unblockExpect;
@@ -628,13 +615,13 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
       : 'each launch asks for your approval (headless: claude -p --permission-mode auto)';
   if (choice && !confirmUnblock) {
     const todo = unblockNow ? null : permissionAction(choice, unblockAllOn);
-    add('ok', `${CHOICE_TEXT[choice]}; ${launches}`, todo ? `Then: ${todo}.` : undefined);
+    add('ok', `${CHOICE_TEXT[choice]}${settled ? `; ${settled}` : ''}; ${launches}`, todo ? `Then: ${todo}.` : undefined);
   } else {
-    const ask = choice ? 'whether to free all of what unblock all lists below, with one confirmation' : 'the mode for this repository';
-    add('choose', `${options.filter((o) => o.unavailable === null).length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
-    const unblockAll =
-      (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || ua.noOrgSettings !== null || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
-    permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offer(options), approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll };
+    const ask = choice ? 'whether to turn on all of unblock all, with one confirmation' : 'the mode for this repository';
+    // On a plan of one person, unblock all is offered with the statement its plan settles, even when it has nothing to change without it.
+    const offered: PermissionChoice[] = ua.planStatement ? ['unblock-all', 'as-is'] : offer(options);
+    add('choose', `${offered.length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
+    permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offered, approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll: ua };
   }
 
   // The cap on open sessions, kharos's own: asked once per account, with the next question that is asked anyway.
@@ -764,44 +751,23 @@ function maxOpenQuestion(q: MaxOpenQuestion, also: boolean): string {
 }
 
 /**
- * The permission question as the skill asks it. A terminal that draws previews shows no option's description, and
- * does not draw a long preview at all, so each option's preview holds only what it does, costs, leaves out and
- * confirms, and the whole text of what unblock all frees is paged over questions before it, in the same call.
+ * The permission question as the skill asks it: one question drawn as a list, every option with what picking it does
+ * in plain words, so the person compares them at once and answers with one pick. The details are shown only when
+ * asked for; the token of each change is in the command its option runs.
  */
-function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo: string): string[] {
+function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>): string[] {
   const ua = n.unblockAll;
-  const confirmOnly = n.offer.length === 0;
-  const unblock = n.options.find((o) => o.id === 'unblock-all') as PermissionOption;
-  const plainOffered = ua?.token != null && (confirmOnly || n.offer.includes('unblock-all'));
-  const options: QuestionOption[] = [];
-  const ids = confirmOnly ? (plainOffered ? ['unblock-all'] : []) : n.offer;
-  for (const id of ids) {
-    const o = n.options.find((x) => x.id === id) as PermissionOption;
-    if (id === 'unblock-all') {
-      options.push({
-        label: confirmOnly ? 'Yes, unblock all' : 'Unblock all',
-        runs: `step 3 with --permissions unblock-all --unblock-expect ${ua?.token ?? ''}`,
-        preview: unblockAllPreview(confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, unblock.previewNote ?? null),
-      });
-    } else {
-      options.push({ label: 'As-is', runs: 'step 3 with --permissions as-is', preview: [o.title, `does: ${o.does}`, `trade-off: ${o.tradeoff}`] });
-    }
+  const options = unblockAllOptions(
+    ua,
+    { unblock: (t, s) => `step 3 with --permissions unblock-all${s ? ' --no-org-settings' : ''} --unblock-expect ${t}`, keep: 'step 3 with --permissions as-is', again: 'run /kharos:setup again' },
+    true,
+  );
+  const out = listCall(UNBLOCK_ALL_QUESTION, options, ua.details, 'Permissions');
+  if (ua.planStatement) out.push(`On the ${planName(ua.planStatement)} plan, unblock all makes the statement that this account has no organization settings, which its plan settles: only Team and Enterprise plans have them.`);
+  else if (ua.noOrgSettings) {
+    out.push('"No organization settings" is the statement that this account has none, which kharos cannot check: it comes after the other answers and is never the recommended one.');
+    if (!ua.token) out.push('Unblock all without that statement has nothing to change here, so it is not offered, and keeping the prompts is the recommended answer.');
   }
-  if (ua?.noOrgSettings) {
-    options.push({
-      label: 'Unblock all, no org settings',
-      runs: `step 3 with --permissions unblock-all --no-org-settings --unblock-expect ${ua.noOrgSettings}`,
-      preview: unblockAllPreview(NO_ORG_SETTINGS_TITLE, null, true),
-    });
-  }
-  if (ua) options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'] });
-  // Only whether to confirm is asked: the person can still decline it, as in /kharos:permissions, and keep the rules as they are.
-  if (confirmOnly) options.push({ label: 'No', runs: 'step 3 with --permissions as-is', preview: ['No: nothing changes; the rules stay as they are (as-is).'] });
-  options.forEach((o, i) => (o.recommended = i === 0));
-  const question = confirmOnly ? `Unblock all for this account, with everything the pages before show, for ${repo}?` : `How should kharos handle permission prompts for ${repo}?`;
-  const out = confirmCall(question, options, ua ? ua.text : null, 'what unblock all frees');
-  if (ua && !plainOffered) out.push('Unblock all without the statement has nothing to change here, so it is not offered, and as-is is the recommended mode.');
-  if (ua?.noOrgSettings) out.push('The option with the statement comes after the other modes and is never the recommended one, since kharos cannot check that statement.');
   return out;
 }
 
@@ -874,21 +840,11 @@ export function formatSetup(r: SetupResult): string {
   } else if (n.kind === 'ask-environment') {
     lines.push('', `Environments, best fit first${n.problem ? ` (${n.problem})` : ''}:`, ...n.options.map((o) => `  "${o.name}"${o.recommended ? ' (recommended)' : ''}`));
   } else if (n.kind === 'ask-permissions') {
-    lines.push('', 'Permission modes (each with what it does and its trade-off), the recommended one first:');
-    // The modes the question offers, in its order, then the ones it does not, with why.
-    const listed = [...n.offer.map((id) => n.options.find((o) => o.id === id) as PermissionOption), ...n.options.filter((o) => !n.offer.includes(o.id))];
-    for (const o of listed) {
-      const recommended = o.id === n.offer[0] ? ' (recommended)' : '';
-      lines.push(`  ${o.id}: ${o.title}${recommended}${o.unavailable ? ` [not available: ${o.unavailable}]` : ''}`);
-      lines.push(`      does: ${o.does}`, `      trade-off: ${o.tradeoff}`);
-      if (o.note && !o.unavailable) lines.push(`      note: ${o.note}`);
-    }
-    lines.push(`Launch approval: ${n.approval}.`);
-    if (n.offer.length) lines.push(`To offer in the question, recommended first: ${n.offer.join(', ')}.`);
-    lines.push('', ...permissionQuestion(n, r.repo));
+    lines.push('', `Launch approval: ${n.approval}.`, '', ...permissionQuestion(n));
   }
-  // Asked in the same AskUserQuestion call as the question of this step, or alone once it is the last one.
-  if (r.maxOpen && n.kind.startsWith('ask-')) lines.push('', maxOpenQuestion(r.maxOpen, n.kind !== 'ask-max-open'));
+  // Asked in the same AskUserQuestion call as the question of this step, or alone once it is the last one; never
+  // with the permission question, which must stay the only question of its call (it comes next, by itself).
+  if (r.maxOpen && n.kind.startsWith('ask-') && n.kind !== 'ask-permissions') lines.push('', maxOpenQuestion(r.maxOpen, n.kind !== 'ask-max-open'));
   lines.push(`next: ${n.kind === 'person' ? `person (step ${n.step})` : n.kind}`);
   return lines.join('\n');
 }

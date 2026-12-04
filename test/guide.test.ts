@@ -71,7 +71,6 @@ test('setup: it stays a command only the person types, and its steps ask the per
   // The questions that change something are asked with AskUserQuestion, the recommended answer first, in the steps the guide routes to.
   for (const [next, recommended] of [
     ['ask-initial-commit', /with Yes \(recommended\) first/],
-    ['ask-permissions', /the first labeled \(recommended\), which is `unblock-all` whenever the output offers it/],
     ['ask-accounts', /Each account the output lists as `new account`, in that order, is labeled \(recommended\)/],
   ] as const) {
     const at = setup.indexOf(`\`next: ${next}\``);

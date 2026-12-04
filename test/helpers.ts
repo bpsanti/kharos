@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reportAsk } from '../src/body.ts';
-import { CONTINUED, PAGE_QUESTION_ROWS, previewHeight, QUESTION_ROOM, questionRows } from '../src/preview.ts';
+import { LIST_OPTIONS, LIST_TEXT_ROWS, listRows, listTextRows, PAGE_QUESTION_ROWS, previewHeight, QUESTION_ROOM, questionRows, TERMINAL_ROWS, type ListOption } from '../src/preview.ts';
 import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { Ctx } from '../src/hook.ts';
 import type { RemoteHeads } from '../src/repo.ts';
@@ -157,33 +157,49 @@ export function optionsOf(text: string): Array<{ label: string; recommended: boo
   }));
 }
 
-/** The pages printed between `--- page i of n ---` markers, in order. */
-export function pagesOf(text: string): string[] {
-  return [...text.matchAll(/^--- page (\d+) of \d+ ---\n([\s\S]*?)\n--- end of page \1 ---$/gm)].map((m) => m[2] as string);
+/** A question drawn as a list, as kharos prints it: its own text, its options in order with what each runs, and the details. */
+export interface ListQuestion {
+  header: string;
+  question: string;
+  options: Array<ListOption & { recommended: boolean }>;
+  details: string | null;
+}
+
+/** The list question printed in the text: one question, no previews, and the details between their markers. */
+export function listOf(text: string): ListQuestion {
+  const header = /^Ask one AskUserQuestion call with this one question alone, single-select, header "([^"]+)", and no preview on any option/m.exec(text)?.[1];
+  assert.ok(header, `a list question is printed:\n${text}`);
+  const question = /^The question, its own text: "(.*)"$/m.exec(text)?.[1] ?? '';
+  const options = [...text.matchAll(/^--- option (\d+): "([^"]+)"( \(recommended\))?; it runs ([^\n]*) ---\n([\s\S]*?)\n--- end of option \1 ---$/gm)].map((m) => ({
+    label: m[2] as string,
+    recommended: !!m[3],
+    runs: m[4] as string,
+    description: m[5] as string,
+  }));
+  const details = /^--- details ---\n([\s\S]*?)\n--- end of details ---$/m.exec(text)?.[1] ?? null;
+  return { header, question, options, details };
 }
 
 /**
- * The text a set of confirm pages holds, each page's fences taken off: what the pages put back together. Each page
- * must be one fence, the text, and the same fence, longer than any run of backticks in it;
- * a page whose last line goes on in the next one says CONTINUED after its fence, and the two parts are joined at a space.
+ * The list question fits a terminal of 100 columns by TERMINAL_ROWS rows, every row of its frame counted, and its own
+ * text with the descriptions takes at most LIST_TEXT_ROWS rows; it is the only question of its call, with 2 to 4
+ * options, each described in one paragraph, and no page or preview.
  */
-export function confirmTextOf(pages: readonly string[]): string {
-  const out: string[] = [];
-  let joinNext = false;
-  for (const p of pages) {
-    const lines = p.split('\n');
-    const continued = lines.at(-1) === CONTINUED;
-    if (continued) lines.pop();
-    const fence = lines[0] as string;
-    if (!/^`{3,}$/.test(fence) || lines.length < 3 || lines.at(-1) !== fence) throw new Error(`a confirm page is not fenced:\n${p}`);
-    const inside = lines.slice(1, -1);
-    const longest = Math.max(0, ...inside.flatMap((l) => [...l.matchAll(/`+/g)].map((m) => m[0].length)));
-    if (fence.length <= longest) throw new Error(`the fence of a confirm page is not longer than a run of backticks in it:\n${p}`);
-    if (joinNext) out.push(`${out.pop()} ${inside.shift()}`);
-    out.push(...inside);
-    joinNext = continued;
-  }
-  return out.join('\n');
+export function assertListFits(text: string): ListQuestion {
+  const q = listOf(text);
+  assert.ok(q.header.length <= 12, `a header of at most 12 characters: ${q.header}`);
+  assert.ok(q.options.length >= 2 && q.options.length <= LIST_OPTIONS, `2 to ${LIST_OPTIONS} options: ${q.options.map((o) => o.label).join(', ')}`);
+  for (const o of q.options) assert.ok(o.description && !o.description.includes('\n'), `${o.label}: one paragraph`);
+  assert.ok(listRows(q.question, q.options) <= TERMINAL_ROWS, `${listRows(q.question, q.options)} rows on screen, over ${TERMINAL_ROWS}:\n${text}`);
+  assert.ok(listTextRows(q.question, q.options) <= LIST_TEXT_ROWS, `${listTextRows(q.question, q.options)} rows of text, over ${LIST_TEXT_ROWS}`);
+  assert.equal(pagesOf(text).length, 0, 'no page');
+  assert.doesNotMatch(text, /^Question \d+ \(header|preview:/m, 'no other question, and no preview');
+  return q;
+}
+
+/** The pages printed between `--- page i of n ---` markers, in order. */
+export function pagesOf(text: string): string[] {
+  return [...text.matchAll(/^--- page (\d+) of \d+ ---\n([\s\S]*?)\n--- end of page \1 ---$/gm)].map((m) => m[2] as string);
 }
 
 /**

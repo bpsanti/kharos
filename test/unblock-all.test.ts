@@ -8,9 +8,7 @@ import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { loadConfirmation, saveConfirmation } from '../src/org-confirmations.ts';
 import { parseManagedPolicy } from '../src/managed-policy.ts';
 import { describeUnblockAll, readUnblockAll } from '../src/unblock-all.ts';
-import { assertFitsTerminal, captured, confirmTextOf, HEADS_OK, optionsOf, pagesOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
-import { CONTINUED, PREVIEW_MAX_CHARS, PREVIEW_ROWS, previewRows } from '../src/preview.ts';
-import { UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF } from '../src/unblock-all.ts';
+import { assertListFits, captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
 
 const POLICY_JSON = { permissions: { ask: ['Bash(psql:*)', 'Bash(*.rds.amazonaws.com*)'], deny: ['Bash(rm -rf:*)'] } };
 
@@ -20,10 +18,13 @@ async function kharos(sb: Sandbox, ...argv: string[]): Promise<{ code: number; o
 }
 
 const tokenOf = (out: string) => /change ([0-9a-f]{12}):/.exec(out)?.[1] ?? '';
+const DETAILS_RUNS = 'nothing: write the details below as the last message of this turn, with no tool call after it, and ask this question again once the person answers';
+/** The sentence every description of unblock all says, word for word, wherever it holds. */
+const AUTO_SENTENCE = 'every Claude Code session of this account on this computer starts in auto mode, not only kharos launches';
 
 /** A sandbox whose account has managed settings and user settings of its own, both under its Claude config folder. */
-function account(policy: unknown = POLICY_JSON, settings: unknown = { model: 'opus', permissions: { defaultMode: 'acceptEdits' } }): Sandbox & { settingsFile: string } {
-  const sb = sandbox();
+function account(policy: unknown = POLICY_JSON, settings: unknown = { model: 'opus', permissions: { defaultMode: 'acceptEdits' } }, plan = 'max'): Sandbox & { settingsFile: string } {
+  const sb = sandbox({ auth: { loggedIn: true, authMethod: 'claude.ai', orgId: 'org-test', email: 'person@example.com', subscriptionType: plan } });
   const conf = path.join(sb.dir, 'claude-config');
   fs.mkdirSync(conf);
   if (policy !== null) fs.writeFileSync(path.join(conf, 'remote-settings.json'), JSON.stringify(policy));
@@ -77,7 +78,7 @@ test('unblock-all: one show lists everything it frees, one token confirms it, an
   ]) {
     assert.match(shown.out, part);
   }
-  assert.equal(shown.out.split('\nAsk one AskUserQuestion call')[0]?.match(/^change [0-9a-f]{12}:/gm)?.length, 1, 'one token for all of it');
+  assert.equal(shown.out.match(/^change [0-9a-f]{12}:/gm)?.length, 1, 'one token for all of it');
   assert.match(shown.out, /kharos permissions unblock-all on --expect [0-9a-f]{12}/);
   assert.doesNotMatch(shown.out, /unblock confirm|auto unblock on|account-mode/, 'the separate commands are not suggested');
   assert.deepEqual(switches(sb), [false, false, false], 'show changes nothing');
@@ -212,7 +213,7 @@ test('unblock-all: each part keeps its own guards; what the organization rules o
   assert.match(formatChecks(runDoctor(byHand.paths, { now: T0, env: byHand.env }, doctorDeps(byHand))), /Ask the organization's administrator about auto mode; if unblock all turned it on, `\/kharos:permissions off` takes back what unblock all turned on/);
 
   // No copy of the managed settings: never guessed.
-  const none = account(null);
+  const none = account(null, undefined, 'team');
   writeConfig(none);
   assert.match((await kharos(none, 'permissions', 'unblock-all', 'show')).out, /1\. .*not available here: there is no copy of the organization's settings for this account/);
 
@@ -283,7 +284,7 @@ function confirmPreset(sb: Sandbox): void {
 }
 
 test('unblock-all: with no copy of the managed settings, show says why and the one check, and offers the statement that the account has none in the same confirmation', async () => {
-  const sb = account(null);
+  const sb = account(null, undefined, 'team');
   writeConfig(sb);
   const policyFile = path.join(sb.env.CLAUDE_CONFIG_DIR as string, 'remote-settings.json');
   const shown = await kharos(sb, 'permissions', 'unblock-all', 'show');
@@ -364,62 +365,115 @@ test('unblock-all: once a copy of the managed settings has been read, removing i
   assert.match(after.out, /kharos permissions unblock-all on --no-org-settings --expect [0-9a-f]{12}/, 'the statement is offered again');
 });
 
-test('unblock-all show: it prints the question for /kharos:permissions, each preview short, and the whole text over pages before it', async () => {
-  const notice = 'A preview that says "N lines hidden" or "can\'t show the full preview" is cut: pick "Read all of it first".';
-  const check = (out: string) => {
-    const text = out.split('\n\nAsk one AskUserQuestion call')[0] as string;
-    assert.notEqual(text, out, 'the question follows the text');
-    assert.equal(confirmTextOf(pagesOf(out)), text, 'the pages put the text back whole');
-    for (const p of pagesOf(out)) assert.ok(p.split('\n').reduce((n, l) => n + previewRows(l), 0) <= PREVIEW_ROWS);
-    for (const o of optionsOf(out)) assert.ok(o.preview.join('\n').length <= PREVIEW_MAX_CHARS, `${o.label}: ${o.preview.join('\n').length}`);
-    assertFitsTerminal(out);
-    assert.ok(out.includes(`" ${notice}"`) || out.includes(` ${notice}"`), 'the notice names both');
-    return optionsOf(out);
-  };
-
-  // on, with a copy of the organization's settings.
-  const sb = account();
-  writeConfig(sb);
-  const on = check((await kharos(sb, 'permissions', 'unblock-all', 'show')).out);
-  assert.deepEqual(on.map((o) => [o.label, o.recommended]), [['Yes, unblock all', true], ['Read all of it first', false], ['No', false]]);
-  assert.deepEqual(on[0]?.preview, ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF]);
-  for (const o of on) assert.ok(o.preview.join('').trim(), `${o.label} has a preview`);
-
-  // on, with no copy: the parts left out in the note, and the statement option with its check.
-  const none = account(null);
-  writeConfig(none);
-  const nc = check((await kharos(none, 'permissions', 'unblock-all', 'show')).out);
-  assert.deepEqual(nc.map((o) => o.label), ['Yes, unblock all', 'Yes, no org settings', 'Read all of it first', 'No']);
-  assert.deepEqual(nc[0]?.preview.slice(0, 4), ['Yes: unblock all, for this Claude account.', UNBLOCK_ALL_CONFIRMS, UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF]);
-  assert.match(nc[0]?.preview[4] ?? '', /^note: here it leaves out .*; the pages say why$/, 'the note last, the parts by their short names');
-  assert.equal(nc[1]?.preview[1], UNBLOCK_ALL_CONFIRMS);
-  assert.match(nc[1]?.preview[2] ?? '', /which kharos cannot check: pick it only when you know it/);
-  assert.match(nc[1]?.preview[3] ?? '', /^Check first: /);
-  assert.equal(nc[1]?.recommended, false);
-
-  // off, after on: no recommendation, and what it takes back in its preview.
-  const shown = await kharos(sb, 'permissions', 'unblock-all', 'show');
-  const token = /change ([0-9a-f]{12}):/.exec(shown.out)?.[1] ?? '';
-  assert.equal((await kharos(sb, 'permissions', 'unblock-all', 'on', '--expect', token)).code, 0);
-  const off = check((await kharos(sb, 'permissions', 'unblock-all', 'show', 'off')).out);
-  assert.deepEqual(off.map((o) => [o.label, o.recommended]), [['Yes, take it back', false], ['Read all of it first', false], ['No', false]]);
-  assert.match(off[0]?.preview[0] ?? '', /^Yes: take back what kharos permissions unblock-all on turned on/);
-  assert.equal(off[0]?.preview[1], 'Picking it confirms all of what the pages before show, at once.');
-});
-
-test('unblock-all show: the pages are fenced, so a line of the settings diff keeps its sign on screen', async () => {
+test('unblock-all show: it prints one list question for /kharos:permissions, with the details after it and the commands last', async () => {
   const sb = account();
   writeConfig(sb);
   const out = (await kharos(sb, 'permissions', 'unblock-all', 'show')).out;
-  const text = out.split('\n\nAsk one AskUserQuestion call')[0] as string;
-  const pages = pagesOf(out);
-  assert.equal(confirmTextOf(pages), text, 'every page is fenced, and without the fences the pages put the text back whole');
-  const added = text.split('\n').find((l) => /^\+\s+"defaultMode": "auto"/.test(l));
-  assert.ok(added, 'the diff adds defaultMode auto');
-  const page = pages.find((p) => p.includes(added as string)) as string;
-  const lines = page.split('\n');
-  const at = lines.indexOf(added as string);
-  const end = lines.at(-1) === CONTINUED ? lines.length - 2 : lines.length - 1;
-  assert.ok(at > 0 && at < end && lines.slice(1, at).every((l) => l !== lines[0]), 'the diff line is inside the fence of its page');
-  assert.equal(lines[end], lines[0]);
+  const list = assertListFits(out);
+  assert.equal(list.question, 'How should cloud sessions handle permission prompts on this Claude account?');
+  assert.deepEqual(list.options.map((o) => [o.label, o.recommended]), [['Unblock all', true], ['Keep prompts', false], ['See the details first', false]]);
+  const token = tokenOf(out);
+  assert.equal(list.options[0]?.runs, `kharos permissions unblock-all on --expect ${token}`);
+  assert.equal(
+    list.options[0]?.description,
+    `Cloud sessions never stop at a permission prompt: every prompt is allowed, for any tool, with nobody asked, including the 2 ask rules of your organization (its 1 deny rule stays). Also, ${AUTO_SENTENCE}. kharos asks again when your organization changes its rules. Undo: /kharos:permissions off.`,
+  );
+  assert.equal(list.options[1]?.runs, 'nothing: nothing changes');
+  assert.equal(list.options[2]?.runs, DETAILS_RUNS);
+  // The details hold every part and the diff, signs kept, and no command or token: those come after the question.
+  assert.match(list.details ?? '', /^kharos permissions unblock-all: frees every permission prompt/);
+  assert.match(list.details ?? '', /^\+\s+"defaultMode": "auto"$/m);
+  assert.doesNotMatch(list.details ?? '', /--expect|^change /m);
+  assert.match(out, new RegExp(`--- end of details ---\\n\\nchange ${token}: nothing changes until the person confirms it; then run \`kharos permissions unblock-all on --expect ${token}\``));
+});
+
+test('unblock-all show: on a Max plan with no copy, unblock all makes the statement the plan settles; on Team it is an option of its own', async () => {
+  const max = account(null);
+  writeConfig(max);
+  const m = await kharos(max, 'permissions', 'unblock-all', 'show');
+  const ml = assertListFits(m.out);
+  const statement = /change ([0-9a-f]{12}), with the statement "this account has no organization settings", which its Max plan settles:/.exec(m.out)?.[1] ?? '';
+  assert.ok(statement);
+  assert.deepEqual(ml.options.map((o) => [o.label, o.recommended]), [['Unblock all', true], ['Keep prompts', false], ['See the details first', false]]);
+  assert.equal(ml.options[0]?.runs, `kharos permissions unblock-all on --no-org-settings --expect ${statement}`);
+  assert.match(ml.options[0]?.description ?? '', /Picking it also says no company manages this account, which matches its Max plan\. Undo: \/kharos:permissions off\.$/);
+  assert.match(ml.details ?? '', /^This account is on the Max plan, and only Team and Enterprise plans have organization settings/);
+  assert.doesNotMatch(m.out, /^change [0-9a-f]{12}:/m, 'unblock all without the statement is not offered');
+
+  const team = account(null, undefined, 'team');
+  writeConfig(team);
+  const t = await kharos(team, 'permissions', 'unblock-all', 'show');
+  const tl = assertListFits(t.out);
+  assert.deepEqual(tl.options.map((o) => [o.label, o.recommended]), [['Unblock all', true], ['Keep prompts', false], ['No organization settings', false], ['See the details first', false]]);
+  assert.equal(tl.options[0]?.runs, `kharos permissions unblock-all on --expect ${tokenOf(t.out)}`);
+  assert.match(tl.options[0]?.description ?? '', /then run \/kharos:permissions again\. Undo: \/kharos:permissions off\.$/);
+  assert.equal(tl.options[2]?.runs, `kharos permissions unblock-all on --no-org-settings --expect ${statement}`, 'the same change, with the same token, on either plan');
+  assert.match(tl.options[2]?.description ?? '', /on your word that this Team account has no organization settings, which kharos cannot check/);
+
+  // Already in auto mode on Team: no plain change, so no option is recommended, since the person asked to turn it on.
+  const auto = account(null, { permissions: { defaultMode: 'auto' } }, 'team');
+  writeConfig(auto);
+  const al = assertListFits((await kharos(auto, 'permissions', 'unblock-all', 'show')).out);
+  assert.deepEqual(al.options.map((o) => [o.label, o.recommended]), [['Keep prompts', false], ['No organization settings', false], ['See the details first', false]]);
+});
+
+test('unblock-all show off: one list question to turn it off, with no recommendation, and the details of what goes back', async () => {
+  const sb = account();
+  writeConfig(sb);
+  const shown = await kharos(sb, 'permissions', 'unblock-all', 'show');
+  assert.equal((await kharos(sb, 'permissions', 'unblock-all', 'on', '--expect', tokenOf(shown.out))).code, 0);
+  const out = (await kharos(sb, 'permissions', 'unblock-all', 'show', 'off')).out;
+  const list = assertListFits(out);
+  assert.equal(list.question, 'Turn unblock all off for this Claude account?');
+  assert.deepEqual(list.options.map((o) => [o.label, o.recommended]), [['Yes, turn it off', false], ['Keep it on', false], ['See the details first', false]]);
+  assert.equal(list.options[0]?.runs, `kharos permissions unblock-all off --expect ${tokenOf(out)}`);
+  assert.equal(list.options[0]?.description, 'Cloud sessions wait at each permission prompt again until you answer, and each launch asks for your approval again. Your settings go back to what they were before unblock all.');
+  assert.equal(list.options[1]?.description, 'Nothing changes.');
+  assert.equal(list.options[2]?.description, 'Not an answer. Shows each setting that goes back, then asks this again.');
+  assert.equal(list.options[2]?.runs, DETAILS_RUNS);
+  assert.match(list.details ?? '', /^kharos permissions unblock-all off: takes back what/);
+  assert.match(list.details ?? '', /^-\s+"defaultMode": "auto"/m);
+
+  // An account that was in auto mode before keeps it: the yes says nothing about launch approval.
+  const was = account(undefined, { permissions: { defaultMode: 'auto' } });
+  writeConfig(was);
+  assert.equal((await kharos(was, 'permissions', 'unblock-all', 'on', '--expect', tokenOf((await kharos(was, 'permissions', 'unblock-all', 'show')).out))).code, 0);
+  const wl = assertListFits((await kharos(was, 'permissions', 'unblock-all', 'show', 'off')).out);
+  assert.equal(wl.options[0]?.description, 'Cloud sessions wait at each permission prompt again until you answer. Your settings go back to what they were before unblock all.');
+  // Nothing to take back: no question.
+  const off = (await kharos(account(), 'permissions', 'unblock-all', 'show', 'off')).out;
+  assert.match(off, /nothing to take back\.\n?$/);
+  assert.doesNotMatch(off, /AskUserQuestion/);
+});
+
+test('unblock-all show: every question fits a terminal of 100 by 30 as one list, for every policy and plan', async () => {
+  const policies: unknown[] = [
+    POLICY_JSON,
+    { permissions: { ask: Array.from({ length: 120 }, (_, i) => `Bash(tool${i}:*)`), deny: Array.from({ length: 30 }, (_, i) => `Bash(rm${i}:*)`) } },
+    { permissions: { ...POLICY_JSON.permissions, disableBypassPermissionsMode: 'disable' } },
+    { permissions: { ...POLICY_JSON.permissions, disableAutoMode: 'disable' } },
+    { allowManagedHooksOnly: true },
+    null,
+  ];
+  let asked = 0;
+  for (const policy of policies) {
+    for (const mode of ['acceptEdits', 'auto']) {
+      for (const plan of ['max', 'pro', 'team', 'enterprise', 'ultra']) {
+        const sb = account(policy, { permissions: { defaultMode: mode } }, plan);
+        writeConfig(sb);
+        const out = (await kharos(sb, 'permissions', 'unblock-all', 'show')).out;
+        if (!/AskUserQuestion/.test(out)) continue;
+        const list = assertListFits(out);
+        asked++;
+        assert.ok(list.options.filter((o) => o.recommended).length <= 1);
+        assert.ok(!list.options.find((o) => o.label === 'No organization settings')?.recommended, 'the statement of the person is never recommended');
+        assert.equal(list.options.at(-1)?.label, 'See the details first');
+        const token = tokenOf(out);
+        if (token) assert.equal((await kharos(sb, 'permissions', 'unblock-all', 'on', '--expect', token)).code, 0, 'the token of the plain change applies as printed');
+        const off = (await kharos(sb, 'permissions', 'unblock-all', 'show', 'off')).out;
+        if (/AskUserQuestion/.test(off)) assertListFits(off);
+      }
+    }
+  }
+  assert.ok(asked > 20, `${asked} questions`);
 });
