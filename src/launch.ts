@@ -310,7 +310,7 @@ export function baseHookNote(files: HookFiles, label: string, now: number): stri
     const r = st.rules && !('error' in st.rules) ? st.rules : null;
     if (r?.launch) what = `written for launch ${r.launch}`;
     if (!st.installed || st.script === 'missing') acts = 'the hook is not whole there, so it answers no prompt';
-    else if (r && !rulesActive(r, now, st.script)) acts = `its rules expired at ${r.expires}, so it answers no prompt any more`;
+    else if (r && !rulesActive(r, now, st.script)) acts = r.expires ? `its rules expired at ${r.expires}, so it answers no prompt any more` : 'its rules file has no expiry, so the script this kharos ships answers no prompt with it';
     else if (r?.unblock) acts = 'every cloud session on it, of anyone, runs that hook with the unblock preset, which allows every permission prompt';
     else if (r?.expires) acts = `every cloud session on it, of anyone, runs that hook until ${r.expires}`;
   } catch (err) {

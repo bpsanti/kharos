@@ -20,7 +20,7 @@ import { main } from '../src/cli.ts';
 import { DEFAULT_WATCH, defaultConfig, parseConfig } from '../src/config.ts';
 import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { postToolUse, preToolUse, type HookInput } from '../src/hook.ts';
-import { prepare } from '../src/launch.ts';
+import { baseHookNote, prepare } from '../src/launch.ts';
 import { parseManagedPolicy, planMirror, type ManagedPolicy } from '../src/managed-policy.ts';
 import { HOOK_COMMAND, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hookSnapshot, launchExpiry, planHook, shippedScript, stampRules, type HookChange, type HookFiles, type HookPlan } from '../src/permission-hook.ts';
 import { parseLog } from '../src/logparse.ts';
@@ -577,4 +577,14 @@ test('permission hook: a prompt line that carries its reason instead of the comm
   const logged = fs.readFileSync(sb.paths.approvals, 'utf8');
   assert.equal(logged.trim().split('\n').length, 2);
   assert.doesNotMatch(logged, /report\.sql|scratch/);
+});
+
+test('launch note: a launch branch whose hook has rules with no expiry, or past it, says which and that it answers no prompt', () => {
+  const settings = JSON.stringify({ hooks: { PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: HOOK_COMMAND }] }] } });
+  const unstamped: HookFiles = { settings, script: shippedScript(), rules: JSON.stringify({ version: 1, allow: ['pg_isready'], mirror: [] }) };
+  const none = baseHookNote(unstamped, 'example/demo@main', T0) ?? '';
+  assert.match(none, /: its rules file has no expiry, so the script this kharos ships answers no prompt with it\. Remove /);
+  assert.doesNotMatch(none, /undefined/);
+  const expired: HookFiles = { ...unstamped, rules: JSON.stringify({ version: 1, launch: 'k-0001', expires: '2020-01-01T00:00:00Z', allow: ['pg_isready'], mirror: [] }) };
+  assert.match(baseHookNote(expired, 'example/demo@main', T0) ?? '', /\(written for launch k-0001\).*: its rules expired at 2020-01-01T00:00:00Z, so it answers no prompt any more\. Remove /);
 });
