@@ -2,7 +2,7 @@
 description: Launch a cloud session of Claude Code with an instruction, on a configured profile, and record it for follow-up.
 disable-model-invocation: true
 argument-hint: '"<instruction>" [--account name] [--profile p] [--revision branch] [--model m] [--title t] [--file path] [--no-push] [--queue] [--output firstmate --status-file f --firstmate-home h] | --resume <id> | --rearm <id>'
-allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" show:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" resume:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" followers:*)
+allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions rules decline:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" show:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" resume:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" followers:*)
 ---
 
 Launch one cloud session for this request: $ARGUMENTS
@@ -36,6 +36,9 @@ Never run `kharos rearm` in any step below, even when an answer mentions a re-ar
    - "Stop": "Nothing is launched. Free those prompts with /kharos:permissions, then run /kharos:run again."
    A pick of Other, a note, or a dismissed question is not an answer: ask again.
    On stop, stop here: nothing was prepared. Never change any permission yourself.
+   If its output has a section `wide rules to confirm once`, ask the person about each rule it lists, but only when this Claude Code is interactive and the request has no `--output firstmate`; in a headless run (`claude -p`), with `--output firstmate`, or when AskUserQuestion is not available, ask nothing, run neither command, and go on: those rules stay for review.
+   Ask one AskUserQuestion call with one question per rule, in the order listed, each question's text the rule and its `warning:` line exactly as printed, and two options: `Keep it for review` (it is never applied, and not asked again) first, then `Confirm it` (automatic preflight applies it at each launch of this repository from now on, and it allows any command it covers). Label neither as recommended, and never answer for the person.
+   For each rule answered, run the `decline:` or `confirm:` command printed for it, exactly, with the `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos"` prefix in place of `kharos`, and show its output; for a rule not answered, run nothing, so the next launch asks again.
    Then run this, with the options you found and the instruction unchanged between the markers:
    ```
    /bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare --session ${CLAUDE_SESSION_ID} [options] <<'KHAROS_INSTRUCTION'

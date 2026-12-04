@@ -58,6 +58,7 @@ The reads of `kharos follow` and `kharos wait` go through a small headless `clau
 | read its result | `kharos result <id>` |
 | end it for kharos | `kharos close <id>`, or with `--ask-stop` to ask the session to stop first |
 | see what the permission hook allowed | `kharos permissions approvals` |
+| see or take back the wide rules you confirmed or declined | `kharos permissions rules`, `kharos permissions rules revoke <rule> --repo owner/name` |
 
 `kharos send` delivers the message with the official `claude -p --cloud`.
 A permission prompt is answered on the session page, never from a script.

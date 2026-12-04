@@ -74,6 +74,7 @@ A profile's `session_setup`, which setup writes when you pick it, or when you sa
 | `~/.local/state/kharos/setups.json` | The cloud environments you confirmed, by account, repository and revision |
 | `~/.local/state/kharos/approvals.jsonl` | The permission hook's decisions, as kharos read them: time, session, tool, decision and matched rule, never the command |
 | `~/.local/state/kharos/preflight.jsonl` | What automatic preflight applied at each launch: session, side branch, commit, rules |
+| `~/.local/state/kharos/rule-decisions.json` | Your answer to each wide rule automatic preflight asked about, by repository: confirmed or declined, with the date ([permissions.md](permissions.md#wide-rules-you-confirm-once)) |
 | `~/.local/state/kharos/org-confirmations.json` | Your confirmation of the unblock preset, with the fingerprint of the managed settings it holds for |
 | `~/.local/state/kharos/release.json` | The latest kharos release, as the last daily read found it, and when its notice was last shown |
 | `~/.local/state/kharos/usage.json` | The account's usage percentages as last read, kept 5 minutes; only while accounts are declared |

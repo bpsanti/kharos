@@ -174,6 +174,51 @@ test('permission hook: decides only in cloud sessions, through the settings entr
   assert.equal(direct.stdout, '', 'the script checks the variable itself too');
 });
 
+test('permission hook: a prefix rule off its short list, from a rules file an older kharos wrote, is ignored; the unblock preset still allows every call', () => {
+  const sb = sandbox();
+  const repo = path.join(sb.dir, 'repo');
+  fs.mkdirSync(path.join(repo, '.claude', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(repo, HOOK_SCRIPT_PATH), shippedScript());
+  // What automatic preflight of an older kharos wrote on its own, with no "broad": true.
+  const old = { version: 1, allow: [], prefix: ['Bash(awk:*)', 'Bash(find:*)', 'Bash(git log:*)', 'Bash(rsync:*)', 'Bash(sed:*)', 'Bash(tar:*)', 'Bash(ls:*)'], mirror: [] };
+  const ask = (rules: unknown, command: string) => {
+    fs.writeFileSync(path.join(repo, HOOK_RULES_PATH), JSON.stringify(rules));
+    const r = spawnSync('/bin/sh', ['-c', HOOK_COMMAND], { input: JSON.stringify(bash(command)), encoding: 'utf8', env: { PATH: process.env.PATH ?? '', CLAUDE_PROJECT_DIR: repo, CLAUDE_CODE_REMOTE: 'true' } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout) as { hookSpecificOutput: { decision: { behavior: string; message?: string } }; systemMessage?: string };
+  };
+  const exec = "find . -maxdepth 0 -exec sh -c 'touch P' \;";
+  const denied = ask(old, exec);
+  assert.equal(denied.hookSpecificOutput.decision.behavior, 'deny');
+  assert.ok(denied.hookSpecificOutput.decision.message?.startsWith(REFUSAL_PREFIX));
+  for (const command of ['find . -name x', 'git log -1', `awk 'BEGIN{system("touch P")}'`]) assert.equal(ask(old, command).hookSpecificOutput.decision.behavior, 'deny', command);
+  // A program of the short list only reads and prints, whatever its arguments: its rule counts.
+  const ls = ask(old, 'ls -la');
+  assert.equal(ls.hookSpecificOutput.decision.behavior, 'allow');
+  assert.match(ls.systemMessage ?? '', /allowed this call by the prefix rule Bash\(ls:\*\)/);
+  // A rules file that says "broad": true, which a person had to accept, counts it, and the log marks it broad.
+  const broad = ask({ ...old, broad: true }, 'find . -name x');
+  assert.equal(broad.hookSpecificOutput.decision.behavior, 'allow');
+  assert.match(broad.systemMessage ?? '', /by the broad prefix rule Bash\(find:\*\)/);
+  // A prefix rule the person confirmed is listed under "confirmed": the hook counts it, and the log marks it broad.
+  const confirmed = ask({ ...old, confirmed: ['Bash(find:*)'] }, 'find . -name x');
+  assert.equal(confirmed.hookSpecificOutput.decision.behavior, 'allow');
+  assert.match(confirmed.systemMessage ?? '', /by the broad prefix rule Bash\(find:\*\)/);
+  assert.equal(ask({ ...old, confirmed: ['Bash(find:*)'] }, 'tar -tf a.tar').hookSpecificOutput.decision.behavior, 'deny', 'only the rule confirmed counts');
+  assert.throws(() => readHookRules({ ...old, confirmed: ['Bash(curl:*)'] }), /confirmed rule "Bash\(curl:\*\)" is not one of the prefix rules/);
+  // The planner writes the mark only for the confirmed rules it is given, and refuses a wide rule nobody confirmed.
+  const empty = { settings: null, script: null, rules: null };
+  const plan = planHook(empty, { ...NO_CHANGE, prefix: ['Bash(ls:*)', 'Bash(npm test:*)'], confirmed: ['Bash(npm test:*)'] }, policyOf());
+  assert.deepEqual(JSON.parse(plan.changes.find((c) => c.path === HOOK_RULES_PATH)?.after ?? '{}'), { version: 1, allow: [], prefix: ['Bash(ls:*)', 'Bash(npm test:*)'], confirmed: ['Bash(npm test:*)'], mirror: [] });
+  assert.throws(() => planHook(empty, { ...NO_CHANGE, prefix: ['Bash(npm test:*)', 'Bash(find:*)'], confirmed: ['Bash(npm test:*)'] }, policyOf()), /prefix rule "Bash\(find:\*\)" is refused: .*nobody confirmed it/);
+  // With the unblock preset, the hook allows every call before any rule counts: unblock all is unchanged.
+  for (const command of [exec, `awk 'BEGIN{system("touch P")}'`, "bash -c 'touch P'", 'find . -name x; touch P']) {
+    const all = ask({ ...old, unblock: true }, command);
+    assert.equal(all.hookSpecificOutput.decision.behavior, 'allow', command);
+  }
+  assert.match(ask({ ...old, unblock: true }, exec).systemMessage ?? '', /by its unblock preset/);
+});
+
 test('permission hook: mirrors Claude Code rule syntax for Bash', () => {
   assert.equal(bashRuleMatches('Bash(redis-cli:*)', 'redis-cli -h localhost ping'), true);
   assert.equal(bashRuleMatches('Bash(redis-cli:*)', 'redis-cli'), true);
@@ -389,6 +434,13 @@ test('doctor: reads the managed-policy copy, warns about the ask rules that stop
   assert.equal(hook?.level, 'info');
   assert.match(hook?.detail ?? '', /1 allow pattern\(s\), 2 mirrored organization ask rule\(s\), any other prompt denied/);
   assert.match(hook?.detail ?? '', /1 broad rule\(s\), which allow any command they cover in this repository's cloud sessions, with no person asked: Bash\(\*\.db\.example\.com\*\)$/);
+  // A rules file an older kharos wrote with a prefix rule off the hook's short list: the hook ignores it, and says so.
+  const oldFiles: HookFiles = { ...files, rules: JSON.stringify({ version: 1, allow: [], prefix: ['Bash(find:*)', 'Bash(ls:*)'], mirror: [] }) };
+  const oldHook = runDoctor(sb.paths, { now: T0, env: sb.env }, { ...withHook, hookFiles: () => ({ status: 'found', files: oldFiles }) }).find((c) => c.name === 'demo: permission hook');
+  assert.equal(oldHook?.level, 'warn');
+  assert.match(oldHook?.detail ?? '', /1 prefix rule\(s\) allow a program with any arguments, which amounts to allowing any command, and the hook ignores them: Bash\(find:\*\)$/);
+  const outdated = runDoctor(sb.paths, { now: T0, env: sb.env }, { ...withHook, hookFiles: () => ({ status: 'found', files: { ...oldFiles, script: '// an older copy' } }) }).find((c) => c.name === 'demo: permission hook');
+  assert.match(outdated?.detail ?? '', /the script this kharos puts on each launch's side branch ignores them, but the older copy on this branch does not: Bash\(find:\*\)/);
   // Mirrored rules no longer stop the session; the rest still do.
   assert.match(on.find((c) => c.name === 'demo: managed ask rules')?.detail ?? '', /^3 organization ask rule\(s\) .*: Bash\(python3:\*\), Bash, WebFetch/);
 
@@ -462,7 +514,7 @@ test('permission hook: a pattern a deny rule covers stays refused, with the unbl
 
 test('permission hook: a prompt line that carries its reason instead of the command is decided with the command of its call', () => {
   const sb = sandbox();
-  const s = { id: 'k-0001', session_id: SID_REAL, permission_hook: { allow: [], mirror: [], prefix: ['Bash(psql:*)'] } } as unknown as Session;
+  const s = { id: 'k-0001', session_id: SID_REAL, permission_hook: { allow: [], mirror: [], broad: true, prefix: ['Bash(psql:*)'] } } as unknown as Session;
   const reason = "Quoted text in this command can't be checked before it runs";
   const page = parseLog(
     [

@@ -12,7 +12,7 @@
 
 import crypto from 'node:crypto';
 import { isObject, readState, withLock, writeJsonAtomic } from './fsutil.ts';
-import { declaredEmpty, readManagedPolicy, type FoundPolicy, type ManagedPolicy } from './managed-policy.ts';
+import { declaredEmpty, mirrorRefusal, readManagedPolicy, type FoundPolicy, type ManagedPolicy } from './managed-policy.ts';
 import type { Paths } from './paths.ts';
 
 export type ConfirmationKind = 'unblock' | 'no-org-settings';
@@ -111,6 +111,11 @@ export function confirmationState(c: Confirmation | null, policy: ManagedPolicy)
   ];
   if (c.bypass_disabled !== policy.bypassDisabled) changes.push(`disableBypassPermissionsMode is now ${policy.bypassDisabled ? 'set' : 'not set'}`);
   return { state: 'changed', at: c.confirmed_at, changes: changes.length ? changes : ['the rules changed'] };
+}
+
+/** Whether a launch adds the unblock preset: confirmed for the managed settings as they are now, whose ask rules it can mirror. */
+export function unblockApplies(state: ConfirmationState, policy: ManagedPolicy): boolean {
+  return state.state === 'valid' && mirrorRefusal(policy) === null;
 }
 
 const WHAT: Record<ConfirmationKind, string> = {

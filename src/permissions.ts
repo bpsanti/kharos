@@ -6,12 +6,14 @@ import { spawnSync } from 'node:child_process';
 import { CommandError } from './commands.ts';
 import { ConfigError, loadConfig, pickProfile, repoSlug, type Config } from './config.ts';
 import { GH_MAX_BUFFER, ghForge, ghSpawnError, realGh, type Forge, type RepoSnapshot } from './forge.ts';
-import { readAccountPolicy } from './org-confirmations.ts';
+import { confirmationState, loadConfirmation, readAccountPolicy, unblockApplies } from './org-confirmations.ts';
+import { hooksBlocked } from './managed-policy.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hasHookEntry, UNBLOCK_RISK, type HookFiles } from './permission-hook.ts';
 import { sharedPaths, type Paths } from './paths.ts';
 import { unmigratedNote } from './accounts.ts';
 import { readAuthStatus } from './account.ts';
 import { buildPreflight, formatPreflight, readHistory, selectFiles, snapshotAsk, type FormatOptions } from './preflight.ts';
+import { loadRuleDecisions } from './rule-decisions.ts';
 import { recordRepoRules } from './repo.ts';
 import { parseSettings, SETTINGS_PATH, SettingsError } from './settings.ts';
 
@@ -62,6 +64,8 @@ export interface PreflightRequest {
   revision?: string;
   /** The launch instruction, if known: a program it names comes first. */
   instruction: string;
+  /** The declared account the launch goes to, when it is not the one in use. */
+  account?: string;
   forge?: Forge;
   now?: number;
 }
@@ -103,8 +107,11 @@ export function preflight(paths: Paths, req: PreflightRequest, env: NodeJS.Proce
     notes.push(`${slug}@${profile.revision} could not be read with gh (${read.error}): only the ask rules of the organization and earlier sessions are used`);
   }
   const auto = config.preflight_auto && config.permission_hook;
+  const unblock = auto && config.permission_unblock && hooksBlocked(policy) === null && unblockApplies(confirmationState(loadConfirmation(paths, 'unblock'), policy), policy);
   const opts: FormatOptions = {
     auto,
+    unblock,
+    ...(req.account !== undefined ? { account: req.account } : {}),
     after: auto
       ? [
           `automatic preflight is on: at launch kharos writes them to a side branch kharos/<id> of ${slug}, made from ${profile.revision}, and the session starts there; ${profile.revision} is not changed, and /kharos:close deletes the side branch.`,
@@ -113,7 +120,7 @@ export function preflight(paths: Paths, req: PreflightRequest, env: NodeJS.Proce
       : [`/kharos:permissions (unblock all) answers every prompt at each launch, on a side branch of ${slug} made from ${profile.revision}, after one confirmation; ${profile.revision} is never changed.`],
   };
   const history = readHistory(paths, profile.repo);
-  const report = buildPreflight({ snapshot, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction: req.instruction });
+  const report = buildPreflight({ snapshot, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction: req.instruction, decisions: loadRuleDecisions(paths, profile.repo) });
   report.notes.unshift(...notes);
   return formatPreflight(report, opts);
 }

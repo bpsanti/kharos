@@ -257,7 +257,7 @@ test('launch: the in-session setup goes to the side branch, pinned to the script
 
 test('launch: with automatic preflight, both go in one commit', () => {
   const sb = sandbox();
-  const forge = fakeForge({ ...FILES, 'package.json': JSON.stringify({ scripts: { q: 'psql -h 127.0.0.1 -U dev -d app -c "select 1"' } }) });
+  const forge = fakeForge({ ...FILES, 'package.json': JSON.stringify({ scripts: { q: 'psql -h 127.0.0.1 -U dev -d app -f sql/q.sql' } }) });
   const s = launch(sb, forge, { policy: POLICY, config: { permission_hook: true, preflight_auto: true } });
   assert.equal(s.preflight?.status, 'applied');
   assert.equal(s.session_setup?.status, 'applied');

@@ -33,6 +33,7 @@ import { formatSetup, parseScheduleView, runSetup, SetupError, setupView } from 
 import { formatHookDecisions } from './approvals.ts';
 import { applyUnblockAll, showUnblockAll, withNoOrgSettings } from './unblock-all.ts';
 import { preflight, readRemoteFile } from './permissions.ts';
+import { answerRule, formatRuleDecisions, revokeRule } from './rule-decisions.ts';
 import { initialCommit, readRemoteHeads, readRepoRole } from './repo.ts';
 import { addIntent } from './state.ts';
 import { readOutbox } from './events.ts';
@@ -91,6 +92,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   'permissions unblock-all': { booleans: ['no-org-settings'], values: ['expect'] },
   'permissions preflight': { booleans: ['stdin'], values: ['account', 'profile', 'revision', 'file'] },
   'permissions approvals': { booleans: ['all'], values: ['session', 'limit'] },
+  'permissions rules': { booleans: [], values: ['account', 'repo', 'expect'] },
   wait: { booleans: [], values: ['since', 'max', 'min-interval', 'max-interval'] },
   followers: NO_FLAGS,
   follow: { booleans: ['detach'], values: [] },
@@ -215,6 +217,7 @@ const USAGE = `usage: kharos <command>
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
   permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
+  permissions rules [--account a] [--repo owner/name] | permissions rules <confirm|decline> <rule> --repo owner/name [--account a] --expect <token> | permissions rules revoke <rule> --repo owner/name [--account a]   (the wide rules you confirmed or declined; the preflight prints the commands)
   wait <id> [--since key] [--max s] [--min-interval s] [--max-interval s] | followers [id] | health
   follow <id> [--detach]   (the follower's loop without a model: one JSON line per change, until the session ends)
   action [name] [--session id] | dispatch | release-check | hook <pre-tool-use|post-tool-use|post-tool-use-failure|permission-denied|session-start|stop>   (used by the plugin itself)`;
@@ -530,12 +533,23 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           const file = flag(args, 'file');
           const instruction = file !== undefined ? readInstruction(file, stdin) : args.flags.stdin === true ? stdin() : '';
           const target = launchTarget(paths, env, { account: flag(args, 'account'), profile: flag(args, 'profile') });
-          out(preflight(target.paths, { ...(target.profile !== undefined ? { profile: target.profile } : {}), ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), instruction }, target.env));
+          const elsewhere = target.accounts?.elsewhere ? target.accounts.account?.name : undefined;
+          out(preflight(target.paths, { ...(target.profile !== undefined ? { profile: target.profile } : {}), ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), ...(elsewhere !== undefined ? { account: elsewhere } : {}), instruction }, target.env));
         } else if (sub === 'approvals') {
           const of = flag(args, 'session');
           const at = of === undefined ? null : locate(paths, env, of);
           out(formatHookDecisions(at?.paths ?? paths, { all: args.flags.all === true, session: at?.ref ?? null, limit: intFlag(args, 'limit') ?? 50 }));
-        } else throw new cmd.CommandError('permissions takes unblock-all, preflight or approvals');
+        } else if (sub === 'rules') {
+          const [what, rule, extra] = [args.positional[1], args.positional[2], args.positional[3]];
+          const at = flag(args, 'account') === undefined ? paths : launchTarget(paths, env, { account: flag(args, 'account') }).paths;
+          const repo = flag(args, 'repo');
+          if (what === undefined) out(formatRuleDecisions(at, repo ?? null));
+          else if ((what === 'confirm' || what === 'decline' || what === 'revoke') && rule !== undefined && extra === undefined) {
+            if (repo === undefined) throw new cmd.CommandError(`permissions rules ${what} needs --repo owner/name, the repository the rule is for`);
+            if (what === 'revoke') out(revokeRule(at, repo, rule) ? `forgot your answer to ${rule} for ${repoSlug(repo)}: the next launch with automatic preflight asks again` : `no answer to ${rule} is recorded for ${repoSlug(repo)}`);
+            else out(answerRule(at, repo, rule, what === 'confirm' ? 'confirmed' : 'declined', flag(args, 'expect'), now, flag(args, 'account')));
+          } else throw new cmd.CommandError('permissions rules takes no argument (the list), confirm or decline <rule> with --repo and --expect, or revoke <rule> with --repo');
+        } else throw new cmd.CommandError('permissions takes unblock-all, preflight, approvals or rules');
         return 0;
       }
       case 'wait': {

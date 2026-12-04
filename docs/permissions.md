@@ -133,7 +133,7 @@ In a cloud session it answers each prompt, in this order:
 
 1. A Bash call that is one simple command and matches an allow pattern word for word is allowed.
    An allow from the hook covers the whole call, so a command that is chained, piped, run in the background or redirected, that substitutes a command, expands a variable, has an unquoted wildcard, or sets a variable in front is never allowed, and neither is one over 600 characters.
-2. The same for a mirrored organization rule, and then for a prefix rule.
+2. The same for a mirrored organization rule, and then for a prefix rule the hook counts (see below).
 3. With the unblock preset, anything else is allowed too.
 4. Without it, anything else is denied, with a message that tells the session what to do instead.
    When an allow pattern names the program, the message names each allowed form, so the session sends the right command; in kharos tests the next call was the allowed form after every such denial.
@@ -141,13 +141,19 @@ In a cloud session it answers each prompt, in this order:
    In a kharos test in a cloud session started by a routine, the hook answered each prompt within 0.2 s: the exact form ran, a chained call and a call with a variable in front were denied with the allowed form, and the next call was that form.
 
 An allow pattern is a command whose words must match exactly, where a `*` word stands for exactly one word of any content: `psql -h 127.0.0.1 -p 5432 -U dev -d * -Atc *` allows `psql -h 127.0.0.1 -p 5432 -U dev -d app -Atc 'select 1'` and nothing longer, shorter or chained.
-A prefix rule, `Bash(<program> <subcommands>:*)`, allows that program, or that subcommand of it, with any arguments, still as one simple command: `Bash(psql:*)` allows `psql -h 127.0.0.1 -c 'select 1'`, and `Bash(git push:*)` allows any `git push`, also with the program's known global options in front (`git --no-pager push`).
+A prefix rule, `Bash(<program> <subcommands>:*)`, allows that program, or that subcommand of it, with any arguments, still as one simple command: `Bash(ls:*)` allows `ls -la src`, and in a rules file that allows broad rules `Bash(git push:*)` allows any `git push`, also with the program's known global options in front (`git --no-pager push`).
 Its words are literal (no wildcard).
+Any arguments is wider than it looks: most programs take an argument that makes them run another command or write any file (`find -exec` is one), so a prefix rule for such a program amounts to allowing any command.
+The hook therefore counts a prefix rule on its own only for a program of its short list, `SAFE_PREFIXES` in the script: `cat`, `head`, `tail`, `wc`, `ls`, `pwd` and `grep`, which only read files and print, whatever their arguments.
+Any other prefix rule counts only when the rules file lists it under `confirmed`, which kharos writes only for a rule the person confirmed (see [Wide rules you confirm once](#wide-rules-you-confirm-once)), or says `"broad": true`, which a person accepted (the unblock preset, or a broad rule of an older kharos).
+Otherwise the hook ignores it, and `/kharos:doctor` lists it.
+That matters for rules files an older kharos wrote, which can hold such rules with neither mark.
 kharos never writes a pattern or prefix rule that a deny rule of the managed settings or of the repository covers, since a hook cannot approve what a deny rule refuses.
 
 A broad pattern is one whose program is a wildcard (`* foo`), or a shell, an interpreter or a wrapper (`bash *`, `python3 *`, `env *`, `sudo *`, `xargs *` and the like).
 Automatic preflight never writes one: it would allow any command in the repository's cloud sessions with no person asked, since auto mode drops such rules from settings, but a hook's allow counts whatever pattern produced it.
-Only the unblock preset allows that much, and it says so before the person confirms it.
+For the same reason it never writes an allow pattern with a `*`, nor a prefix rule off the hook's short list, unless the person confirmed that rule: a `*` or any arguments can make the program run another command.
+The unblock preset allows that much for every prompt, and it says so before the person confirms it.
 
 kharos reads only `permissions.ask`, `permissions.deny`, `disableBypassPermissionsMode` and `allowManagedHooksOnly` from the local copy of the organization's managed settings, `~/.claude/remote-settings.json` (under `CLAUDE_CONFIG_DIR` when that is set), which Claude Code writes when it fetches them; it never writes that file.
 With no copy, or one it cannot read, the unblock preset is unavailable and kharos says so: it never guesses the rules.
@@ -200,25 +206,45 @@ It reads three sources:
 | Earlier sessions | The Bash permission prompts in the stored logs of earlier sessions on the same repository (kharos keeps a log for 14 days after the session is closed), each as a prefix rule |
 
 A command of the repository becomes an allow pattern word by word, since its words are in the repository already: the program stays as written, a variable assignment in front goes, and each argument that expands a variable, needed quoting (free text such as a query) or is not a plain word becomes `*`.
-Commands with the same program, first argument and length merge into one pattern, where the words that differ become `*`.
+A command written out in full, with no `*`, is a pattern of its own and allows exactly that command: it is suggested, and automatic preflight applies it.
+A pattern with a `*` allows any value in that place, and a value can make the program run another command or write any file, so it is listed for review and never applied on its own.
+Such patterns with the same program, first argument and length merge into one, where the words that differ become `*`.
 A prompt of an earlier session never gives a rule its values: it is reduced to its program and the words that name its action, and suggested as a prefix rule, `Bash(<program> <subcommands>:*)`, so no password, token, host or path it was run with reaches a rule, a side branch or a log.
 The subcommand words are the lowercase words after the program (letters, digits and `-`): one for `git`, `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `terraform`, `helm`, `brew`, `pip`, `poetry`, `uv`, `docker` and `podman` (`Bash(git push:*)`, `Bash(docker ps:*)`), two for `kubectl`, `gh`, `aws` and `gcloud` (`Bash(kubectl get pods:*)`, `Bash(gh pr view:*)`), and one more after `docker compose` or `podman compose` (`Bash(docker compose exec:*)`); any other program keeps only its name (`Bash(psql:*)`, `Bash(redis-cli:*)`).
 The program's known global options before the subcommand are skipped with their values (`git --no-pager log` and `git -C dir log` give `Bash(git log:*)`, `npm --prefix web test` gives `Bash(npm test:*)`, `docker compose -f x.yml exec db psql` gives `Bash(docker compose exec:*)`), also when written `--option=value`; any other option in front stops the match.
 The hook skips the same options when it matches a prefix rule, with the same parser, so `Bash(git log:*)` allows `git --no-pager log` too.
 Options that set what the program runs are not skipped: `git -c` (a pager or an alias), `git --exec-path`, `git --config-env`, `npm --script-shell` and `npm --node-options` stop the match, so `git -c core.pager=less log` gives the bare `Bash(git:*)` for review.
 Some skipped options do load configuration that can run commands: `git -C`, `--git-dir` and `--work-tree` read that repository's config (its pager or fsmonitor), `kubectl --kubeconfig` can run the credential plugin of that file, and `docker -H` or `--config` can run ssh or load another config.
-A prefix rule allows those forms too; that is the accepted trade-off of prefix rules.
-A suggested rule must allow, by the hook's own decision, each command it was learned from; one that does not is listed for review instead.
-When an option kharos does not know comes first, or no subcommand follows, the subcommand cannot be told apart from the options: the bare program (`Bash(git:*)`) is listed under `review before adding`, and never applied by automatic preflight.
-A prefix rule allows any arguments of that program or subcommand, a width chosen on purpose so a session is not stopped by the next form of the same command.
+When an option kharos does not know comes first, or no subcommand follows, the subcommand cannot be told apart from the options, and the rule is the bare program (`Bash(git:*)`).
+A prefix rule allows any arguments of that program or subcommand, so on its own only one for a program of the hook's short list is suggested.
+Any other, and any pattern with a `*`, is a wide rule: it amounts to allowing any command, so it is applied only once you confirmed it (see below), and otherwise listed under `review, never applied on its own`, with why.
+A prefix rule of the short list is suggested only when an earlier session shows a call it was learned from ran after its prompt (its result is in the log, and is not an error).
+The log has no line for the answer itself, so a call that ran is the only sign someone approved it; a prompt nobody answered, a refusal and a call that failed teach no rule that is applied, so a session cannot get a permission for the next launch just by asking for it.
+A suggested rule must also allow, by the hook's own decision, each command it was learned from; one that does not is listed for review instead.
 Earlier prompts with the same prefix give one rule, and a repository pattern that a suggested prefix rule allows anyway is listed as covered by it.
-Merged and prefix rules can widen what is allowed: earlier prompts `git push origin feature-x` and `git push origin main` give `Bash(git push:*)`, which allows any push, such as to another branch or with `--force`, and repository commands `psql -d app -c x` and `psql -d shop -c x` merge into `psql -d * -c *`.
-Automatic preflight applies such a rule as it is.
 A rule for every command (such as a bare `Bash` ask rule) does not make every line of every script a likely prompt: only earlier prompts count for it.
 Each pattern goes through the hook's own filter: a broad pattern (a shell, an interpreter, a wrapper) or one a deny rule covers is listed as not suggested, with why, and a pattern the hook on the branch allows already is listed as answered.
 An ask rule that nothing found runs is listed with no rule to suggest, and the form a narrow rule would take if the task needs it.
 A program the instruction names comes first.
 Other tools that prompted in earlier sessions are listed too; the hook answers only Bash calls.
+
+### Wide rules you confirm once
+
+A wide rule is a prefix rule for a program off the hook's short list, such as `Bash(npm test:*)` or `Bash(psql:*)`, or an allow pattern with a `*` from the repository's files.
+While automatic preflight is on, the preflight output lists the wide rules you have not answered yet under `wide rules to confirm once`, at most 4 per launch, each with its warning and two commands: `kharos permissions rules confirm` and `kharos permissions rules decline`, each with the rule, `--repo` and a token for that rule.
+When the launch goes to a declared account other than the one in use (named with `--account` or pinned by the profile), both commands also carry `--account <name>`, so the answer is kept with that account's launches.
+`/kharos:run` asks you about each one, once, with the warning as printed, and runs the command for your answer; a question you leave unanswered is asked again at the next launch.
+It asks nothing in a headless run (`claude -p`) or for a launch whose output goes to firstmate: there the rules stay for review, and no launch ever records an answer by itself.
+It asks nothing either when the launch adds the [unblock preset](#unblock-all) (`permission_unblock` on, with your confirmation still matching the organization's managed settings): the preset answers every prompt of the session, so the output lists those rules under `wide rules not asked` instead, and records no answer.
+The token must be the one printed for that rule and repository, so a command can only answer the rule you saw.
+
+- **Confirmed**: automatic preflight applies the rule at each launch of that repository from then on, and the rules file of the side branch lists it under `confirmed`, so the hook counts it.
+  It allows any command it covers in the repository's cloud sessions, with no person asked.
+- **Declined**: the rule stays listed for review, with the date you declined it, is never applied, and is not asked again.
+
+Answers are kept for each repository in `rule-decisions.json` of the state folder, for the Claude account that launches.
+`kharos permissions rules` lists them (`--repo owner/name` for one repository), and `kharos permissions rules revoke <rule> --repo owner/name` forgets one, so the next launch asks again.
+A rule that a deny rule covers, or one for a shell, an interpreter or a wrapper, is never asked: it stays refused.
 
 ### Automatic preflight
 
@@ -227,7 +253,7 @@ While it is off, the preflight only suggests.
 While it is on, each launch does this before the routine is created:
 
 1. It runs the preflight on the branch the profile launches from.
-2. It plans the change to the hook with the suggested allow patterns and prefix rules: never a broad rule, never one a deny rule covers; a merged rule and a prefix rule are applied as they are.
+2. It plans the change to the hook with the suggested allow patterns and prefix rules: commands of the repository written out in full, prefix rules of the hook's short list, and the wide rules you confirmed; never a broad rule, never a wide rule you did not confirm, never one a deny rule covers.
    With `permission_unblock` on and the confirmation of the unblock preset still matching the managed settings, it adds the preset, which mirrors the organization's Bash ask rules.
 3. It writes that change as one commit on top of the launch branch, to a new branch `kharos/<id>` (`<id>` is the kharos session id), through the GitHub Git data API with your `gh`; no checkout is touched, and an existing branch is never overwritten.
 4. The routine starts the session on `kharos/<id>`, and the instruction tells the session that the branch is the launch branch plus one hook commit, to work on a branch of its own, and to take that commit out (`git rebase --onto FETCH_HEAD <commit>` after `git fetch origin <base>`) before it opens a pull request against the launch branch.

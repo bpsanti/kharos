@@ -265,7 +265,7 @@ test('unblock-all: only the one command remains, and the doctor says what is on 
   for (const gone of [['unblock', 'show'], ['auto', 'unblock', 'on'], ['account-mode', 'diff', 'auto'], ['hook', 'enable'], ['show']]) {
     const r = await kharos(sb, 'permissions', ...gone);
     assert.equal(r.code, 1, gone.join(' '));
-    assert.match(r.err, /permissions takes unblock-all, preflight or approvals/);
+    assert.match(r.err, /permissions takes unblock-all, preflight, approvals or rules/);
   }
   assert.equal((await kharos(sb, 'permissions', 'unblock-all', 'bogus')).code, 1);
   // The doctor: off says how to free it; part of it says what is missing.

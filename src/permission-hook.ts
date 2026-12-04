@@ -10,7 +10,7 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { bashRuleMatches, broadPatternWhy, broadRuleWhy, parsePattern, prefixOf, prefixRuleWhy, readHookRules, type HookRules } from '../cloud/kharos-permission.mjs';
+import { bashRuleMatches, broadPatternWhy, broadRuleWhy, parsePattern, prefixCounts, prefixOf, prefixRuleWhy, readHookRules, safePrefix, type HookRules } from '../cloud/kharos-permission.mjs';
 import { mirrorRefusal, planMirror, staleMirror, type ManagedPolicy, type MirrorPlan } from './managed-policy.ts';
 import { parseSettings, readRules, renderSettings, SETTINGS_PATH, SettingsError } from './settings.ts';
 
@@ -118,6 +118,14 @@ export function broadRules(r: HookRules): string[] {
   return [...r.allow.filter(isBroadPattern), ...r.mirror.filter((m) => broadRuleWhy(m) !== null), ...(r.prefix ?? []).filter((m) => broadRuleWhy(m) !== null)];
 }
 
+/**
+ * The prefix rules of a rules file that the hook ignores: those outside its short list (SAFE_PREFIXES) that no
+ * person confirmed, in a file that does not say `"broad": true`. An older kharos applied such rules on its own.
+ */
+export function ignoredPrefixes(r: HookRules): string[] {
+  return (r.prefix ?? []).filter((p) => !prefixCounts(p, r));
+}
+
 export const BROAD_RISK = "allow any command they cover in this repository's cloud sessions, with no person asked";
 
 export const UNBLOCK_RISK = "every permission prompt in this repository's cloud sessions is allowed, of any tool, with no person asked";
@@ -146,6 +154,8 @@ export interface HookChange {
   allow: string[];
   /** Prefix rules, `Bash(<program> <subcommands>:*)`, which allow any arguments. */
   prefix: string[];
+  /** The prefix rules of `prefix` off the hook's short list that the person confirmed; marked so in the rules file. */
+  confirmed?: string[];
   /** Turn the unblock preset on: it mirrors every organization Bash ask rule, broad ones included, and allows every other prompt. */
   unblock: boolean;
 }
@@ -165,7 +175,13 @@ export interface HookPlan {
 }
 
 function renderRules(r: HookRules): string {
-  return JSON.stringify({ version: 1, ...(r.broad ? { broad: true } : {}), ...(r.unblock ? { unblock: true } : {}), allow: r.allow, ...(r.prefix?.length ? { prefix: r.prefix } : {}), mirror: r.mirror }, null, 2) + '\n';
+  return (
+    JSON.stringify(
+      { version: 1, ...(r.broad ? { broad: true } : {}), ...(r.unblock ? { unblock: true } : {}), allow: r.allow, ...(r.prefix?.length ? { prefix: r.prefix } : {}), ...(r.confirmed?.length ? { confirmed: r.confirmed } : {}), mirror: r.mirror },
+      null,
+      2,
+    ) + '\n'
+  );
 }
 
 /** A deny rule that would cover calls an allow pattern names: the hook could never approve them. */
@@ -232,13 +248,19 @@ export function planHook(files: HookFiles, change: HookChange, policy: ManagedPo
   for (const p of change.prefix) {
     const refusal = prefixRefusal(p, change.unblock, policy, repoDeny);
     if (refusal) throw new HookError(refusal);
+    // Outside the hook's short list, a prefix rule amounts to allowing any command: only a person's confirmation, or the preset, allows that.
+    if (!change.unblock && !safePrefix(p) && !(change.confirmed ?? []).includes(p)) throw new HookError(`prefix rule "${p}" is refused: it allows ${prefixOf(p)} with any arguments, which amounts to allowing any command, and nobody confirmed it`);
   }
+  for (const p of change.confirmed ?? []) if (!change.prefix.includes(p)) throw new HookError(`confirmed rule "${p}" is not one of the prefix rules of the change`);
   const mirror = change.unblock ? planMirror(policy.status === 'found' ? policy.ask : [], true) : null;
   const prefix = [...basePrefix, ...change.prefix.filter((p, i, a) => a.indexOf(p) === i && !basePrefix.includes(p))];
+  const baseConfirmed = base.confirmed ?? [];
+  const confirmed = [...baseConfirmed, ...(change.confirmed ?? []).filter((p, i, a) => a.indexOf(p) === i && !baseConfirmed.includes(p))];
   const kept: HookRules = {
     allow: [...base.allow, ...change.allow.filter((p, i, a) => a.indexOf(p) === i && !base.allow.includes(p))],
     mirror: mirror ? mirror.converted : base.mirror,
     ...(prefix.length ? { prefix } : {}),
+    ...(confirmed.length ? { confirmed } : {}),
   };
   const withBroad: HookRules = broadRules(kept).length ? { ...kept, broad: true } : kept;
   const rules: HookRules = change.unblock || base.unblock === true ? { ...withBroad, unblock: true } : withBroad;

@@ -35,6 +35,8 @@ export interface Paths {
   preflight: string;
   /** The person's remembered confirmations about the organization's rules (mirror, unblock), each with the policy fingerprint it holds for. */
   confirmations: string;
+  /** The person's answer to each wide rule automatic preflight asked about, by repository: confirmed or declined. */
+  ruleDecisions: string;
   /** One lease file per session a follower (`kharos wait`) reads, so only one process reads it at a time. */
   followers: string;
   /** The read rounds open now: the followers due at the same moment share one reader process. */
@@ -105,6 +107,7 @@ function layout(home: string, account: string | null, configDir: string, state: 
     approvals: path.join(state, 'approvals.jsonl'),
     preflight: path.join(state, 'preflight.jsonl'),
     confirmations: path.join(state, 'org-confirmations.json'),
+    ruleDecisions: path.join(state, 'rule-decisions.json'),
     followers: path.join(state, 'followers'),
     rounds: path.join(state, 'rounds.json'),
     migration: path.join(state, 'migration.json'),
