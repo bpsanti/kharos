@@ -134,7 +134,7 @@ export function hang(first: string, next: string, text: string, width: number, o
   const narrow = opts.narrow ?? '  ';
   const body = wrap(text, width - cols(stripAnsi(narrow)), opts.cut).map((line) => `${narrow}${line}`);
   const label = first.replace(/ +$/, '');
-  return stripAnsi(label).trim() === '' ? body : [label, ...body];
+  return stripAnsi(label).replace(BAR, '').trim() === '' ? body : [label, ...body];
 }
 
 // An escape sequence: a CSI (ESC [ ... final byte), an OSC (ESC ] ... BEL or ESC \), or a lone ESC with one character.
@@ -173,7 +173,10 @@ export function renderChecklist(rows: readonly CheckRow[], look: Look): string[]
     const under = `${gutter}${' '.repeat(cols(mark) + wState + 2)}`;
     const narrow = `${gutter}    `;
     lines.push(...hang(lead, under, r.text, width, { narrow }));
-    for (const m of r.more) lines.push(...hang(under, under, m, width, { narrow }));
+    for (const m of r.more) {
+      const pad = /^ */.exec(m)![0];
+      lines.push(...hang(under + pad, under + pad, m.slice(pad.length), width, { narrow: narrow + pad }));
+    }
   }
   return lines;
 }

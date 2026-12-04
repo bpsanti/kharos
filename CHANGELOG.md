@@ -17,7 +17,7 @@
   The question a waiting session asks shows on a line of its own under it, cut to that line and stripped of control characters and escape codes, as text from the session; `/kharos:result <id>` shows it whole.
   The rest are under `working (N)` instead of `others:`, and sessions that ended under `ended (N)`.
   The slots and the followers are one line, such as `slots 2 of 10 in use · followers 3 of 3 live`; under it come only what is wrong or waiting (a follower that stopped, the queue, sessions over the cap, events not delivered), and the heartbeat of each healthy follower is no longer listed.
-  No line goes past the width: when long ids (such as `k-<account>-0001`) or long states would leave a title under 40 columns, every title goes on the line under its row, with the question and the link.
+  No line goes past the width at 80 columns or wider, in a pipe and in Claude Code: when long ids (such as `k-<account>-0001`) or long states would leave a title under 40 columns, every title goes on the line under its row, with the question and the link.
   Ages and last events from two hours on are whole hours (`14 h`), and an ended session leaves out a last event that only says its age again.
   With accounts declared, each account's line wraps within the width, and a blank line parts it from its sessions.
 - The checklist of `/kharos:setup` and the checks of `/kharos:doctor` keep their states in one column and wrap each text under its own start, whole; the `▎` bar marks the setup step that waits on you and a doctor check that stops a launch.

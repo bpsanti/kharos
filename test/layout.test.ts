@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { list, listModel, show } from '../src/commands.ts';
 import { main } from '../src/cli.ts';
 import { formatChecks, type Check } from '../src/doctor.ts';
+import { accessFix } from '../src/repo.ts';
 import { prepare } from '../src/launch.ts';
 import { takeLease } from '../src/lease.ts';
 import { renderList, renderListView, type ListModel, type ListRow } from '../src/list-view.ts';
@@ -114,10 +115,12 @@ test('list: color only on a terminal that takes it, and the same layout with or 
   assert.equal(list(sb.paths, { all: false, now }, lookFor({ isTTY: false }, {})), VIDEO_LIST);
 });
 
-test('list: kharos list prints no escape code when its output is not a terminal, and --json prints the same list as data', async () => {
+test('list: kharos list prints no escape code when its output is not a terminal, and --json prints the same list as data', async (t) => {
   const sb = sandbox();
   const now = videoSessions(sb);
   const env = { ...sb.env, KHAROS_RELEASES_API: 'off' };
+  mock.timers.enable({ apis: ['Date'], now });
+  t.after(() => mock.timers.reset());
   const text = await captured(() => main(['list'], env));
   assert.equal(text.value, 0);
   assert.doesNotMatch(text.stdout, new RegExp(ESC));
@@ -135,8 +138,9 @@ test('list: kharos list prints no escape code when its output is not a terminal,
   assert.equal(m.rows[1]!.question, 'Keep the old parse() as a wrapper, or remove it?');
   assert.deepEqual(m.slots, { used: 2, max: 10 });
   assert.deepEqual(m.followers.total, 3);
-  // The data draws the same text as the command, at the time it was read.
-  assert.equal(renderList(listModel(sb.paths, { all: false, now })), list(sb.paths, { all: false, now }));
+  // The data draws the text of the launch video, so a program reading it misses nothing the text shows.
+  assert.equal(renderList(m), VIDEO_LIST);
+  assert.equal(text.stdout.trimEnd(), VIDEO_LIST);
 });
 
 test('list: what is wrong shows under the footer, and only then', () => {
@@ -243,6 +247,35 @@ test('doctor: the checks in the same columns, a failed one under the bar, its fi
     ].join('\n'),
   );
   assert.equal(stripAnsi(formatChecks(checks, { look: lookFor({ isTTY: true }, {}) })), formatChecks(checks));
+});
+
+test('doctor: a failed claude access check keeps the nesting of its fix, each line wrapped under its own start', () => {
+  const checks: Check[] = [{ name: 'acme-corp/payments: claude access', level: 'fail', detail: 'denied', fix: accessFix('acme-corp/payments', 'Organization') }];
+  assert.equal(
+    formatChecks(checks),
+    [
+      '▎ fail  acme-corp/payments: claude access: denied',
+      '▎       Claude cannot reach acme-corp/payments (the service answered repo_access_denied before',
+      '▎       creating any session). Fix one of these:',
+      '▎         1. Give the Claude GitHub App access to acme-corp/payments:',
+      '▎         https://github.com/apps/claude/installations/new',
+      '▎            acme-corp is an organization: only an owner of acme-corp can install the app or add',
+      '▎            the repository (others can send a request from that page).',
+      '▎            If the app is installed already, an owner adds the repository at',
+      '▎            https://github.com/organizations/acme-corp/settings/installations',
+      '▎         2. Or run /web-setup in Claude Code: it sends your gh token to your Claude account,',
+      '▎         which then reaches what gh reaches.',
+      '▎       Then run /kharos:doctor, or launch again: the check costs nothing, because the routine is',
+      '▎       created disabled.',
+      '1 problem(s) to fix before launching.',
+    ].join('\n'),
+  );
+});
+
+test('render: a bar alone is never a line of its own when the text goes under a wide prefix', () => {
+  const bar = painter(true)('accent', '▎');
+  assert.deepEqual(hang(`${bar} `, `${bar} `, 'the text', 20, { narrow: `${bar}   ` }), [`${bar}   the text`]);
+  assert.deepEqual(hang('▎ ', '▎ ', 'the text', 20, { narrow: '▎   ' }), ['▎   the text']);
 });
 
 test('render: wrapping keeps every word in order, and a text from a session loses its escapes and control characters', () => {
