@@ -235,6 +235,7 @@ While automatic preflight is on, the preflight output lists the wide rules you h
 When the launch goes to a declared account other than the one in use (named with `--account` or pinned by the profile), both commands also carry `--account <name>`, so the answer is kept with that account's launches.
 `/kharos:run` asks you about each one, once, with the warning as printed, and runs the command for your answer; a question you leave unanswered is asked again at the next launch.
 It asks nothing in a headless run (`claude -p`) or for a launch whose output goes to firstmate: there the rules stay for review, and no launch ever records an answer by itself.
+It asks nothing either when the launch adds the [unblock preset](#unblock-all) (`permission_unblock` on, with your confirmation still matching the organization's managed settings): the preset answers every prompt of the session, so the output lists those rules under `wide rules not asked` instead, and records no answer.
 The token must be the one printed for that rule and repository, so a command can only answer the rule you saw.
 
 - **Confirmed**: automatic preflight applies the rule at each launch of that repository from then on, and the rules file of the side branch lists it under `confirmed`, so the hook counts it.

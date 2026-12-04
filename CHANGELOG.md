@@ -44,6 +44,7 @@ Setup also reads the environment list of the current Claude Code.
 - Wide rules are confirmed once per repository: while automatic preflight is on, `/kharos:run` asks about each wide rule you have not answered (at most 4 per launch), with a warning that it allows any command it covers.
   A confirmed rule is applied at every later launch of that repository and marked `confirmed` in the rules file of the side branch; a declined one stays for review and is not asked again.
   A headless launch, or one whose output goes to firstmate, asks nothing and never confirms.
+  With unblock all on and confirmed, nothing is asked either: the unblock preset the launch adds answers every prompt, and the preflight says so under `wide rules not asked`.
   `kharos permissions rules` lists your answers, and `kharos permissions rules revoke <rule> --repo owner/name` forgets one.
 - A prefix rule of that short list learned from an earlier session is applied only when the log shows the call ran after its prompt; a prompt nobody answered, a refusal or a failed call no longer teaches a rule for the next launch.
 - The permission hook script is now version 6: it ignores a prefix rule off that short list unless its rules file lists it under `confirmed` or says `"broad": true`, so a rules file an older kharos wrote stops allowing such calls, and `/kharos:doctor` lists the rules it ignores.

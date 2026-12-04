@@ -14,7 +14,7 @@ import { sharedPaths, type Paths } from './paths.ts';
 import { activeCount, bodyPath, collectGarbage, formatId, queuedLaunches, slotHolders, updateRegistry, type LocalUse, type Session } from './registry.ts';
 import { buildEvent, enqueue } from './events.ts';
 import { hooksBlocked, mirrorRefusal, readManagedPolicy, type ManagedPolicy } from './managed-policy.ts';
-import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy } from './org-confirmations.ts';
+import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy, unblockApplies } from './org-confirmations.ts';
 import { DECLARATION_PATH, readNeeds, type Needs } from './declaration.ts';
 import { draftedInTheWay, loadLocal, localLabel, type LocalState } from './local-env.ts';
 import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
@@ -302,7 +302,7 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   // The unblock preset, with permission_unblock, only while the person's remembered confirmation matches
   // the organization's managed settings; it also mirrors the organization's Bash ask rules.
   const unblockState = config.permission_unblock ? confirmationState(loadConfirmation(paths, 'unblock'), policy) : null;
-  const unblock = unblockState?.state === 'valid' && mirrorRefusal(policy) === null;
+  const unblock = unblockState !== null && unblockApplies(unblockState, policy);
   let note: string | null = null;
   if (unblockState && !unblock) {
     const refusal = mirrorRefusal(policy);

@@ -666,6 +666,8 @@ export interface FormatOptions {
   after: string[];
   /** Automatic preflight is on, and the permission hook with it. */
   auto: boolean;
+  /** The launch adds the unblock preset, which answers every prompt: no wide rule is asked about. */
+  unblock?: boolean;
   /** The declared account the launch goes to, when it is not the one in use: the answers belong to its state. */
   account?: string;
 }
@@ -696,8 +698,10 @@ export function formatPreflight(r: PreflightReport, o: FormatOptions): string {
   const byHook = r.asks.filter((a) => a.state === 'hook');
   if (covered.length || byHook.length) lines.push(`already answered by the kharos permission hook on this branch: ${some([...covered.map((s) => s.pattern), ...byHook.map((a) => a.rule)], 6)}`);
   for (const s of r.suggestions.filter((x) => x.status === 'refused')) lines.push(`not suggested: ${s.refusal}`);
-  const asked = o.auto ? toConfirm(r) : [];
-  for (const s of r.suggestions.filter((x) => x.status === 'review' && !asked.includes(x))) lines.push(`review, never applied on its own: ${s.pattern} (${s.refusal})`);
+  const wide = o.auto ? toConfirm(r) : [];
+  const asked = o.unblock ? [] : wide;
+  for (const s of r.suggestions.filter((x) => x.status === 'review' && !wide.includes(x))) lines.push(`review, never applied on its own: ${s.pattern} (${s.refusal})`);
+  if (o.unblock && wide.length) lines.push(`wide rules not asked: the unblock preset answers every prompt of the session at launch, theirs too: ${some(wide.map((s) => s.pattern), 6)}`);
   if (asked.length && r.repo !== null) {
     const repo = r.repo;
     lines.push(`wide rules to confirm once (${repoSlug(repo)}): each allows any command it covers in this repository's cloud sessions, with no person asked; your answer is remembered, and \`kharos permissions rules\` lists it`);

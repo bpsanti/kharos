@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { CommandError } from './commands.ts';
 import { ConfigError, loadConfig, pickProfile, repoSlug, type Config } from './config.ts';
 import { GH_MAX_BUFFER, ghForge, ghSpawnError, realGh, type Forge, type RepoSnapshot } from './forge.ts';
-import { readAccountPolicy } from './org-confirmations.ts';
+import { confirmationState, loadConfirmation, readAccountPolicy, unblockApplies } from './org-confirmations.ts';
+import { hooksBlocked } from './managed-policy.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hasHookEntry, UNBLOCK_RISK, type HookFiles } from './permission-hook.ts';
 import { sharedPaths, type Paths } from './paths.ts';
 import { unmigratedNote } from './accounts.ts';
@@ -106,8 +107,10 @@ export function preflight(paths: Paths, req: PreflightRequest, env: NodeJS.Proce
     notes.push(`${slug}@${profile.revision} could not be read with gh (${read.error}): only the ask rules of the organization and earlier sessions are used`);
   }
   const auto = config.preflight_auto && config.permission_hook;
+  const unblock = auto && config.permission_unblock && hooksBlocked(policy) === null && unblockApplies(confirmationState(loadConfirmation(paths, 'unblock'), policy), policy);
   const opts: FormatOptions = {
     auto,
+    unblock,
     ...(req.account !== undefined ? { account: req.account } : {}),
     after: auto
       ? [

@@ -717,6 +717,29 @@ test('wide rules: with automatic preflight off nothing is asked', () => {
   assert.match(off, /review, never applied on its own: Bash\(npm test:\*\)/);
 });
 
+test('wide rules: with unblock all on and confirmed nothing is asked, since the preset the launch adds answers them; without a valid confirmation they are asked', async () => {
+  const { saveConfirmation } = await import('../src/org-confirmations.ts');
+  const { sb, forge, ask } = wideSetup();
+  const config = { permission_hook: true, preflight_auto: true, permission_unblock: true };
+  writeConfig(sb, config);
+  // permission_unblock on, but nothing confirmed: the launch adds no preset, so the questions stay.
+  assert.match(ask(), /\nwide rules to confirm once \(example\/demo\)/);
+  assert.equal(autoPrepare(sb, forge, config).preflight?.status, 'skipped');
+
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, T0);
+  writeConfig(sb, config);
+  const out = ask();
+  assert.doesNotMatch(out, /wide rules to confirm once|rules (?:confirm|decline) /);
+  assert.match(out, /\nwide rules not asked: the unblock preset answers every prompt of the session at launch, theirs too: Bash\(find:\*\), Bash\(npm test:\*\)\n/);
+  // The launch it describes does add the preset, which allows the call such a rule would.
+  const s = autoPrepare(sb, forge, config);
+  assert.equal(s.preflight?.status === 'applied' && s.preflight.unblock, true);
+  const hook = readHookRules(JSON.parse(forge.created.at(-1)?.files.find((f) => f.path === HOOK_RULES_PATH)?.content ?? '{}'));
+  assert.equal(decide({ tool_name: 'Bash', tool_input: { command: 'npm test -- --runInBand' } }, hook).behavior, 'allow');
+  assert.equal(fs.existsSync(sb.paths.ruleDecisions), false, 'no answer is recorded');
+});
+
 /** The Bash rules of a skill's allowed-tools, as Claude Code reads them: `Bash(<prefix>:*)` matches a command that starts with the prefix and a space, `Bash(<command>)` only that command. */
 function skillBashRules(skill: string): { prefix: string | null; exact: string | null }[] {
   const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? '';
