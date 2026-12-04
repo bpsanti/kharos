@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { QUESTIONS_END, QUESTIONS_START } from '../src/preflight.ts';
 import { cappedList, DETAILS_RUNS, fencedFile, LIST_COLUMNS, LIST_FRAME_ROWS, listCall, listRows, listTextRows, oneByOneCalls, wrappedRows } from '../src/question.ts';
 import { assertQuestionFits, listOf, listsOf, type ListQuestion } from './helpers.ts';
 
@@ -100,4 +101,14 @@ test('question: the questions the doctor and run skills write out are one list e
   const run = skillQuestions('skills/run/SKILL.md');
   assert.deepEqual(run.map((q) => [q.question, q.options.map((o) => o.label)]), [['Launch now, or free those prompts first?', ['Launch now', 'Stop']]]);
   for (const q of [...doctor, ...run]) assertQuestionFits(q);
+});
+
+test('question: the run skill asks the wide rules one call each from the questions the preflight prints, and shows the person everything but them', () => {
+  const skill = fs.readFileSync(path.join(ROOT, 'skills/run/SKILL.md'), 'utf8');
+  assert.ok(skill.includes(`except the text between \`${QUESTIONS_START}\` and \`${QUESTIONS_END}\``), 'the person is not shown the questions block');
+  assert.match(skill, /ask one AskUserQuestion call that holds that question alone, single-select, with the header it names/);
+  assert.match(skill, /never put two questions in one call/);
+  assert.match(skill, /each under its own `--- question i of N ---` line: ask them in turn, in the order printed, one call each, and run the command of each answer before you ask the next/);
+  assert.match(skill, /Label neither option as recommended, and never answer for the person/);
+  assert.doesNotMatch(skill, /one question per rule, in the order listed/, 'the old call with one question per rule is gone');
 });
