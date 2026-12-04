@@ -262,7 +262,9 @@ While it is on, each launch does this before the routine is created:
 4. The routine starts the session on `kharos/<id>`, and the instruction tells the session that the branch is the launch branch plus one hook commit, to work on a branch of its own, and to take that commit out (`git rebase --onto FETCH_HEAD <commit>` after `git fetch origin <base>`) before it opens a pull request against the launch branch.
 
 When it finds nothing to apply, cannot read the branch, or cannot create the side branch, the session starts on the launch branch as usual, and the launch says why.
-A launch branch that already carries the hook's files gets a side branch even when there is nothing to apply, so the session's hook has this launch's rules and never the branch's, and the launch says plainly that the branch carries them, which launch they were written for, and what they do there.
+A launch branch whose hook still answers prompts gets a side branch even when there is nothing to apply, so the session's hook has this launch's rules and never the branch's.
+A launch branch whose hook answers no prompt (its rules expired or carry no expiry, or its settings entry, script or rules are missing) gets no side branch when there is nothing to apply, so its rules are never stamped with a new expiry.
+Either way, the launch says plainly that the branch carries the hook's files, which launch they were written for, and what they do there.
 `kharos show <id>` lists what was applied, and `~/.local/state/kharos/preflight.jsonl` logs it for each launch.
 `/kharos:close` deletes the side branch, only while its tip is still the commit kharos made; a side branch with other commits is kept, with the command to delete it.
 `/kharos:doctor` shows whether automatic preflight is on.

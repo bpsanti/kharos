@@ -264,6 +264,34 @@ test('side branch, end to end: the guard keeps the commit out of pull requests, 
   assert.equal(loadRegistry(sb.paths).sessions['k-0002']?.permission_hook?.unblock, undefined);
 });
 
+test('launch: a launch branch whose merged hook has lapsed gets no side branch when there is no rule to apply, and its rules get no new expiry', () => {
+  const sb = sandbox();
+  const bare = makeOrigin(sb);
+  const now = Date.now();
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, permission_unblock: true });
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, now);
+  launch(sb, bare, now, POLICY);
+  const merger = clone(sb, bare, 'merger', 'main');
+  merger.g('merge', '-q', '--squash', 'origin/kharos/k-0001');
+  merger.g('commit', '-q', '-m', 'chore: hooks by mistake (#7)');
+  merger.g('push', '-q', 'origin', 'main');
+  const merged = hookFilesAt(sb, bare, 'main');
+  const expires = JSON.parse(merged.rules ?? '{}').expires;
+  const later = Date.parse(expires) + 1000;
+  assert.equal(hookSnapshot(merged, later), null);
+
+  // A launch after that expiry, with no rule of its own and no preset: it starts on main, as from a clean branch.
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, watch: { max_open: 5 } });
+  const s = launch(sb, bare, later, POLICY, 'Another task.');
+  assert.equal(s.revision, 'main');
+  assert.equal(s.preflight?.status, 'skipped');
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/heads/kharos/k-0002'], { cwd: bare, env: gitEnv(sb) }).status, 1);
+  assert.deepEqual(hookFilesAt(sb, bare, 'main'), merged);
+  assert.equal(loadRegistry(sb.paths).sessions['k-0002']?.permission_hook ?? null, null);
+  assert.match(preflightLine(s) ?? '', new RegExp(`^permission preflight: the preflight found no narrow rule to apply; example/demo@main itself carries the kharos permission hook \\(written for launch k-0001\\), .*: its rules expired at ${expires.replace(/\./g, '\\.')}, so it answers no prompt any more\\. Remove `));
+});
+
 test('guard: a commit that carries kharos files without being the side commit is refused with what it changed', () => {
   const sb = sandbox();
   const bare = makeOrigin(sb);

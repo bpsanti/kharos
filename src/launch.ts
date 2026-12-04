@@ -360,8 +360,10 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   }
   if (onBase) notes.push(onBase);
   const note = notes.length ? notes.join('; ') : null;
-  // A launch branch that carries the hook gets a side branch anyway: the session's hook then has this launch's rules, never the branch's.
-  if (patterns.length === 0 && !unblock && !onBase) return { skipped: `the preflight found no narrow rule to apply${note ? `; ${note}` : ''}` };
+  // A launch branch whose hook still answers gets a side branch anyway: the session's hook then has this launch's rules, never the branch's.
+  // A lapsed or partial hook answers no prompt there, so it is left as it is, never stamped with a new expiry.
+  const baseAnswers = onBase !== null && hookSnapshot(baseFiles, now) !== null;
+  if (patterns.length === 0 && !unblock && !baseAnswers) return { skipped: `the preflight found no narrow rule to apply${note ? `; ${note}` : ''}` };
   let changes: FileChange[];
   let rulesText: string;
   let mirrored: string[] = [];
