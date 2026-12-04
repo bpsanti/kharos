@@ -9,11 +9,11 @@ no-mistakes puts a local git proxy in front of your real remote.
 Pushing through it runs a review, test, lint and documentation pipeline on your change in an isolated worktree, pushes the branch only after the checks pass, and opens the pull request for you with a record of what ran.
 The pipeline is the same for everyone: [`.no-mistakes.yaml`](.no-mistakes.yaml) names its commands, and they are the ones [`ci.yml`](.github/workflows/ci.yml) runs.
 
-A GitHub Actions check, `PR must be raised via no-mistakes` (the workflow [`no-mistakes-required.yml`](.github/workflows/no-mistakes-required.yml)), enforces this.
+A GitHub Actions check, `PR must be raised via no-mistakes` (the workflow [`no-mistakes-required.yml`](.github/workflows/no-mistakes-required.yml)), checks this.
 It requires the no-mistakes signature and a structured attestation in the pull request body, from no-mistakes v1.46.0 or newer.
 The attestation must name the current head commit of the pull request and report the review, test and document steps as completed, so a pull request opened by hand, or one pushed again after its attestation was written, fails the check.
 Only automation is exempt: `github-actions[bot]` and `dependabot[bot]`.
-Pull requests from people, the maintainer included, go through the pipeline, and a pull request that does not pass the check will not be reviewed or merged.
+Pull requests from people, the maintainer included, go through the pipeline, and the maintainer does not review or merge a pull request that fails the check.
 
 ## Setup
 
@@ -77,11 +77,11 @@ If the check fails, its log says what is missing; usually `git push no-mistakes`
 ## Maintaining the required checks
 
 Protection of `main` is a repository setting, not something a workflow file turns on.
-It is a ruleset on `main` with these rules:
+The maintainer applies it as a ruleset on `main` and keeps it in place, with these rules:
 
-- a pull request is required to change `main`, with no required review;
-- the checks `check (22.18)`, `check (24)` and `PR must be raised via no-mistakes` must pass, each bound to the GitHub Actions app (integration id 15368), so another integration cannot report the same name;
-- force pushes and deletion are blocked.
+- require a pull request to change `main`, with no required review;
+- require the checks `check (22.18)`, `check (24)` and `PR must be raised via no-mistakes` to pass, each bound to the GitHub Actions app (integration id 15368), so another integration cannot report the same name;
+- block force pushes and deletion.
 
 The first two names are the matrix jobs of `ci.yml`, one per Node version; the last is the job name in `no-mistakes-required.yml`, not the workflow's title.
 Rename one of these jobs only together with the ruleset, because a required check that no longer exists leaves every pull request waiting.
