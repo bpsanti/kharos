@@ -66,7 +66,7 @@ test('doctor: the keys of the deadline and of the timed ends are named as ignore
   const text = formatChecks(checks, { look: WIDE });
   assert.match(text, /^ {2}warn {2}config: watch\.unmarked_end_min, watch\.quiet_end_min, profiles\.demo\.deadline_min are ignored: kharos no longer ends a session at a time, only on a declaration/m);
   assert.match(text, /Remove them from .*config\.json; the next change kharos writes there drops them too\./);
-  assert.doesNotMatch(text, /^fail {2}config/m);
+  assert.doesNotMatch(text, /^(?: {2}|▎ )fail {2}config/m);
   // Without them, nothing is said.
   writeConfig(sb);
   assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps()), { look: WIDE }), /are ignored|is ignored/);

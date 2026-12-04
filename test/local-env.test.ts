@@ -831,7 +831,9 @@ test('local environment: save, share, the merged declaration wins and the saved 
   assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/[^ ]+ \(from main\) runs tools\/cloud\/bootstrap\.sh as the session starts/);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }, WIDE).split('\n').find((l) => l.startsWith(s.id)) ?? '', /local environment/);
+  const row = list(sb.paths, { all: false, now: T0 }, WIDE).split('\n').find((l) => new RegExp(`^(?: {2}|▎ )${s.id} `).test(l));
+  assert.ok(row, 'the session has its row in the list');
+  assert.doesNotMatch(row, /local environment/);
 });
 
 function launchOptions(sb: Sandbox, forge: Forge): Parameters<typeof prepare>[1] {
