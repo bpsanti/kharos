@@ -614,12 +614,12 @@ function pendingMigration(paths: Paths, shared: Paths | null, account: string | 
 }
 
 /**
- * Why a permissions warning is not the person's to act on, or null when it is: they chose to leave the
- * rules as they are in /kharos:setup, or their GitHub login cannot change the repository's settings.
+ * Why a permissions warning is not the person's to act on, or null when it is: the profile leaves the
+ * rules as they are, as /kharos:setup recorded, or the person's GitHub login cannot change the repository's settings.
  * A login gh cannot read stays a warning, since the person may well be able to change the file.
  */
 export function permissionsQuiet(p: Profile, role: RepoRole): string | null {
-  if (p.permissions === 'as-is') return 'you chose to leave them as they are in /kharos:setup';
+  if (p.permissions === 'as-is') return 'the profile leaves them as they are, as /kharos:setup recorded';
   if (role === 'write' || role === 'read') return `a change to ${SETTINGS_PATH} of ${repoSlug(p.repo)}, which its maintainers decide`;
   return null;
 }

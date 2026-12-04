@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { migrate, planMigration, unmigratedNote } from '../src/accounts.ts';
-import { loadConfig, pickProfile, parseConfig } from '../src/config.ts';
-import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
+import { loadConfig, pickProfile, parseConfig, type Profile } from '../src/config.ts';
+import { formatChecks, permissionsQuiet, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { accountKey, resolvePaths, sharedPaths } from '../src/paths.ts';
 import { updateRegistry } from '../src/registry.ts';
@@ -823,7 +823,22 @@ test('setup: with unblock all in place for the account, the mode is not asked, a
   const n = none.ask();
   assert.equal(n.next.kind, 'ready', formatSetup(n));
   assert.equal(loadConfig(none.sb.paths).config.profiles.demo?.permissions, 'as-is');
-  assert.match(n.steps[5]?.detail ?? '', /^left as they are; .*; unblock all is not available here: .*disableBypassPermissionsMode.*disableAutoMode/);
+  assert.match(n.steps[5]?.detail ?? '', /^left as they are; .*; set without a question, since there is nothing to choose: unblock all has nothing it can turn on here \(off: .*disableBypassPermissionsMode.*disableAutoMode/);
+});
+
+test('setup: an account already in auto mode whose organization disables bypass mode records as-is, not a choice of unblock all', () => {
+  const a = accountOf('auto', { ...ORG, bypassDisabled: true }, 'team');
+  const r = a.ask();
+  assert.equal(r.next.kind, 'ready', formatSetup(r));
+  assert.equal(loadConfig(a.sb.paths).config.profiles.demo?.permissions, 'as-is', 'the preset is ruled out, so unblock all is not on');
+  const detail = r.steps[5]?.detail ?? '';
+  assert.match(detail, /^left as they are; .*; set without a question, since there is nothing to choose: unblock all has nothing it can turn on here \(partly on: .*disableBypassPermissionsMode/);
+  assert.doesNotMatch(detail, /unblock preset on a side branch/);
+  assert.doesNotMatch(detail + formatSetup(r), /you chose|chose to/);
+  const quiet = permissionsQuiet(loadConfig(a.sb.paths).config.profiles.demo as Profile, 'admin');
+  assert.ok(quiet, 'the doctor still quiets the repository-settings warnings of an as-is profile');
+  assert.doesNotMatch(quiet, /chose/);
+  assert.equal(loadConfig(a.sb.paths).config.permission_hook, false, 'nothing is turned on');
 });
 
 test('setup: the initial commit question puts yes first, as the recommended answer, and writes nothing without it', () => {

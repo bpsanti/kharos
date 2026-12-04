@@ -18,7 +18,7 @@
 - On a Pro or Max plan with no copy of the organization's settings, "Unblock all" now frees the cloud sessions too: it makes the statement that the account has no organization settings, which the plan settles, since only Team and Enterprise plans have them, and says so ("no company manages this account, which matches its Max plan").
   Before, the recommended answer there only turned auto mode on, and the statement was the last option.
   On Team, Enterprise, Ultra, or a plan kharos cannot read, the statement stays an answer of its own, "No organization settings", after the others and never recommended.
-- When unblock all has nothing left to turn on for the account, or the organization rules all of it out, setup no longer asks the permission question with a single answer: the profile records which one holds.
+- When unblock all has nothing it can turn on for the account, setup no longer asks the permission question with a single answer: the profile records `unblock-all` only when all of it is on, and `as-is` otherwise, and setup says it was set without a question, since there was nothing to choose.
   The open sessions question is no longer asked in the same call as the permission question; it comes right after it.
 
 ## 0.5.0

@@ -597,11 +597,11 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     choice = picked.id;
   } else if (existing?.permissions) choice = existing.permissions;
   else if (unblockAllOn) {
-    // Nothing to ask: unblock all has nothing left to turn on for this account, or is ruled out here, so keeping the
-    // prompts would be the only answer. The profile records what holds; nothing is turned on or off.
-    const plain = options.find((o) => o.id === 'unblock-all') as PermissionOption;
-    choice = plain.unavailable === ALREADY_IN_PLACE ? 'unblock-all' : 'as-is';
-    if (choice === 'as-is') settled = `unblock all is not available here: ${plain.unavailable}`;
+    // Nothing to ask: unblock all has nothing it can turn on for this account. The profile records unblock all only when
+    // all of it is on, and otherwise the rules as they are, saying that nobody chose it; nothing is turned on or off.
+    const state = describeUnblockAll(ua.parts);
+    choice = state.overall === 'on' ? 'unblock-all' : 'as-is';
+    if (choice === 'as-is') settled = `set without a question, since there is nothing to choose: unblock all has nothing it can turn on here (${state.text})`;
   }
   // Unblock all, picked now: its one confirmation is the token of what it frees, asked with the mode when it is missing.
   const unblockNow = input.permissions !== undefined && choice === 'unblock-all' && ua.token !== null;
