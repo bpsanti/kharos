@@ -108,7 +108,9 @@ export function wrap(text: string, width: number): string[] {
 
 /**
  * A text after a prefix: `first` starts the first line and `next` the others, so the continuation lines sit
- * under the text when both are as wide, or hang further in when `next` is wider. No line passes `width`.
+ * under the text when both are as wide, or hang further in when `next` is wider. Lines break within `width`,
+ * except where one word is longer than the room, or where a prefix so wide leaves the text its least room,
+ * MIN_TEXT columns.
  */
 export function hang(first: string, next: string, text: string, width: number): string[] {
   const room = Math.max(MIN_TEXT, width - Math.max(cols(stripAnsi(first)), cols(stripAnsi(next))));
