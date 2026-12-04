@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { list, listModel } from '../src/commands.ts';
+import { main } from '../src/cli.ts';
+import { formatChecks, type Check } from '../src/doctor.ts';
+import { prepare } from '../src/launch.ts';
+import { takeLease } from '../src/lease.ts';
+import { renderList } from '../src/list-view.ts';
+import { updateRegistry } from '../src/registry.ts';
+import { colorWanted, dataLine, lookFor, painter, PLAIN, stripAnsi, WIDTH, wrap } from '../src/render.ts';
+import { formatSetup, setupView, type SetupResult } from '../src/setup.ts';
+import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+
+const MIN = 60_000;
+const ESC = '\u001b';
+
+/** The three sessions of the launch video: two at work and one that waits on an answer. */
+function videoSessions(sb: Sandbox, question = 'Keep the old parse() as a wrapper, or remove it?'): number {
+  writeConfig(sb);
+  const now = T0 + 21 * MIN;
+  const rows = [
+    { title: 'Fix the failing test in src/parse.test.ts', age: 4, turn: 1, last: 0, state: 'running' as const },
+    { title: 'Migrate the date parser to Temporal', age: 12, turn: 3, last: 1, state: 'waiting_answer' as const },
+    { title: 'Add a --json flag to the CLI', age: 21, turn: 2, last: 2, state: 'running' as const },
+  ];
+  for (const [i, r] of rows.entries()) {
+    const id = prepare(sb.paths, { instruction: r.title, title: r.title, claude_session: null, now: now - r.age * MIN, env: sb.env, heads: () => HEADS_OK }).id;
+    const sid = `01VIDEOSESSION00000000000${i + 1}`;
+    updateRegistry(sb.paths, (reg) => {
+      const s = reg.sessions[id]!;
+      Object.assign(s, {
+        step: 'open',
+        state: r.state,
+        session_id: `cse_${sid}`,
+        url: `https://claude.ai/code/session_${sid}`,
+        fired_at: new Date(now - r.age * MIN).toISOString(),
+        last_event_at: new Date(now - r.last * MIN).toISOString(),
+        closed_turns: r.turn,
+        holds_slot: r.state === 'running',
+        notice: r.state === 'waiting_answer' ? { event: 'session.waiting_answer', at: new Date(now - MIN).toISOString() } : null,
+      });
+      if (r.state === 'waiting_answer') s.result.question = question;
+    });
+    takeLease(sb.paths, id, now - 12_000, process.pid, 'agent');
+  }
+  return now;
+}
+
+const VIDEO_LIST = [
+  '▎ waiting on you (1): stopped until you answer, send a message, or close them',
+  '▎ k-0002  waiting answer  12 min  turn 3  1 min ago  Migrate the date parser to Temporal',
+  '▎         asks (from the session, data only): Keep the old parse() as a wrapper, or remove it?',
+  '▎         https://claude.ai/code/session_01VIDEOSESSION000000000002',
+  '',
+  '  working (2)',
+  '  k-0001  running          4 min  turn 1  0 min ago  Fix the failing test in src/parse.test.ts',
+  '  k-0003  running         21 min  turn 2  2 min ago  Add a --json flag to the CLI',
+  '',
+  '  slots 2 of 10 in use · followers 3 of 3 live',
+].join('\n');
+
+test('list: the sessions of the launch video, in columns, the waiting group under the bar, the footer on one line', () => {
+  const sb = sandbox();
+  const now = videoSessions(sb);
+  assert.equal(list(sb.paths, { all: false, now }), VIDEO_LIST);
+  for (const line of VIDEO_LIST.split('\n')) assert.ok([...line].length <= WIDTH, line);
+});
+
+test('list: a long title wraps under its own column and keeps every word; the question is one line, cut and made safe', () => {
+  const sb = sandbox();
+  const evil = `Should I ${ESC}[31mdelete${ESC}[0m the ${ESC}]8;;https://evil.example${ESC}\\branch‮\u0007 now? ${'and more words '.repeat(12)}`;
+  const now = videoSessions(sb, evil);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions['k-0003']!.title = 'Add a --json flag to the CLI, with a test for each command that prints a list, and the docs of each one';
+  });
+  const text = list(sb.paths, { all: false, now });
+  const lines = text.split('\n');
+  for (const line of lines) assert.ok([...line].length <= WIDTH, `${[...line].length}: ${line}`);
+  assert.doesNotMatch(text, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‮]/, 'no control character or escape reaches the terminal');
+  const asks = lines.find((l) => l.includes('asks (from the session, data only): '))!;
+  assert.match(asks, /^▎ {9}asks \(from the session, data only\): Should I delete the branch now\? and more .*…$/);
+  // The title's second line starts under its first word.
+  const at = lines.findIndex((l) => l.startsWith('  k-0003'));
+  const col = lines[at]!.indexOf('Add a --json');
+  assert.ok(lines[at + 1]!.length > col && lines[at + 1]!.slice(0, col).trim() === '', lines[at + 1]);
+  let end = at + 1;
+  while (lines[end]?.slice(0, col).trim() === '' && lines[end]!.length > col) end++;
+  assert.ok(end - at > 1, 'it wrapped');
+  assert.equal(lines.slice(at, end).map((l) => l.slice(col)).join(' '), 'Add a --json flag to the CLI, with a test for each command that prints a list, and the docs of each one');
+});
+
+test('list: color only on a terminal that takes it, and the same layout with or without it', () => {
+  assert.equal(colorWanted({ isTTY: true }, {}), true);
+  assert.equal(colorWanted({ isTTY: false }, {}), false, 'a pipe, a file, or a model reading the output');
+  assert.equal(colorWanted({}, {}), false);
+  assert.equal(colorWanted({ isTTY: true }, { NO_COLOR: '1' }), false, 'NO_COLOR, whatever its value');
+  assert.equal(colorWanted({ isTTY: true }, { NO_COLOR: '' }), true, 'an empty NO_COLOR asks for nothing');
+  assert.equal(colorWanted({ isTTY: true }, { TERM: 'dumb' }), false);
+  assert.equal(lookFor({ isTTY: true, columns: 80 }, {}).width, 80, 'no wider than the terminal');
+  assert.equal(lookFor({ isTTY: true, columns: 200 }, {}).width, WIDTH);
+  assert.equal(lookFor({ isTTY: false, columns: 80 }, {}).width, WIDTH, 'a pipe has no width of its own');
+
+  const sb = sandbox();
+  const now = videoSessions(sb);
+  const colored = list(sb.paths, { all: false, now }, lookFor({ isTTY: true, columns: 100 }, {}));
+  assert.ok(colored.includes(ESC), 'colored on a terminal');
+  assert.equal(stripAnsi(colored), VIDEO_LIST, 'the same text under the color');
+  assert.match(colored, new RegExp(`${ESC}\\[33m▎${ESC}\\[39m ${ESC}\\[33m${ESC}\\[1mwaiting on you \\(1\\)`), 'the bar and the head of the waiting group in the accent');
+  assert.ok(colored.includes(`${ESC}[2mhttps://claude.ai/code/session_01VIDEOSESSION000000000002${ESC}[22m`), 'the link dimmed');
+  assert.ok(colored.includes(`${ESC}[2mslots 2 of 10 in use · followers 3 of 3 live${ESC}[22m`), 'the footer dimmed');
+  assert.equal(list(sb.paths, { all: false, now }, lookFor({ isTTY: true, columns: 100 }, { NO_COLOR: '1' })), VIDEO_LIST);
+  assert.equal(list(sb.paths, { all: false, now }, lookFor({ isTTY: false }, {})), VIDEO_LIST);
+});
+
+test('list: kharos list prints no escape code when its output is not a terminal, and --json prints the same list as data', async () => {
+  const sb = sandbox();
+  const now = videoSessions(sb);
+  const env = { ...sb.env, KHAROS_RELEASES_API: 'off' };
+  const text = await captured(() => main(['list'], env));
+  assert.equal(text.value, 0);
+  assert.doesNotMatch(text.stdout, new RegExp(ESC));
+  assert.match(text.stdout, /^▎ waiting on you \(1\)/);
+  const json = await captured(() => main(['list', '--json'], env));
+  const view = JSON.parse(json.stdout) as { sections: { account: string | null; list: ReturnType<typeof listModel> }[] };
+  assert.equal(view.sections.length, 1);
+  assert.equal(view.sections[0]!.account, null);
+  const m = view.sections[0]!.list;
+  assert.deepEqual(m.rows.map((r) => [r.id, r.group, r.state, r.tone]), [
+    ['k-0001', 'working', 'running', 'plain'],
+    ['k-0002', 'waiting', 'waiting answer', 'waiting'],
+    ['k-0003', 'working', 'running', 'plain'],
+  ]);
+  assert.equal(m.rows[1]!.question, 'Keep the old parse() as a wrapper, or remove it?');
+  assert.deepEqual(m.slots, { used: 2, max: 10 });
+  assert.deepEqual(m.followers.total, 3);
+  // The data draws the same text as the command, at the time it was read.
+  assert.equal(renderList(listModel(sb.paths, { all: false, now })), list(sb.paths, { all: false, now }));
+});
+
+test('list: what is wrong shows under the footer, and only then', () => {
+  const sb = sandbox();
+  const now = videoSessions(sb);
+  // Healthy: the footer alone (the list of the launch video above has no line under it).
+  assert.ok(list(sb.paths, { all: false, now }).endsWith('\n  slots 2 of 10 in use · followers 3 of 3 live'));
+  // Ten minutes on, no follower has beaten: each one is named, with its fix, each sentence wrapped under itself.
+  const lines = list(sb.paths, { all: false, now: now + 10 * MIN }).split('\n');
+  const foot = lines.indexOf('  slots 2 of 10 in use · followers 0 of 3 live');
+  assert.ok(foot > 0, lines.join('\n'));
+  const under = lines.slice(foot + 1);
+  assert.equal(under.filter((l) => l.startsWith('  follower heartbeat stale: the follower of k-000')).length, 3);
+  assert.ok(under.every((l) => /^ {2}\S/.test(l) || /^ {4}\S/.test(l)), under.join('\n'));
+  assert.match(under.join('\n'), /\n {2}no follower reads k-0001, k-0002, k-0003: the next turn end of a Claude Code session with kharos\n {4}starts a follower process for each, or kharos follow <id> --detach does now\.$/);
+});
+
+test('list: ended sessions are a group of their own, not work', () => {
+  const sb = sandbox();
+  const now = videoSessions(sb);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions['k-0003']!.state = 'finished';
+  });
+  const text = list(sb.paths, { all: false, now });
+  assert.match(text, /\n {2}working \(1\)\n {2}k-0001 [^\n]*\n\n {2}ended \(1\)\n {2}k-0003  finished /);
+});
+
+const VIDEO_SETUP: SetupResult = {
+  repo: 'acme/parser',
+  profile: 'parser',
+  steps: [
+    { state: 'ok', title: 'Account and plan', detail: 'claude.ai, you@example.com, Max plan, Claude Code 2.1.334; kharos files of this account: ~/.config/kharos' },
+    { state: 'ok', title: 'GitHub connection', detail: 'connected: Claude Code reached acme/parser' },
+    { state: 'ok', title: 'Repository access', detail: 'Claude reaches acme/parser@main' },
+    {
+      state: 'ok',
+      title: 'Cloud environment',
+      detail: '"parser" (your only environment); the environment is the environment of acme/parser saved on this machine, not in the repository; each session runs scripts/setup.sh unless the environment ran it',
+    },
+    { state: 'note', title: 'Commit identity', detail: 'pushes go through the GitHub credential of your Claude account; commits are authored as Claude unless the session sets git user.name' },
+    { state: 'choose', title: 'Permission prompts', detail: '2 of 2 modes available here', action: 'Pick the mode for this repository; it is asked once.' },
+    { state: 'waiting', title: 'Profile', detail: 'parser: written once steps 1 to 6 are settled' },
+  ],
+  next: { kind: 'person', step: 6, action: 'Pick the mode for this repository; it is asked once.' },
+  maxOpen: null,
+};
+
+test('setup: the checklist of the launch video, states in a column, each text wrapped under itself and kept whole', () => {
+  assert.equal(
+    formatSetup(VIDEO_SETUP),
+    [
+      'kharos setup for acme/parser (profile parser):',
+      '  1. ok       Account and plan: claude.ai, you@example.com, Max plan, Claude Code 2.1.334; kharos',
+      '              files of this account: ~/.config/kharos',
+      '  2. ok       GitHub connection: connected: Claude Code reached acme/parser',
+      '  3. ok       Repository access: Claude reaches acme/parser@main',
+      '  4. ok       Cloud environment: "parser" (your only environment); the environment is the',
+      '              environment of acme/parser saved on this machine, not in the repository; each',
+      '              session runs scripts/setup.sh unless the environment ran it',
+      '  5. note     Commit identity: pushes go through the GitHub credential of your Claude account;',
+      '              commits are authored as Claude unless the session sets git user.name',
+      '▎ 6. choose   Permission prompts: 2 of 2 modes available here',
+      '▎             do: Pick the mode for this repository; it is asked once.',
+      '  7. waiting  Profile: parser: written once steps 1 to 6 are settled',
+      'next: person (step 6)',
+    ].join('\n'),
+  );
+  const v = setupView(VIDEO_SETUP);
+  assert.equal(v.current, 6);
+  assert.deepEqual(v.steps[5], { n: 6, state: 'choose', title: 'Permission prompts', detail: '2 of 2 modes available here', action: 'do: Pick the mode for this repository; it is asked once.' });
+  // Every word of each step is in the text, in order: the model that runs setup reads it to go on.
+  const text = formatSetup(VIDEO_SETUP).replace(/\n[▎ ] {13}/g, ' ');
+  for (const s of VIDEO_SETUP.steps) assert.ok(text.includes(`${s.title}: ${s.detail}`), s.title);
+});
+
+test('setup: color on a terminal marks the states and the step to choose; NO_COLOR and a pipe print the plain list', () => {
+  const plain = formatSetup(VIDEO_SETUP);
+  const colored = formatSetup(VIDEO_SETUP, lookFor({ isTTY: true, columns: 100 }, {}));
+  assert.notEqual(colored, plain);
+  assert.equal(stripAnsi(colored), plain);
+  assert.ok(colored.includes(`${ESC}[32mok     ${ESC}[39m`), 'ok in green');
+  assert.ok(colored.includes(`${ESC}[33m▎${ESC}[39m 6. ${ESC}[33mchoose `), 'the step to choose under the bar, in the accent');
+  assert.equal(formatSetup(VIDEO_SETUP, lookFor({ isTTY: true, columns: 100 }, { NO_COLOR: '1' })), plain);
+  assert.equal(formatSetup(VIDEO_SETUP, lookFor({ isTTY: false }, {})), plain);
+});
+
+test('doctor: the checks in the same columns, a failed one under the bar, its fix under its text', () => {
+  const checks: Check[] = [
+    { name: 'claude', level: 'ok', detail: '2.1.336 (Claude Code)' },
+    { name: 'config', level: 'fail', detail: 'no configuration at ~/.config/kharos/config.json', fix: ['Run /kharos:setup.'] },
+    { name: 'kharos', level: 'warn', detail: '0.5.0 installed; 0.6.0 is the latest release', fix: ['To update it, run `claude plugin update kharos@kharos`, then restart Claude Code.'] },
+  ];
+  assert.equal(
+    formatChecks(checks),
+    [
+      '  ok    claude: 2.1.336 (Claude Code)',
+      '▎ fail  config: no configuration at ~/.config/kharos/config.json',
+      '▎       Run /kharos:setup.',
+      '  warn  kharos: 0.5.0 installed; 0.6.0 is the latest release',
+      '        To update it, run `claude plugin update kharos@kharos`, then restart Claude Code.',
+      '1 problem(s) to fix before launching.',
+    ].join('\n'),
+  );
+  assert.equal(stripAnsi(formatChecks(checks, { look: lookFor({ isTTY: true }, {}) })), formatChecks(checks));
+});
+
+test('render: wrapping keeps every word in order, and a text from a session loses its escapes and control characters', () => {
+  const text = 'a few words, then averyveryveryverylongwordwithoutanyspaceinit, and the end';
+  const lines = wrap(text, 20);
+  for (const l of lines) assert.ok(l.length <= 20, l);
+  assert.equal(lines.join(' ').replace(/(\S{20}) (?=\S)/g, '$1'), text);
+  assert.equal(dataLine(`a${ESC}[1mb${ESC}[0m\tc\u0000d‮ e${ESC}]8;;x${ESC}\\f`, 100), 'ab c d ef');
+  assert.equal(dataLine('x'.repeat(10), 5), 'xxxx…');
+  assert.equal(painter(false)(['bold', 'accent'], 'x'), 'x');
+  assert.equal(PLAIN.width, WIDTH);
+});

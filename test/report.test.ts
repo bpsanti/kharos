@@ -13,7 +13,7 @@ import { prepare } from '../src/launch.ts';
 import { parseLog } from '../src/logparse.ts';
 import { activeCount, loadRegistry } from '../src/registry.ts';
 import { acknowledge, wait, type Reader, type WaitOptions } from '../src/wait.ts';
-import { HEADS_OK, partTurn, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
+import { HEADS_OK, partTurn, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
 const TRIG = 'trig_01TESTROUTINEAAAAAAAAAAA';
@@ -291,7 +291,7 @@ test('report: a message that reopens a session whose collection ended leaves no 
   const s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.state, 'running');
   assert.deepEqual([s.report_due, s.report_gap], [null, null]);
-  assert.match(list(sb.paths, { all: false, now: f.now() + MIN }), /^k-0001  running /m);
+  assert.match(list(sb.paths, { all: false, now: f.now() + MIN }, WIDE), /^  k-0001  running /m);
   assert.doesNotMatch(show(sb.paths, id), /collects its final report/);
 });
 
@@ -303,7 +303,7 @@ test('report: a session a message reopened runs, holds its slot and is not asked
   assert.equal((await f.run()).key, 'end:finished');
   const t = f.now() + MIN;
   sendMessage(sb.paths, id, 'Now fix the other typo.', sb.env, t);
-  assert.match(list(sb.paths, { all: false, now: t }), /^k-0001  running /m);
+  assert.match(list(sb.paths, { all: false, now: t }, WIDE), /^  k-0001  running /m);
   const before = ends(sb).length;
   // The message never shows in the log: no time restores the old end.
   postToolUse(sb.ctx(t + 5 * 60 * MIN), h({ action: 'get_run_log', session_id: SID }, response(200, { next_cursor: null }, ENDED), 'reader'));
@@ -419,7 +419,7 @@ test('report: a read without a follower holds the end and leaves the request to 
   assert.deepEqual([s.report_due?.part, s.report_due?.total], [1, null]);
   assert.equal(ends(sb).length, 0);
   assert.equal(activeCount(loadRegistry(sb.paths)), 1);
-  assert.match(list(sb.paths, { all: false, now: T0 + 90_000 }), /^k-0001  collecting report /m);
+  assert.match(list(sb.paths, { all: false, now: T0 + 90_000 }, WIDE), /^  k-0001  collecting report /m);
   assert.match(result(sb.paths, id, sb.env), /^it wrote its end mark, and kharos collects its final report one part per turn: its follower asks for part 1 next; the session ends once the report is in$/m);
   // However long nobody follows it, the end is not given up: the request has not gone out yet.
   read(T0 + 60 * MIN, ENDED);

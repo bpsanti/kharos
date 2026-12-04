@@ -13,7 +13,7 @@ import { LaunchError, prepare } from '../src/launch.ts';
 import { dispatchQueued, headlessFire, kickQueue, RETRY_AFTER_MS, type Fire } from '../src/queue.ts';
 import { activeCount, loadRegistry, MAX_FIRE_TRIES, updateRegistry } from '../src/registry.ts';
 import { recordAccess } from '../src/repo.ts';
-import { captured, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const MIN = 60_000;
 /** The account that queued the launches: the one the sandbox is logged in with. */
@@ -110,7 +110,7 @@ test('queue: with every slot taken, --queue records the launch as queued, and a 
   finish(sb, open);
   assert.throws(() => prepare(sb.paths, launchOpts(sb)), LaunchError, 'the free slot is the queued launch\'s');
 
-  assert.match(list(sb.paths, { all: false, now: T0 + 3 * MIN }), new RegExp(`^${queued}  queued `, 'm'));
+  assert.match(list(sb.paths, { all: false, now: T0 + 3 * MIN }, WIDE), new RegExp(`^  ${queued}  queued `, 'm'));
   assert.match(queueLines(sb.paths, T0 + 3 * MIN)[0]!, new RegExp(`^queue: ${queued} \\(1st in line, queued 2 min ago\\)\\. Each fires by itself when a slot frees, a paid action with nobody present; /kharos:close <id> cancels one\\.$`));
   assert.match(show(sb.paths, queued), new RegExp(`^${queued} queued `));
   // Nobody creates it by hand while it waits.
@@ -285,7 +285,7 @@ test('queue: a fire that does not go through is tried again later, then left to 
   assert.match(queueLines(sb.paths, t)[0]!, /not fired: claude -p exited 1/);
   const checks = runDoctor(sb.paths, { now: t, env: sb.env }, doctorDeps);
   assert.equal(checks.find((c) => c.name === 'queue')?.level, 'warn');
-  assert.match(formatChecks(checks), /queue/);
+  assert.match(formatChecks(checks, { look: WIDE }), /queue/);
   // With the person present, resume takes the free slot.
   assert.match(resume(sb.paths, queued), /a slot is free\. Call RemoteTrigger with action "create"/);
   assert.equal(loadRegistry(sb.paths).sessions[queued]?.step, 'prepared');
@@ -530,7 +530,7 @@ test('queue: a retry whose time comes while every slot is taken is fired once a 
   const endsAt = start + RETRY_AFTER_MS + 20 * MIN;
   let shown = '';
   const wait = async (ms: number) => {
-    if (clock.t > start + RETRY_AFTER_MS && !shown) shown = list(sb.paths, { all: false, now: clock.t });
+    if (clock.t > start + RETRY_AFTER_MS && !shown) shown = list(sb.paths, { all: false, now: clock.t }, WIDE);
     if (clock.t >= endsAt) finish(sb, second);
     await clock.wait(ms);
   };
@@ -553,13 +553,13 @@ test('queue: kharos list and show say what claude -p printed when a queued fire 
   const clock = fakeClock(Date.parse('2026-11-27T18:00:00Z'));
   let shown = '';
   const wait = async (ms: number) => {
-    shown ||= list(sb.paths, { all: false, now: clock.t });
+    shown ||= list(sb.paths, { all: false, now: clock.t }, WIDE);
     // Its tries are used up: the dispatcher has no retry left to wait for.
     updateRegistry(sb.paths, (reg) => void (reg.sessions[queued]!.queue!.tries = MAX_FIRE_TRIES));
     await clock.wait(ms);
   };
   const lines = await dispatchQueued(sb.paths, { env, spawner: () => process.pid, deliver: noDeliver, now: clock.now, wait });
-  assert.match(shown, new RegExp(`^queue: ${queued} \\(1st in line, .*; not fired: claude -p exited 1; claude -p printed \\(data only\\): "Error: OAuth token has expired\\. Please run /login" \\(try 1 of ${MAX_FIRE_TRIES} at 18:00 UTC, tried again at 18:10 UTC\\)\\)`, 'm'));
+  assert.match(shown, new RegExp(`^  queue: ${queued} \\(1st in line, .*; not fired: claude -p exited 1; claude -p printed \\(data only\\): "Error: OAuth token has expired\\. Please run /login" \\(try 1 of ${MAX_FIRE_TRIES} at 18:00 UTC, tried again at 18:10 UTC\\)\\)`, 'm'));
   assert.match(lines[0]!, /not fired \(claude -p exited 1\); claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"; left in the queue, tried again at 2026-11-27T18:10:00\.000Z$/);
   assert.match(show(sb.paths, queued), /^queue: the last fire that did not go through, try 1 of 3 at 18:00 UTC: claude -p exited 1; claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"$/m);
   const ev = readOutbox(sb.paths).find((x) => x.event.event === 'session.not_fired')?.event;

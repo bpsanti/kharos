@@ -8,6 +8,7 @@ import { LIST_OPTIONS, LIST_TEXT_ROWS, listRows, listTextRows, TERMINAL_ROWS, ty
 import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { Ctx } from '../src/hook.ts';
 import type { RemoteHeads } from '../src/repo.ts';
+import { painter, type Look } from '../src/render.ts';
 
 export const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -212,3 +213,6 @@ export function assertListFits(text: string): ListQuestion {
   assert.doesNotMatch(text, /^--- page \d+ of \d+ ---$|^Question \d+ \(header|preview:/m, 'no other question, no page and no preview');
   return all[0] as ListQuestion;
 }
+
+/** No color and no width: every line whole, for a test of what a line says rather than of where it breaks. */
+export const WIDE: Look = { paint: painter(false), width: Infinity };

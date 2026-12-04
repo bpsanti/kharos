@@ -8,7 +8,7 @@ import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { loadConfirmation, saveConfirmation } from '../src/org-confirmations.ts';
 import { parseManagedPolicy } from '../src/managed-policy.ts';
 import { describeUnblockAll, readUnblockAll } from '../src/unblock-all.ts';
-import { assertListFits, captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { assertListFits, captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const POLICY_JSON = { permissions: { ask: ['Bash(psql:*)', 'Bash(*.rds.amazonaws.com*)'], deny: ['Bash(rm -rf:*)'] } };
 
@@ -109,7 +109,7 @@ test('unblock-all: one show lists everything it frees, one token confirms it, an
   assert.match(twice.out, /1\. the confirmation of the unblock preset: on already\n2\. automatic unblock: on already\n3\. auto mode for the account: on already/);
 
   // The doctor says it in one line.
-  const report = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)));
+  const report = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { look: WIDE });
   assert.equal(report.split('\n').filter((l) => /unblock all|unblock preset:/.test(l)).length, 1, report);
   assert.match(report, /warn  unblock all: on: all three parts/);
 });
@@ -195,7 +195,7 @@ test('unblock-all: each part keeps its own guards; what the organization rules o
   assert.deepEqual(switches(strict), [false, false, false]);
   assert.equal(mode(strict), 'auto');
   assert.match(on.out, /now partly on: on: auto mode for the account; missing: the confirmation of the unblock preset \(not available: .*disableBypassPermissionsMode/);
-  const strictReport = formatChecks(runDoctor(strict.paths, { now: T0, env: strict.env }, doctorDeps(strict)));
+  const strictReport = formatChecks(runDoctor(strict.paths, { now: T0, env: strict.env }, doctorDeps(strict)), { look: WIDE });
   assert.match(strictReport, /warn  unblock all: partly on: on: auto mode for the account; missing: /);
   assert.match(strictReport, /Every part available here is on; `kharos permissions unblock-all show off` shows how to take back/);
   assert.doesNotMatch(strictReport, /turns on the rest/, 'nothing available is left to turn on');
@@ -210,7 +210,7 @@ test('unblock-all: each part keeps its own guards; what the organization rules o
   assert.equal(mode(noAuto), 'acceptEdits');
   const byHand = account({ permissions: { ...POLICY_JSON.permissions, disableAutoMode: 'disable' } }, { permissions: { defaultMode: 'auto' } });
   writeConfig(byHand);
-  assert.match(formatChecks(runDoctor(byHand.paths, { now: T0, env: byHand.env }, doctorDeps(byHand))), /Ask the organization's administrator about auto mode; if unblock all turned it on, `\/kharos:permissions off` takes back what unblock all turned on/);
+  assert.match(formatChecks(runDoctor(byHand.paths, { now: T0, env: byHand.env }, doctorDeps(byHand)), { look: WIDE }), /Ask the organization's administrator about auto mode; if unblock all turned it on, `\/kharos:permissions off` takes back what unblock all turned on/);
 
   // No copy of the managed settings: never guessed.
   const none = account(null, undefined, 'team');
@@ -269,9 +269,9 @@ test('unblock-all: only the one command remains, and the doctor says what is on 
   }
   assert.equal((await kharos(sb, 'permissions', 'unblock-all', 'bogus')).code, 1);
   // The doctor: off says how to free it; part of it says what is missing.
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb))), /ok {4}unblock all: off: none of the three parts is on; `\/kharos:permissions` frees every prompt/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { look: WIDE }), /ok {4}unblock all: off: none of the three parts is on; `\/kharos:permissions` frees every prompt/);
   confirmPreset(sb);
-  const report = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)));
+  const report = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { look: WIDE });
   assert.match(report, /warn  unblock all: partly on: on: the confirmation of the unblock preset; missing: automatic unblock; auto mode for the account/);
   assert.match(report, /`\/kharos:permissions` turns on the rest after you confirm once/);
 });
@@ -296,7 +296,7 @@ test('unblock-all: with no copy of the managed settings, show says why and the o
   const statement = /change ([0-9a-f]{12}), with the statement "this account has no organization settings"/.exec(shown.out)?.[1] ?? '';
   assert.ok(plain && statement && plain !== statement, 'two tokens: without and with the statement');
   assert.match(shown.out, new RegExp(`kharos permissions unblock-all on --no-org-settings --expect ${statement}`));
-  const doctorLine = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { verbose: true });
+  const doctorLine = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { verbose: true, look: WIDE });
   assert.match(doctorLine, /info  managed policy: Claude Code keeps no copy .*; open an interactive Claude Code session with this account to check, and if there is still no copy, `kharos permissions unblock-all show` lets you confirm that this account has none/);
 
   // The token without the statement does not confirm it, nor the other way round: each covers only what it says.
@@ -312,7 +312,7 @@ test('unblock-all: with no copy of the managed settings, show says why and the o
   assert.equal(mode(sb), 'auto');
   assert.equal(describeUnblockAll(readUnblockAll(sb.paths, sb.env).parts).overall, 'on');
   assert.ok(loadConfirmation(sb.paths, 'no-org-settings')?.no_copy);
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { verbose: true }), /info  managed policy: no copy of organization managed settings at .*; you confirmed on \d{4}-\d\d-\d\d that this account has none, so kharos reads them as empty \(0 ask rules, 0 deny rules\), and asks again if a copy appears/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, doctorDeps(sb)), { verbose: true, look: WIDE }), /info  managed policy: no copy of organization managed settings at .*; you confirmed on \d{4}-\d\d-\d\d that this account has none, so kharos reads them as empty \(0 ask rules, 0 deny rules\), and asks again if a copy appears/);
   assert.match((await kharos(sb, 'permissions', 'unblock-all', 'show')).out, /The organization's settings: none for this account, as you confirmed on .*nothing to change: all of it is on/s);
 
   // A copy that appears later, even an empty one, is a change: the preset stops until the person confirms again.

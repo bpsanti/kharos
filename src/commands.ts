@@ -15,6 +15,8 @@ import { addIntent } from './state.ts';
 import { buildEvent, enqueue, readOutbox } from './events.ts';
 import type { QueueRecord } from './queue.ts';
 import { loadUndelivered, MAX_ATTEMPTS } from './outputs/index.ts';
+import { renderList, type Group, type ListModel, type ListRow, type Tone } from './list-view.ts';
+import { dataLine, PLAIN, type Look } from './render.ts';
 
 export class CommandError extends Error {}
 
@@ -33,18 +35,29 @@ function stateLabel(s: Session): string {
   return s.state.replace(/_/g, ' ');
 }
 
-export function sessionLine(s: Session, now: number): string {
-  const age = minutes(now - Date.parse(s.created_at));
-  const last = s.last_event_at ? `${minutes(now - Date.parse(s.last_event_at))} ago` : 'no event';
-  // A session whose launch carried the environment saved on this machine says so, after its title.
-  const local = s.session_setup?.status === 'applied' && s.session_setup.local ? '  (local environment)' : '';
-  const line = `${s.id}  ${stateLabel(s).padEnd(20)} ${age.padStart(8)}  turn ${s.closed_turns}  ${last.padEnd(12)} ${s.title}${local}`;
-  // The title always names the work; the link goes under it while the session needs a look.
-  return (s.notice || s.state === 'waiting_permission') && s.url ? `${line}\n        ${s.url}` : line;
-}
+/** The longest question the list keeps of a session: the line it is shown on cuts it shorter, and /kharos:result shows it whole. */
+const QUESTION_MAX = 300;
 
-function seconds(ms: number): string {
-  return ms < 120_000 ? `${Math.max(0, Math.round(ms / 1000))} s` : minutes(ms);
+/** A session as a row of the list, in its group, with the link and the question it shows under it. */
+function listRow(s: Session, now: number): ListRow {
+  const group: Group = waitsOnYou(s) ? 'waiting' : s.step === 'closed' || s.step === 'refused' || TERMINAL_STATES.has(s.state) ? 'ended' : 'working';
+  const tone: Tone =
+    group === 'waiting' ? 'waiting' : s.step === 'closed' || s.step === 'refused' ? 'dim' : s.state === 'finished' ? 'ok' : TERMINAL_STATES.has(s.state) ? 'bad' : 'plain';
+  return {
+    id: s.id,
+    group,
+    state: stateLabel(s),
+    tone,
+    age: minutes(now - Date.parse(s.created_at)),
+    turn: s.closed_turns,
+    last: s.last_event_at ? `${minutes(now - Date.parse(s.last_event_at))} ago` : 'no event',
+    title: s.title,
+    // A session whose launch carried the environment saved on this machine says so, after its title.
+    local: s.session_setup?.status === 'applied' && !!s.session_setup.local,
+    // The title always names the work; the link goes under it while the session needs a look.
+    url: (s.notice || s.state === 'waiting_permission') && s.url ? s.url : null,
+    question: group === 'waiting' && s.state === 'waiting_answer' && s.result.question ? dataLine(s.result.question, QUESTION_MAX) : null,
+  };
 }
 
 function whoFollows(f: FollowerInfo): string {
@@ -82,54 +95,60 @@ export function followerProblems(paths: Paths, now: number): FollowerProblem[] {
     });
 }
 
-/** Who reads the open sessions now, each with its heartbeat; the followers that look stuck or stopped; and the open sessions that nobody follows. */
-export function followerLines(paths: Paths, now: number): string[] {
+/**
+ * Who reads the open sessions now: how many followers read, how many are starting, and of how many sessions;
+ * with what is wrong, when something is: a follower that looks stuck or stopped, an open session nobody follows.
+ */
+export function followerSummary(paths: Paths, now: number): { live: number; starting: number; total: number; details: string[] } {
   const sessions = Object.values(loadRegistry(paths).sessions)
     .filter(isFollowed)
     .sort((a, b) => a.id.localeCompare(b.id));
   const open = new Set(sessions.map((s) => s.id));
   const report = followerReport(paths, now).filter((f) => open.has(f.id));
-  const live = new Set(report.filter((f) => f.state === 'live' || f.state === 'handover').map((f) => f.id));
-  const lines: string[] = [];
-  const followed = report
-    .filter((f) => live.has(f.id))
-    .map((f) => (f.state === 'handover' ? `${f.id} (starting again)` : `${f.id} (${whoFollows(f)}, heartbeat ${seconds(now - Date.parse(f.beat))} ago)`));
-  if (followed.length) lines.push(`followers: ${followed.join(', ')}`);
-  for (const p of followerProblems(paths, now)) lines.push(`follower heartbeat ${p.state === 'stale' ? 'stale' : 'stopped'}: ${p.detail}. ${p.fix}`);
-  const nobody = sessions.filter((s) => !live.has(s.id) && !followerMayBeStarting(s, now)).map((s) => s.id);
-  if (nobody.length) lines.push(`no follower reads ${nobody.join(', ')}: the next turn end of a Claude Code session with kharos starts a follower process for each, or kharos follow <id> --detach does now.`);
-  return lines;
+  const live = new Set(report.filter((f) => f.state === 'live').map((f) => f.id));
+  const handover = new Set(report.filter((f) => f.state === 'handover').map((f) => f.id));
+  const details: string[] = [];
+  for (const p of followerProblems(paths, now)) details.push(`follower heartbeat ${p.state === 'stale' ? 'stale' : 'stopped'}: ${p.detail}. ${p.fix}`);
+  const starting = sessions.filter((s) => !live.has(s.id) && (handover.has(s.id) || followerMayBeStarting(s, now)));
+  const nobody = sessions.filter((s) => !live.has(s.id) && !handover.has(s.id) && !followerMayBeStarting(s, now)).map((s) => s.id);
+  if (nobody.length) details.push(`no follower reads ${nobody.join(', ')}: the next turn end of a Claude Code session with kharos starts a follower process for each, or kharos follow <id> --detach does now.`);
+  return { live: live.size, starting: starting.length, total: sessions.length, details };
 }
 
 /**
  * The sessions, the ones that stopped and wait on a person first: they hold no slot, so nothing else says
- * they are there, and kharos only reminds of them. Then the rest, the slots in use, the queue and the followers.
+ * they are there, and kharos only reminds of them. Then the ones at work, then the ended ones; under them one
+ * line with the slots in use and the followers, and below it only what is wrong or waiting: the queue, a
+ * follower that stopped, events not delivered.
  */
-export function list(paths: Paths, opts: { all: boolean; now: number }): string {
+export function listModel(paths: Paths, opts: { all: boolean; now: number }): ListModel {
   const reg = loadRegistry(paths);
   const rows = Object.values(reg.sessions)
     .filter((s) => opts.all || (s.step !== 'closed' && s.step !== 'refused'))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  const waiting = rows.filter(waitsOnYou);
-  const rest = rows.filter((s) => !waitsOnYou(s));
-  const lines: string[] = [];
-  if (waiting.length) {
-    lines.push(`waiting on you (${waiting.length}): stopped until you answer, send a message, or close them`);
-    lines.push(...waiting.map((s) => sessionLine(s, opts.now)));
-    if (rest.length) lines.push('others:');
-  }
-  lines.push(...rest.map((s) => sessionLine(s, opts.now)));
-  if (lines.length === 0) lines.push(opts.all ? 'no sessions yet' : 'no open sessions (--all shows closed ones)');
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((s) => listRow(s, opts.now));
   const used = activeCount(reg);
   const max = watchConfig(paths).max_open;
-  if (used) lines.push(`slots: ${used} of watch.max_open ${max} in use${used > max ? ' (over the cap: messages ran stopped sessions again)' : ''}: ${slotHolders(reg)}`);
-  lines.push(...queueLines(paths, opts.now));
-  lines.push(...followerLines(paths, opts.now));
+  const followers = followerSummary(paths, opts.now);
+  const details: string[] = [];
+  if (used > max) details.push(`over the watch.max_open cap: messages ran stopped sessions again; in use: ${slotHolders(reg)}`);
+  details.push(...queueLines(paths, opts.now), ...followers.details);
   const lost = loadUndelivered(paths);
-  if (lost.length) lines.push(`outputs: ${lost.length} event(s) could not be delivered after ${MAX_ATTEMPTS} tries; the last one: ${lost[lost.length - 1]?.target} (${lost[lost.length - 1]?.error})`);
+  if (lost.length) details.push(`outputs: ${lost.length} event(s) could not be delivered after ${MAX_ATTEMPTS} tries; the last one: ${lost[lost.length - 1]?.target} (${lost[lost.length - 1]?.error})`);
   const queued = readOutbox(paths).length;
-  if (queued) lines.push(`outputs: ${queued} event(s) waiting for delivery`);
-  return lines.join('\n');
+  if (queued) details.push(`outputs: ${queued} event(s) waiting for delivery`);
+  return {
+    rows,
+    empty: rows.length ? null : opts.all ? 'no sessions yet' : 'no open sessions (--all shows closed ones)',
+    slots: { used, max },
+    followers: { live: followers.live, starting: followers.starting, total: followers.total },
+    details,
+  };
+}
+
+/** The list as the text a person reads; `look` colors it on a terminal. */
+export function list(paths: Paths, opts: { all: boolean; now: number }, look: Look = PLAIN): string {
+  return renderList(listModel(paths, opts), look);
 }
 
 export function show(paths: Paths, ref: string): string {

@@ -13,6 +13,14 @@
   The open sessions question is always asked alone, once the other steps are settled, instead of in the same call as another question.
 - Declaring accounts and adopting shared profiles are one question each, single-select: one account is "Declare it" or "Don't declare it"; several are "Declare all", "Declare none" or "Choose one by one", which asks about each in turn, one question at a time (the same for profiles, with no answer recommended). Before, they were multiSelect questions, up to four in one call.
 - `/kharos:doctor` asks its update and delete questions, and `/kharos:run` its preflight question, one at a time, each answer with what it does.
+- `/kharos:list` has a new layout that fits a terminal of 100 columns: the columns are as wide as their widest value, a long title goes on under its own column, and a `▎` bar marks the sessions waiting on you.
+  The question a waiting session asks shows on a line of its own under it, cut to that line and stripped of control characters and escape codes, as text from the session; `/kharos:result <id>` shows it whole.
+  The rest are under `working (N)` instead of `others:`, and sessions that ended under `ended (N)`.
+  The slots and the followers are one line, such as `slots 2 of 10 in use · followers 3 of 3 live`; under it come only what is wrong or waiting (a follower that stopped, the queue, sessions over the cap, events not delivered), and the heartbeat of each healthy follower is no longer listed.
+- The checklist of `/kharos:setup` and the checks of `/kharos:doctor` keep their states in one column and wrap each text under its own start, whole; the `▎` bar marks the setup step that waits on you and a doctor check that stops a launch.
+- `kharos list`, `kharos setup` and `kharos doctor` color their text when it goes to a terminal (the bar and the waiting group in yellow, states in green or red, links and the footer dimmed), and never when `NO_COLOR` is set or the text goes to a pipe, a file or Claude Code.
+- `kharos list --json` and `kharos setup ... --json` print the list and the checklist as data.
+- The skills of `/kharos:list`, `/kharos:setup` and `/kharos:doctor` ask the model to show these outputs in a code block, exactly as printed, never re-wrapped.
 
 ## 0.6.0
 

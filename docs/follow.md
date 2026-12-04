@@ -87,7 +87,7 @@ The key is the open notice and when it opened, or `end:<state>` at the end, so t
 - A wait that returns for the next follower to go on (a report your session starts the follower again for, or the next turn of a follower process) hands the lease over: for two minutes the session still counts as followed, so nothing starts a second follower while the next one starts.
   `kharos followers` does the same for each agent it asks your session to start.
   A follower process is started under the lease's lock, and gets the lease before it runs, so two callers never start two.
-- `/kharos:list` shows each follower with its heartbeat, and `/kharos:list` and `/kharos:doctor` flag a follower of an open session whose heartbeat is older than 3 minutes: stuck, when its process still runs (stop it, and another starts), or stopped, when it ended without handing over.
+- `/kharos:list` counts the followers that read their session (`followers 3 of 3 live`), and `/kharos:list` and `/kharos:doctor` flag a follower of an open session whose heartbeat is older than 3 minutes: stuck, when its process still runs (stop it, and another starts), or stopped, when it ended without handing over.
 - `kharos health`, `/kharos:list` and the message at the start of a Claude Code session count a live follower as following its session.
   `kharos health` exits with 1 when an open session has no live follower, for launchd, cron or any other check.
 

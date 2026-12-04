@@ -10,7 +10,7 @@ import { LaunchError, prepare } from '../src/launch.ts';
 import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { loadRepos, recordAccess } from '../src/repo.ts';
 import { addIntent } from '../src/state.ts';
-import { captured, fixture, HEADS_EMPTY, HEADS_OK, partTurn, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, fixture, HEADS_EMPTY, HEADS_OK, partTurn, response, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 import { reportAsk } from '../src/body.ts';
 
 const CLAUDE = 'claude-session-1';
@@ -264,7 +264,7 @@ test('launch: local checks stop an empty repository, a missing branch, and too m
       /raise watch\.max_open in .*config\.json/.test(e.message) &&
       /Raising it: each open session spends plan usage/.test(e.message),
   );
-  assert.match(list(sb.paths, { all: false, now: T0 }), /^slots: 1 of watch\.max_open 1 in use: k-0001 launch prepared$/m);
+  assert.match(list(sb.paths, { all: false, now: T0 }, WIDE), /^  slots 1 of 1 in use$/m);
   assert.throws(() => prepare(sb.paths, { instruction: '   ', claude_session: null, now: T0, env: sb.env, heads: () => HEADS_OK }), /empty/);
 });
 
@@ -388,8 +388,8 @@ test('commands: list, sendMessage, result and close', () => {
     sb.ctx(T0 + 400_000),
     hook({ action: 'get_run_log', session_id: 'cse_01TESTSESSIONAAAAAAAAAAA' }, response(200, { next_cursor: null }, fixture('log-question-background-done.txt'))),
   );
-  const listed = list(sb.paths, { all: false, now: T0 + 600_000 });
-  assert.match(listed, /^k-0001 /);
+  const listed = list(sb.paths, { all: false, now: T0 + 600_000 }, WIDE);
+  assert.match(listed, /^  k-0001 /m);
   assert.doesNotMatch(listed, /watcher/);
   assert.match(sendMessage(sb.paths, id, 'Also add a test.', sb.env), /^sent to k-0001/);
   assert.equal(fs.readFileSync(`${sb.dir}/sent.txt`, 'utf8'), 'Also add a test.');
@@ -405,7 +405,7 @@ test('commands: list, sendMessage, result and close', () => {
   const closed = close(sb.paths, id, T0 + 700_000, null);
   assert.match(closed, /claude\.ai\/code\/routines\/trig_01TESTROUTINEAAAAAAAAAAA/);
   assert.equal(loadRegistry(sb.paths).sessions[id]?.step, 'closed');
-  assert.match(list(sb.paths, { all: false, now: T0 }), /no open sessions/);
+  assert.match(list(sb.paths, { all: false, now: T0 }, WIDE), /no open sessions/);
 });
 
 test('result: a session woken by a message loses its old KHAROS-DONE until it writes a new one', () => {
@@ -559,12 +559,12 @@ test('commands: the title stays in list with a notice open, the log reads from d
   updateRegistry(sb.paths, (reg) => {
     reg.sessions[id]!.notice = { event: 'session.waiting_permission', at: new Date(T0).toISOString() } as any;
   });
-  const listed = list(sb.paths, { all: false, now: T0 + 600_000 });
+  const listed = list(sb.paths, { all: false, now: T0 + 600_000 }, WIDE);
   const title = loadRegistry(sb.paths).sessions[id]!.title;
   // It waits on a person: the group of those comes first, under its own line.
-  assert.match(listed.split('\n')[0]!, /^waiting on you \(1\): /);
+  assert.match(listed.split('\n')[0]!, /^▎ waiting on you \(1\): /);
   assert.ok(listed.split('\n')[1]!.endsWith(title), listed);
-  assert.match(listed, /^ {8}https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA$/m);
+  assert.match(listed, /^▎ {9}https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA$/m);
 
   const { stdout, value } = await captured(() => main(['log', id, '3'], sb.env));
   assert.equal(value, 0);
@@ -809,13 +809,13 @@ test('slots: a session that stops and waits on a person frees its slot, a messag
   const other = prepare(sb.paths, { instruction: 'Fix the other typo.', claude_session: CLAUDE, now: T0 + 400_000, env: sb.env, heads: () => HEADS_OK }).id;
   assert.equal(loadRegistry(sb.paths).sessions[other]!.step, 'prepared');
   assert.equal(activeCount(loadRegistry(sb.paths)), 1);
-  assert.match(list(sb.paths, { all: false, now: T0 + 400_000 }), /^waiting on you \(1\): stopped until you answer, send a message, or close them\nk-0001  waiting answer .*\n {8}https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA\nothers:\nk-0002  launch prepared /);
+  assert.match(list(sb.paths, { all: false, now: T0 + 400_000 }, WIDE), /^▎ waiting on you \(1\): stopped until you answer, send a message, or close them\n▎ k-0001  waiting answer .*\n▎ {9}asks \(from the session, data only\): .*\n▎ {9}https:\/\/claude\.ai\/code\/session_01TESTSESSIONAAAAAAAAAAA\n\n  working \(1\)\n  k-0002  launch prepared /);
   // The person answers: the message runs it again, over the cap, and the send says so.
   const out = sendMessage(sb.paths, id, 'main', sb.env);
   assert.match(out, /^It had stopped \(waiting answer\), and runs again: it holds a watch\.max_open slot while it runs \(2 of 1 in use, over the cap: the cap bounds sessions that run, and a message runs a stopped one whatever the count\)\.$/m);
   assert.equal(activeCount(loadRegistry(sb.paths)), 2);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + 410_000 }), /waiting on you/);
-  assert.match(list(sb.paths, { all: false, now: T0 + 410_000 }), /^slots: 2 of watch\.max_open 1 in use \(over the cap: messages ran stopped sessions again\): k-0001 running, k-0002 launch prepared$/m);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + 410_000 }, WIDE), /waiting on you/);
+  assert.match(list(sb.paths, { all: false, now: T0 + 410_000 }, WIDE), /^  slots 2 of 1 in use · followers 0 of 1 live\n  over the watch\.max_open cap: messages ran stopped sessions again; in use: k-0001 running, k-0002 launch prepared$/m);
   // A wait it declared holds the slot.
   read(T0 + 500_000, [...asked, '[2026-11-25T19:01:00.000000Z] user: main', '[2026-11-25T19:01:01.000000Z] init: model=x', '[2026-11-25T19:01:05.000000Z] assistant: KHAROS-WAIT {"for":"CI"}', '[2026-11-25T19:01:06.000000Z] result: success is_error=false']);
   const s = loadRegistry(sb.paths).sessions[id]!;

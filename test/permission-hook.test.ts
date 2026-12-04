@@ -24,7 +24,7 @@ import { parseManagedPolicy, planMirror, type ManagedPolicy } from '../src/manag
 import { HOOK_COMMAND, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hookSnapshot, planHook, shippedScript, type HookChange, type HookFiles, type HookPlan } from '../src/permission-hook.ts';
 import { parseLog } from '../src/logparse.ts';
 import { loadRegistry, type Session } from '../src/registry.ts';
-import { captured, fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, fixture, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const RULES: HookRules = { allow: ['psql -h 127.0.0.1 -p 5470 -U dev -d * -Atc *', 'pg_isready -h 127.0.0.1'], mirror: [] };
 const SID_REAL = 'cse_01TESTSESSIONBBBBBBBBBBB';
@@ -369,7 +369,7 @@ test('doctor: reads the managed-policy copy, warns about the ask rules that stop
   const ask = off.find((c) => c.name === 'demo: managed ask rules');
   assert.equal(ask?.level, 'warn');
   assert.match(ask?.detail ?? '', /5 organization ask rule\(s\) prompt in every cloud session, which has no bypass mode/);
-  assert.match(formatChecks(off), /Or `\/kharos:permissions` answers them at each launch, on a side branch/);
+  assert.match(formatChecks(off, { look: WIDE }), /Or `\/kharos:permissions` answers them at each launch, on a side branch/);
   assert.equal(off.find((c) => c.name === 'permission hook'), undefined, 'no hook warning while it is off');
 
   const settings = JSON.stringify({ permissions: { allow: ['Bash(npm test)'] }, hooks: { PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: HOOK_COMMAND }] }] } });

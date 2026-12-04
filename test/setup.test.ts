@@ -13,7 +13,7 @@ import { result as showResult } from '../src/commands.ts';
 import { saveEnvironments } from '../src/state.ts';
 import { applyUnblockAll, describeUnblockAll, preview, readUnblockAll } from '../src/unblock-all.ts';
 import { formatSetup, parseScheduleView, readGitHub, runSetup, type Next, type SetupInput, type SetupResult } from '../src/setup.ts';
-import { assertListFits, HEADS_EMPTY, HEADS_OK, listOf, listsOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { assertListFits, HEADS_EMPTY, HEADS_OK, listOf, listsOf, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 import { listRows } from '../src/question.ts';
 
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -374,7 +374,7 @@ test('setup: asks once which shared profiles are this account\'s, before anythin
   assert.equal(listsOf(formatSetup(r)).length, 1);
   assert.equal(r.steps[0]?.state, 'choose');
   assert.equal(fs.existsSync(paths.config), false);
-  const doc = formatChecks(runDoctor(paths, { now: T0, env, shared }, deps()));
+  const doc = formatChecks(runDoctor(paths, { now: T0, env, shared }, deps()), { look: WIDE });
   assert.match(doc, /warn {2}account files: .*1 profile\(s\) whose account kharos cannot tell \(old\)/);
 
   const again = runSetup(paths, { ...input(sb), env, shared, permissions: 'as-is', environment: 'demo', adopt: ['old'] }, deps());
@@ -409,21 +409,21 @@ test('doctor: on a new account, only what the person can act on is a warning', (
   saveEnvironments(sb.paths, [], T0); // no routine uses an environment yet
   const settings = () => ({ status: 'found' as const, text: JSON.stringify({ permissions: { allow: ['Bash(*)', 'Bash(npm test)'] } }) });
   const checks = runDoctor(sb.paths, { now: T0, env: sb.env }, deps({ settings, repoRole: () => 'write' }));
-  const text = formatChecks(checks);
+  const text = formatChecks(checks, { look: WIDE });
   assert.doesNotMatch(text, /warn/, text);
   assert.doesNotMatch(text, /not used by any of your routines/);
   assert.match(text, /Claude's GitHub access is not confirmed yet for demo/);
-  const verbose = formatChecks(checks, { verbose: true });
+  const verbose = formatChecks(checks, { verbose: true, look: WIDE });
   assert.match(verbose, /info  demo: permissions: .*broad allow rule.*which its maintainers decide/);
   assert.match(verbose, /info  demo: environment: .*expected on a new account/);
   assert.match(verbose, /info  commits: .*Claude <noreply@anthropic\.com>/);
   assert.match(verbose, /info  limits: /);
 
   // The person who can change the repository is told, as an action.
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps({ settings }))), /warn {2}demo: permissions: .*broad allow rule/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps({ settings })), { look: WIDE }), /warn {2}demo: permissions: .*broad allow rule/);
   // So is a profile on an account that has routines, none of them on that environment.
   saveEnvironments(sb.paths, [{ id: 'env_other', routines: 1, last_used: null }], T0);
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps())), /warn {2}demo: environment: .*\n {6}Run \/kharos:setup to pick the environment by name/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps()), { look: WIDE }), /warn {2}demo: environment: .*\n {8}Run \/kharos:setup to pick the environment by name/);
 });
 
 test('doctor: a profile of another account is not checked as this one\'s, and fails when named', () => {
@@ -535,7 +535,7 @@ test('setup: unblock all is one option with one confirmation; it frees all three
   assert.equal(cfg.profiles.demo?.permissions, 'unblock-all');
   assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, 'utf8')), { model: 'opus', permissions: { defaultMode: 'auto', allow: ['Read'] } }, 'only defaultMode changes');
   assert.equal(ask().next.kind, 'ready', 'asked once');
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env }, deps({ managedPolicy: () => policy }))), /warn  unblock all: on: all three parts/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env }, deps({ managedPolicy: () => policy })), { look: WIDE }), /warn  unblock all: on: all three parts/);
 
   // Its own undo takes every part back, to what the account and the configuration had.
   const off = preview(sb.paths, env, 'off', policy);
@@ -543,7 +543,7 @@ test('setup: unblock all is one option with one confirmation; it frees all three
   assert.equal(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).permissions.defaultMode, 'acceptEdits');
   const back = loadConfig(sb.paths).config;
   assert.deepEqual([back.permission_hook, back.preflight_auto, back.permission_unblock], [false, false, false]);
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env }, deps({ managedPolicy: () => policy }))), /ok {4}unblock all: off: none of the three parts is on; `\/kharos:permissions` frees/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env }, deps({ managedPolicy: () => policy })), { look: WIDE }), /ok {4}unblock all: off: none of the three parts is on; `\/kharos:permissions` frees/);
 
   // auto-unblock, the older name, is unblock-all: the same confirmation and token, and a stored profile reads as it.
   const alias = sandbox();
@@ -854,7 +854,7 @@ test('setup: the label answers nothing, and the mode picked without its token as
   const picked = questionOf(a.ask({ permissions: 'unblock-all' }));
   assert.deepEqual(picked.next.offer, [], 'the mode is chosen; only its confirmation is open');
   assert.deepEqual(picked.list.options, list.options, 'the same options: keeping the prompts runs as-is');
-  assert.match(formatSetup(a.ask({ permissions: 'unblock-all' })), /Pick whether to turn on all of unblock all, with one confirmation; it is asked once\./);
+  assert.match(formatSetup(a.ask({ permissions: 'unblock-all' }), WIDE), /Pick whether to turn on all of unblock all, with one confirmation; it is asked once\./);
   assert.equal(fs.readFileSync(a.settingsFile, 'utf8'), before, 'nothing turned on without the token');
   assert.equal(a.ask({ permissions: 'as-is' }).next.kind, 'ready');
   assert.equal(loadConfig(a.sb.paths).config.profiles.demo?.permissions, 'as-is');
