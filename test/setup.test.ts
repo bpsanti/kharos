@@ -12,9 +12,9 @@ import { updateRegistry } from '../src/registry.ts';
 import { result as showResult } from '../src/commands.ts';
 import { saveEnvironments } from '../src/state.ts';
 import { applyUnblockAll, describeUnblockAll, preview, readUnblockAll } from '../src/unblock-all.ts';
-import { formatSetup, parseScheduleView, readGitHub, runSetup, type SetupInput } from '../src/setup.ts';
-import { assertListFits, HEADS_EMPTY, HEADS_OK, listOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
-import { listRows } from '../src/preview.ts';
+import { formatSetup, parseScheduleView, readGitHub, runSetup, type Next, type SetupInput, type SetupResult } from '../src/setup.ts';
+import { assertListFits, HEADS_EMPTY, HEADS_OK, listOf, listsOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { listRows } from '../src/question.ts';
 
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -88,8 +88,24 @@ test('setup: one list up front, then each step in order, and the profile only on
   r = runSetup(sb.paths, input(sb), deps());
   assert.equal(r.steps[1]?.state, 'ok');
   assert.equal(r.next.kind, 'ask-environment');
-  if (r.next.kind === 'ask-environment') assert.deepEqual(r.next.options, [{ name: 'demo', recommended: true }, { name: 'Default', recommended: false }]);
-  assert.doesNotMatch(formatSetup(r).split('Environments, best fit first')[1] ?? '', /env_/, 'the person never sees an id');
+  if (r.next.kind === 'ask-environment') {
+    assert.deepEqual(r.next.options, [
+      { name: 'demo', recommended: true, why: "Its name is the repository's name." },
+      { name: 'Default', recommended: false, why: "Claude's default cloud environment." },
+    ]);
+  }
+  const env = assertListFits(formatSetup(r));
+  assert.equal(env.header, 'Environment');
+  assert.equal(env.question, 'Which cloud environment should launches of example/demo use?');
+  assert.deepEqual(
+    env.options.map((o) => [o.label, o.recommended, o.runs, o.description]),
+    [
+      ['demo', true, 'step 3 with --environment "demo"', "Its name is the repository's name. Profile demo launches in it; setup then checks what it has."],
+      ['Default', false, 'step 3 with --environment "Default"', "Claude's default cloud environment. Profile demo launches in it; setup then checks what it has."],
+      ['A new environment', false, 'step 3 with --environment new', 'Create one for example/demo on claude.ai/code: setup says what to paste, then lists your environments again.'],
+    ],
+  );
+  assert.doesNotMatch(formatSetup(r).slice(formatSetup(r).indexOf('Ask one AskUserQuestion')), /env_/, 'the person never sees an id');
 
   // Then the permission mode, asked once: leave the rules as they are, or unblock all.
   r = runSetup(sb.paths, input(sb, { environment: 'Demo' }), deps());
@@ -344,8 +360,18 @@ test('setup: asks once which shared profiles are this account\'s, before anythin
   fs.writeFileSync(shared!.config, JSON.stringify({ version: 1, profiles: { old: { repo: 'example/old', environment: 'env_01OLD' } } }));
   const r = runSetup(paths, { ...input(sb), env, shared, permissions: 'as-is', environment: 'demo' }, deps());
   assert.deepEqual(r.next, { kind: 'ask-adopt', profiles: ['old'] });
-  assert.match(formatSetup(r), /Which ones you made on this account is yours to say: no answer is the recommended one\./);
-  assert.doesNotMatch(formatSetup(r), /\(recommended\)\n|old \(recommended\)/, 'no profile is recommended: only the person knows');
+  // One profile: one question, and no answer recommended, since only the person knows.
+  const q = assertListFits(formatSetup(r));
+  assert.equal(q.header, 'Profiles');
+  assert.equal(q.question, 'Did you make the profile old on this Claude account? The files every account of this machine shared hold it, and kharos cannot tell whose it is.');
+  assert.deepEqual(
+    q.options.map((o) => [o.label, o.recommended, o.runs]),
+    [
+      ['Yes, it is mine', false, 'step 3 with --adopt old'],
+      ['No', false, 'step 3 with --adopt none'],
+    ],
+  );
+  assert.equal(listsOf(formatSetup(r)).length, 1);
   assert.equal(r.steps[0]?.state, 'choose');
   assert.equal(fs.existsSync(paths.config), false);
   const doc = formatChecks(runDoctor(paths, { now: T0, env, shared }, deps()));
@@ -354,6 +380,27 @@ test('setup: asks once which shared profiles are this account\'s, before anythin
   const again = runSetup(paths, { ...input(sb), env, shared, permissions: 'as-is', environment: 'demo', adopt: ['old'] }, deps());
   assert.equal(again.next.kind, 'ready');
   assert.deepEqual(Object.keys(loadConfig(paths).config.profiles).sort(), ['demo', 'old']);
+});
+
+test('setup: several shared profiles of unknown account are one question, all, none or one by one, each then a question of its own', () => {
+  const text = formatSetup({ repo: 'example/demo', profile: 'demo', steps: [], next: { kind: 'ask-adopt', profiles: ['old', 'older', 'oldest'] }, maxOpen: null });
+  assertListFits(text);
+  const [all, ...each] = listsOf(text);
+  assert.equal(all?.question, 'Did you make these 3 profiles on this Claude account: old, older, oldest? The files every account of this machine shared hold them, and kharos cannot tell whose they are.');
+  assert.deepEqual(
+    all?.options.map((o) => [o.label, o.recommended, o.runs]),
+    [
+      ['All of them', false, 'step 3 with --adopt old,older,oldest'],
+      ['None of them', false, 'step 3 with --adopt none'],
+      ['Choose one by one', false, 'the questions below, one per profile'],
+    ],
+  );
+  assert.match(text, /^Only on "Choose one by one": ask the 3 questions below in turn, one call each and never two in one call; then run step 3 again with --adopt and the profiles they said yes to, comma-separated, or --adopt none\.$/m);
+  assert.deepEqual(each.map((q) => [q.question.split('?')[0], q.options.map((o) => o.runs)]), [
+    ['Did you make the profile old on this Claude account', ['nothing yet: old goes in --adopt below', 'nothing: it is left out']],
+    ['Did you make the profile older on this Claude account', ['nothing yet: older goes in --adopt below', 'nothing: it is left out']],
+    ['Did you make the profile oldest on this Claude account', ['nothing yet: oldest goes in --adopt below', 'nothing: it is left out']],
+  ]);
 });
 
 test('doctor: on a new account, only what the person can act on is a warning', () => {
@@ -523,30 +570,39 @@ test('setup: unblock all is one option with one confirmation; it frees all three
   assert.doesNotMatch(noAutoFirst, /starts in auto mode/, 'it never says what it does not do');
 });
 
-test('setup: asks once per account how many sessions may be open at once, with the next question asked anyway', () => {
+test('setup: asks once per account how many sessions may be open at once, alone in its call, once nothing else is left to ask', () => {
   const sb = sandbox();
   const unasked = (over: Partial<SetupInput>): SetupInput => {
     const i = input(sb, over);
     delete i.maxOpen;
     return i;
   };
-  // The question rides along with another question of setup, in the same AskUserQuestion call.
+  // Never in the call of another question (a second question brings tabs and a Submit step): each question is alone.
   let r = runSetup(sb.paths, unasked({}), deps());
   assert.equal(r.next.kind, 'ask-environment');
   assert.deepEqual(r.maxOpen, { options: [10, 5, 20], open: 0 });
-  assert.match(formatSetup(r), /^Ask too: open sessions: how many cloud sessions may be open at once on this account \(watch\.max_open, asked once\)\? Offer 10 \(recommended\), 5, 20;/m);
-  assert.match(formatSetup(r), /the service publishes no limit on concurrent cloud sessions/);
-  // Never with the permission question, which stays alone in its call (a second question brings tabs and a Submit step): it comes next.
+  assert.equal(listsOf(formatSetup(r)).length, 1);
+  assert.doesNotMatch(formatSetup(r), /open at once|Ask too/);
   r = runSetup(sb.paths, unasked({ environment: 'demo' }), deps());
   assert.equal(r.next.kind, 'ask-permissions');
-  assert.deepEqual(r.maxOpen, { options: [10, 5, 20], open: 0 });
-  assert.doesNotMatch(formatSetup(r), /Ask too: open sessions/);
+  assert.doesNotMatch(formatSetup(r), /open at once on this account\?|Ask too/);
 
   // Everything else settled: it is the last question, and nothing is written before the answer.
   r = runSetup(sb.paths, unasked({ environment: 'demo', permissions: 'as-is' }), deps());
   assert.equal(r.next.kind, 'ask-max-open');
   assert.equal(r.steps[6]?.state, 'choose');
-  assert.match(formatSetup(r), /^How many cloud sessions may be open at once/m);
+  const q = assertListFits(formatSetup(r));
+  assert.equal(q.header, 'Sessions');
+  assert.equal(q.question, 'How many cloud sessions may be open at once on this account? Open now: 0. Each open session spends plan usage like any other (ten at once spend ten times). Another number: type it in Other.');
+  assert.deepEqual(
+    q.options.map((o) => [o.label, o.recommended, o.runs]),
+    [
+      ['10', true, 'step 3 with --max-open 10'],
+      ['5', false, 'step 3 with --max-open 5'],
+      ['20', false, 'step 3 with --max-open 20'],
+    ],
+  );
+  assert.equal(q.options[0]?.description, "Up to 10 cloud sessions open at once on this account; a launch past 10 is refused, or with --queue in auto mode waits in kharos's queue until one closes.");
   assert.match(formatSetup(r), /next: ask-max-open$/);
   assert.equal(loadConfig(sb.paths).exists, false);
 
@@ -847,8 +903,16 @@ test('setup: the initial commit question puts yes first, as the recommended answ
   const r = runSetup(sb.paths, input(sb, { view: one, permissions: 'as-is' }), deps({ heads: () => HEADS_EMPTY }));
   assert.equal(r.next.kind, 'ask-initial-commit');
   const text = formatSetup(r);
-  assert.match(text, /Create an initial commit with a README\.md in example\/demo\? .*Offer Yes \(recommended\) first, then No\./);
-  assert.match(text, /Only an explicit yes writes it: yes runs kharos repo-init example\/demo; no stops setup here\./);
+  const q = assertListFits(text);
+  assert.equal(q.header, 'First commit');
+  assert.equal(q.question, 'Create an initial commit with a README.md in example/demo? A cloud session cannot start from an empty repository.');
+  assert.deepEqual(
+    q.options.map((o) => [o.label, o.recommended, o.runs, o.description]),
+    [
+      ['Create it', true, 'kharos repo-init example/demo, then step 3 again', 'Commits one README.md to example/demo through your gh; nothing else in the repository changes.'],
+      ['Stop here', false, 'nothing: setup stops here', 'Nothing is written to example/demo, and setup stops: no launch can start until it has a commit.'],
+    ],
+  );
   assert.match(text, /next: ask-initial-commit$/);
   assert.equal(loadConfig(sb.paths).exists, false);
 });
@@ -891,4 +955,42 @@ test('setup: every permission question fits a terminal of 100 by 30 as one list,
     }
   }
   assert.ok(asked > 20 && most <= 30, `${asked} questions, the tallest ${most} rows`);
+});
+
+test('setup: every question it asks is one list that fits 100 by 30, with long names and long lists, in every case', () => {
+  const repo = 'acme-corp-with-a-long-name/payments-service-with-a-long-name';
+  const profile = 'payments-service-with-a-long-name';
+  const at = (next: Next, maxOpen: SetupResult['maxOpen'] = null) => formatSetup({ repo, profile, steps: [], next, maxOpen });
+  const envs = Array.from({ length: 7 }, (_, i) => ({ name: `payments-service-environment-number-${i}`, recommended: i === 0, why: 'One of your cloud environments.' }));
+  const hosts = Array.from({ length: 30 }, (_, i) => `registry-${i}.packages.example-mirror.com`);
+  const manual = [`allowed domains ${hosts.join(', ')}`, `the values of ${Array.from({ length: 30 }, (_, i) => `PAYMENTS_SERVICE_VARIABLE_${i}`).join(', ')}`];
+  const offer = { question: `${repo}@release/2026-12-hotfix-ledger-and-reports has no .kharos/environment.json. Draft its environment now, and keep it on this machine?`, draft: 'kharos copies the branch into a folder of its own.', keep: 'No keeps the setup as it is.' };
+  const cases: Array<[string, Next, SetupResult['maxOpen']?]> = [
+    ['initial commit', { kind: 'ask-initial-commit' }],
+    ['one environment of many', { kind: 'ask-environment', options: envs, problem: `no environment named "${'x'.repeat(100)}"` }],
+    ['env draft', { kind: 'ask-env-draft', offer, command: `kharos env-draft prepare --repo ${repo} --revision release/2026-12-hotfix-ledger-and-reports --expect 0123456789ab`, session: 'your GitHub login cannot push to it, so kharos cannot make the side branch of a launch, so sessions would not run its setup script by themselves' }],
+    ['ready, in-session offered, long lists', { kind: 'ask-environment-ready', environment: 'payments-service-environment-number-0', script: 'tools/cloud/environment/bootstrap-the-payments-service.sh', changed: true, manual, session: { unavailable: null } }],
+    ['ready, in-session refused', { kind: 'ask-environment-ready', environment: 'payments-service-environment-number-0', script: 'tools/cloud/environment/bootstrap-the-payments-service.sh', changed: false, manual: ['network access Full'], session: { unavailable: "the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook" } }],
+    ['ready, manual only', { kind: 'ask-environment-ready', environment: 'payments-service-environment-number-0', script: null, changed: false, manual, session: null }],
+    ['adopt one', { kind: 'ask-adopt', profiles: [profile] }],
+    ['adopt many', { kind: 'ask-adopt', profiles: Array.from({ length: 12 }, (_, i) => `${profile}-${i}`) }],
+    ['max open', { kind: 'ask-max-open' }, { options: [10, 5, 20], open: 12 }],
+  ];
+  for (const [name, next, maxOpen] of cases) {
+    const text = at(next, maxOpen ?? null);
+    assert.ok(listsOf(text).length > 0, name);
+    assertListFits(text);
+  }
+  // Seven environments: the three that fit best, each with why, then a new one, and the rest named in the question.
+  const many = listOf(at(cases[1]?.[1] as Next));
+  assert.deepEqual(many.options.map((o) => o.label), ['payments-service-environment-number-0', 'payments-service-environment-number-1', 'payments-service-environment-number-2', 'A new environment']);
+  assert.match(many.question, / Another of yours \("payments-service-environment-number-3", .*\): type its name in Other\.$/);
+  // A list of what to set too long for the screen is shown whole behind "See what it needs first".
+  const long = listOf(at(cases[3]?.[1] as Next));
+  assert.deepEqual(long.options.map((o) => o.label), ['In-session setup', 'Yes', 'No', 'See what it needs first']);
+  assert.match(long.question, /, and have what the details list, or should each session run the script instead\?/);
+  assert.match(long.details ?? '', /^What "payments-service-environment-number-0" needs:\n- it runs tools\/cloud\/environment\/bootstrap-the-payments-service\.sh as it is now\n- allowed domains registry-0/);
+  assert.equal(long.options[3]?.runs, DETAILS_RUNS);
+  // A short one stays in the descriptions, with no details.
+  assert.equal(listOf(at(cases[4]?.[1] as Next)).details, null);
 });

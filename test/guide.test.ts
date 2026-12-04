@@ -68,16 +68,8 @@ test('setup: it stays a command only the person types, and its steps ask the per
   assert.equal(frontmatter(setup)['disable-model-invocation'], 'true', 'only the explicit-request path opens, as for run');
   assert.equal(frontmatter(read('skills/run/SKILL.md'))['disable-model-invocation'], 'true');
   assert.match(setup, /When an agent follows these steps because the person asked in plain words to set kharos up, everything below holds unchanged: each question is asked to the person, and only their pick answers it\./);
-  // The questions that change something are asked with AskUserQuestion, the recommended answer first, in the steps the guide routes to.
-  for (const [next, recommended] of [
-    ['ask-initial-commit', /with Yes \(recommended\) first/],
-    ['ask-accounts', /Each account the output lists as `new account`, in that order, is labeled \(recommended\)/],
-  ] as const) {
-    const at = setup.indexOf(`\`next: ${next}\``);
-    assert.ok(at >= 0, `setup has the step ${next}`);
-    const step = setup.slice(at, setup.indexOf('\n   - `next:', at + 1) > 0 ? setup.indexOf('\n   - `next:', at + 1) : undefined);
-    assert.match(step, /AskUserQuestion/, `${next} is asked to the person`);
-    assert.match(step, recommended, `${next} puts the recommended answer first`);
+  for (const next of ['ask-initial-commit', 'ask-accounts', 'ask-env-draft', 'ask-environment-ready', 'ask-permissions', 'ask-max-open', 'ask-adopt', 'ask-environment']) {
+    assert.ok(setup.includes(`\`next: ${next}\``), `setup has the step ${next}`);
   }
 });
 

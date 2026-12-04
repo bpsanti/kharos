@@ -490,7 +490,7 @@ function checkLocal(
   const now = script?.from === 'repository' ? read() : null;
   if (script && now?.status === 'found' && sha256(now.text) !== script.sha256) {
     add('warn', label, `the repository's ${script.path} changed on ${p.revision} since you ${saved.env.reviewed_at ? 'last kept it' : 'saved the environment'} on ${since}, and each session runs it as it is now`, [
-      `Review it: kharos env review ${slug} --revision ${p.revision} shows it whole and asks to keep it (/kharos:doctor offers it).`,
+      `Review it: kharos env review ${slug} --revision ${p.revision} asks whether to keep it, and shows it whole on request (/kharos:doctor offers it).`,
     ]);
     return;
   }

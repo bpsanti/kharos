@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claudeBin, parseAuthStatus, type AuthStatus } from './account.ts';
 import { CommandError } from './commands.ts';
+import { cappedList, listCall, ONE_BY_ONE, oneByOneCalls } from './question.ts';
 import { accountEnv, claudeOn, declareMany, dirOf, KHAROS_HOME_REFUSAL, loadDeclared, NAME_RE, NAME_RULE, type Account, type ReadAuth } from './declared.ts';
 import { accountsFile, resolvePaths } from './paths.ts';
 
@@ -212,9 +213,48 @@ function who(auth: AuthStatus | null): string {
   return `${auth?.email ?? 'no email shown'}${org}, plan ${auth?.subscriptionType ?? 'unknown'}`;
 }
 
-/** What the question about declaring says: what declaring does and costs, and that only the person knows whether an account is theirs. */
-export const DECLARE_QUESTION =
-  'Declare which of these accounts? Declaring stores only its name and folder: kharos can then launch on it when you name it, and shows its usage; it never picks an account for you. It costs: each launch on it spends that account\'s plan usage, and kharos cannot tell whose account a folder holds, so only you know whether an account is yours to use for this work.';
+/** What declaring an account does and costs, in the option that declares it. */
+export const DECLARE_DOES =
+  "kharos can launch on it when you name it, and shows its usage; it never picks an account for you. Each launch on it spends that account's plan usage. Only its name and folder are kept.";
+
+/**
+ * The question about one new account: declare it or not. Only the person knows whether it is theirs to use, and
+ * declaring it is the easier answer, hence recommended; nothing is declared unless they pick it.
+ */
+function declareOne(e: DetectedEntry, folder: string, alone: boolean): string[] {
+  const pair = shellQuote(`${e.name}=${e.folder}`);
+  return listCall(
+    `Declare the account ${e.name}: ${who(e.auth)}, folder ${folder}? Only you know whether it is yours to use for this work. Another name or folder: type <name>=<folder> in Other.`,
+    [
+      { label: 'Declare it', recommended: true, runs: alone ? `kharos accounts detect --declare ${pair}` : `nothing yet: ${pair} goes in the one --declare run below`, description: DECLARE_DOES },
+      { label: "Don't declare it", runs: alone ? 'nothing: nothing is declared' : 'nothing: it is left out', description: 'Nothing is declared; kharos accounts add declares it later.' },
+    ],
+    null,
+    'Accounts',
+  );
+}
+
+/** The question about the new accounts: one question for one; for several, all, none, or each in turn. */
+function declareQuestion(fresh: readonly DetectedEntry[], t: (p: string) => string): string[] {
+  if (fresh.length === 1) return declareOne(fresh[0] as DetectedEntry, t((fresh[0] as DetectedEntry).folder), true);
+  const all = fresh.map((e) => shellQuote(`${e.name}=${e.folder}`)).join(' ');
+  return [
+    ...listCall(
+      `Declare these ${fresh.length} accounts found on this machine: ${cappedList(fresh.map((e) => `${e.name} (${e.auth?.email ?? 'no email shown'})`), 240)}? Only you know whether each is yours to use for this work.`,
+      [
+        { label: `Declare all ${fresh.length}`, recommended: true, runs: `kharos accounts detect --declare ${all}`, description: DECLARE_DOES.replace('kharos can launch on it', 'kharos can launch on each').replace('Each launch on it', 'Each launch on one') },
+        { label: 'Declare none', runs: 'nothing: nothing is declared', description: 'Nothing is declared; kharos accounts add declares one later.' },
+        { label: ONE_BY_ONE, runs: 'the questions below, one per account', description: 'Not an answer yet. Asks about each account in turn, where a name or folder can be changed too.' },
+      ],
+      null,
+      'Accounts',
+    ),
+    ...oneByOneCalls(
+      fresh.map((e) => declareOne(e, t(e.folder), false)),
+      'then run kharos accounts detect --declare once, with the <name>=<folder> argument of each account they said yes to (as its yes names it, or as they typed it in Other), and declare nothing when they said yes to none.',
+    ),
+  ];
+}
 
 /** What setup shows and asks: each account found, what is new, and how to declare it once the person confirmed it. */
 export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
@@ -245,9 +285,8 @@ export function formatDetection(d: Detection, env: NodeJS.ProcessEnv): string {
   }
   lines.push(
     `Nothing is declared until the person confirms. Each name is a suggestion (${NAME_RULE}); the folder can be any of the folders listed for that account. Declared in ${accountsFile(env)}, which keeps only names and folders.`,
-    `To declare what the person confirmed, one <name>=<folder> argument each, shell-quoted: kharos accounts detect --declare ${fresh.map((e) => shellQuote(`${e.name}=${e.folder}`)).join(' ')}`,
-    `The question says: ${DECLARE_QUESTION}`,
-    'Its options: each new account, in the order listed and labeled (recommended), then "None of these", last and unlabeled. The label only says that declaring it is the easier answer: nothing is preselected, and an account is declared only when the person picks it.',
+    '',
+    ...declareQuestion(fresh, t),
     'next: ask-accounts',
   );
   return lines.join('\n');

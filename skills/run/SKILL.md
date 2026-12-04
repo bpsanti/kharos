@@ -31,7 +31,10 @@ Never run `kharos rearm` in any step below, even when an answer mentions a re-ar
    KHAROS_INSTRUCTION
    ```
    Show its output to the person as it is. If it fails, show the error in one line and go on: the preflight never stops a launch.
-   If its last line says `automatic preflight off` and more than `0 rule(s) to suggest`, ask the person with AskUserQuestion: launch now as it is, or stop to free those prompts first with /kharos:permissions.
+   If its last line says `automatic preflight off` and more than `0 rule(s) to suggest`, ask one AskUserQuestion call that holds this one question alone, single-select, with no preview on any option, the question "Launch now, or free those prompts first?", and these options in this order, each with its description:
+   - "Launch now": "The session starts as it is, and may stop at those prompts until you answer them."
+   - "Stop": "Nothing is launched. Free those prompts with /kharos:permissions, then run /kharos:run again."
+   A pick of Other, a note, or a dismissed question is not an answer: ask again.
    On stop, stop here: nothing was prepared. Never change any permission yourself.
    Then run this, with the options you found and the instruction unchanged between the markers:
    ```
