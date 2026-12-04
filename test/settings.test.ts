@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import type { RemoteSettings } from '../src/permissions.ts';
 import { assess, isBroadRule, readRules, unifiedDiff } from '../src/settings.ts';
-import { HEADS_OK, sandbox, T0, writeConfig } from './helpers.ts';
+import { HEADS_OK, sandbox, T0, writeConfig, WIDE } from './helpers.ts';
 
 test('settings: the broad allow rules that auto mode drops are told from narrow ones', () => {
   for (const r of ['Bash', 'Bash(*)', 'PowerShell', 'Bash(* --version)', 'Bash(python*)', 'Bash(python3 *)', 'Bash(node scripts/*)', 'Bash(timeout *)', 'Bash(env:*)', 'Bash(npm run *)', 'Bash(pnpm run test *)', 'Bash(cargo run *)', 'Agent', 'Agent(Explore)', 'Monitor']) {
@@ -81,5 +81,5 @@ test('doctor: reports the rules of the launch branch and warns when a launch wou
   assert.match(narrow?.detail ?? '', /^example\/demo@main: 2 allow, 0 ask, 1 deny$/);
   assert.equal(check({ status: 'unreadable', error: 'gh is not installed' })?.level, 'info');
   assert.equal(check({ status: 'found', text: '{' })?.level, 'warn');
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps({ status: 'absent' }))), /warn {2}demo: permissions: /);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps({ status: 'absent' })), { look: WIDE }), /warn {2}demo: permissions: /);
 });

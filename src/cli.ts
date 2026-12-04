@@ -29,7 +29,7 @@ import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from 
 import { ghForge, pullRequestRestReader, realGh } from './forge.ts';
 import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
 import { accountPolicy, readAccountPolicy } from './org-confirmations.ts';
-import { formatSetup, parseScheduleView, runSetup, SetupError } from './setup.ts';
+import { formatSetup, parseScheduleView, runSetup, SetupError, setupView } from './setup.ts';
 import { formatHookDecisions } from './approvals.ts';
 import { applyUnblockAll, showUnblockAll, withNoOrgSettings } from './unblock-all.ts';
 import { preflight, readRemoteFile } from './permissions.ts';
@@ -43,7 +43,9 @@ import { detachFollower, followLoop, sendAndFollow, startFollowers } from './fol
 import { accountRows, launchLines, withUsage } from './usage.ts';
 import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate, otherAccounts, relabel, removeAccount, sameLogin, type Located } from './declared.ts';
 import { declareDetected, detectAccounts, formatDetection } from './detect.ts';
-import { elsewhereNote, healthAll, listAccounts, pinAccount, showAccounts } from './account-commands.ts';
+import { elsewhereNote, healthAll, listView, pinAccount, showAccounts } from './account-commands.ts';
+import { renderListView } from './list-view.ts';
+import { lookFor } from './render.ts';
 import { fireElsewhere, fireHint, readElsewhere } from './fire.ts';
 import type { Session } from './registry.ts';
 import { acknowledge, ROLE_ENV, wait, WAIT_DEFAULTS } from './wait.ts';
@@ -68,7 +70,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   resume: NO_FLAGS,
   rearm: NO_FLAGS,
   show: NO_FLAGS,
-  list: { booleans: ['all'], values: [] },
+  list: { booleans: ['all', 'json'], values: [] },
   log: { booleans: ['full'], values: ['session'] },
   send: NO_FLAGS,
   result: NO_FLAGS,
@@ -82,7 +84,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
   setup: {
-    booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings'],
+    booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings', 'json'],
     values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt', 'session-setup', 'env-draft'],
   },
   'repo-init': NO_FLAGS,
@@ -199,7 +201,7 @@ const USAGE = `usage: kharos <command>
           [--output firstmate --status-file <home>/state/<task>.status --firstmate-home <home> [--firstmate-mode shared|dedicated]]
   accounts | accounts detect [--declare <name>=<folder>...] | accounts add <name> <folder> | accounts remove <name> | accounts pin <name> [--profile p] | accounts unpin [--profile p]   (the Claude accounts declared on this machine, with their usage; a launch goes to the one a person names or pins, never to one kharos picks)
   fire <id>   (the create and the one run of a launch prepared for another account than the one in use, through that account's own claude)
-  resume <id> | rearm <id> | show <id> | list [--all] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
+  resume <id> | rearm <id> | show <id> | list [--all] [--json] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
   send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
@@ -209,7 +211,7 @@ const USAGE = `usage: kharos <command>
   env | env show <owner/name> | env share <owner/name> [--revision r] [--expect token] | env review <owner/name> [--revision r] [--expect token] | env delete <owner/name>
         (the cloud environments /kharos:setup saved on this machine: shared with the team as a pull request, a changed repository script kept, or one deleted)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
-        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
+        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool] [--json]
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
   permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
@@ -303,7 +305,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       }
       case 'show': {
         const at = session();
-        say(at, cmd.show(at.paths, at.ref));
+        say(at, cmd.show(at.paths, at.ref, lookFor(process.stdout, env)));
         return 0;
       }
       case 'fire': {
@@ -329,10 +331,17 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         else throw new cmd.CommandError('accounts takes detect [--declare <name>=<folder>...], add <name> <folder>, remove <name>, pin <name> [--profile p] or unpin [--profile p]; alone, it shows them');
         return 0;
       }
-      case 'list':
-        out(await listAccounts(paths, env, { all: args.flags.all === true, now }));
+      case 'list': {
+        const opts = { all: args.flags.all === true, now };
+        // The same list as data, for a program that draws it: no notice, no color.
+        if (args.flags.json === true) {
+          out(JSON.stringify(await listView(paths, env, opts)));
+          return 0;
+        }
+        out(renderListView(await listView(paths, env, opts), lookFor(process.stdout, env)));
         notice();
         return 0;
+      }
       case 'log': {
         const lines = args.positional[1] ? Number(args.positional[1]) : 15;
         if (!Number.isInteger(lines) || lines <= 0 || lines > 200) throw new cmd.CommandError('lines must be between 1 and 200');
@@ -410,7 +419,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           { ...(flag(args, 'profile') !== undefined ? { profile: flag(args, 'profile') as string } : {}), noRemoteTool: args.flags['no-remote-tool'] === true, shared: sharedPaths(env), release, declared: loadDeclared(env), now, env },
           realDeps(env),
         );
-        out(formatChecks(checks, { verbose: args.flags.verbose === true }));
+        out(formatChecks(checks, { verbose: args.flags.verbose === true, look: lookFor(process.stdout, env) }));
         const changes = formatRelease(release);
         if (changes) out(`\n${changes}`);
         return checks.some((c) => c.level === 'fail') ? 1 : 0;
@@ -442,7 +451,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           },
           realDeps(env),
         );
-        out(formatSetup(r));
+        out(args.flags.json === true ? JSON.stringify(setupView(r)) : formatSetup(r, lookFor(process.stdout, env)));
         return r.next.kind === 'not-ready' ? 1 : 0;
       }
       case 'env-draft': {

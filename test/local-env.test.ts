@@ -22,7 +22,7 @@ import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { SETUP_CONFIG_PATH, SETUP_HOOK_PATH, shippedSetupHook } from '../src/setup-hook.ts';
 import { main } from '../src/cli.ts';
 import { parseScheduleView, runSetup, type SetupInput } from '../src/setup.ts';
-import { assertListFits, captured, HEADS_OK, listOf, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { assertListFits, captured, HEADS_OK, listOf, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -115,8 +115,8 @@ test('local environment: with no declaration on the branch, a launch carries the
   // The launch branch never changes: the session is told to keep that commit out of its pull request.
   assert.match(bodyOf(sb, 'k-0001').job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook with the environment declaration kharos keeps for this repository for this session`));
   assert.match(setupLine(s) ?? '', /^environment setup: the environment of example\/demo saved on this machine goes on the side branch kharos\/k-0001 \(from main\), with a hook that runs tools\/cloud\/bootstrap\.sh as the session starts, unless the environment ran that same script\. main is not changed; \/kharos:close deletes the branch\.$/);
-  assert.match(list(sb.paths, { all: false, now: T0 }), /^k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
-  assert.match(show(sb.paths, 'k-0001'), /with the environment saved on this machine \(local environment\)/);
+  assert.match(list(sb.paths, { all: false, now: T0 }, WIDE), /^  k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /with the environment saved on this machine \(local environment\)/);
   assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true, 'the launch does not change the profile');
 });
 
@@ -218,7 +218,7 @@ test('local environment: a declaration on the launch branch wins, the saved one 
   const s = launch(sb, forge, { session_setup: true });
   assert.deepEqual(s.session_setup, { status: 'applied', branch: 'kharos/k-0001', base: 'main', commit: N, script: 'tools/setup.sh', deleted_at: null });
   assert.deepEqual(Object.keys(forge.created[0]!.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }), /local environment/);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }, WIDE), /local environment/);
 
   // No answer in the profile: the saved environment turns nothing on by itself, so nothing is read or written for it.
   const sb2 = sandbox();
@@ -831,7 +831,9 @@ test('local environment: save, share, the merged declaration wins and the saved 
   assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/[^ ]+ \(from main\) runs tools\/cloud\/bootstrap\.sh as the session starts/);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }).split('\n').find((l) => l.startsWith(s.id)) ?? '', /local environment/);
+  const row = list(sb.paths, { all: false, now: T0 }, WIDE).split('\n').find((l) => new RegExp(`^(?: {2}|▎ )${s.id} `).test(l));
+  assert.ok(row, 'the session has its row in the list');
+  assert.doesNotMatch(row, /local environment/);
 });
 
 function launchOptions(sb: Sandbox, forge: Forge): Parameters<typeof prepare>[1] {

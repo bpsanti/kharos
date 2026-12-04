@@ -15,7 +15,7 @@ import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, planHook, shippedScript, type HookCh
 import { preflight } from '../src/permissions.ts';
 import { applicable, buildPreflight, commandLines, formatPreflight, selectFiles, simpleCommands, toCandidate, type HistoryPrompt, type PreflightReport } from '../src/preflight.ts';
 import { loadRegistry, logPath, updateRegistry } from '../src/registry.ts';
-import { captured, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 /** An organization policy with example rules; never a real one. */
 const POLICY_JSON = {
@@ -476,7 +476,7 @@ test('automatic preflight: the narrow rules go to a side branch kharos/<id>, the
   const content: string = body.job_config.ccr.events[0].data.message.content;
   assert.match(content, new RegExp(`This session starts on branch kharos/k-0001: main plus one commit, ${N}, that only adds the kharos permission hook`));
   assert.match(content, new RegExp(`git fetch origin main\` and then \`git rebase --onto FETCH_HEAD ${N}\`.*open the pull request against main`));
-  assert.match(show(sb.paths, 'k-0001'), /permission preflight: 1 allow rule\(s\) on the side branch kharos\/k-0001 \(from main/);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /permission preflight: 1 allow rule\(s\) on the side branch kharos\/k-0001 \(from main/);
 
   // Launch it, then close it: the side branch goes, and only once.
   postToolUse(sb.ctx(T0), hook({ action: 'create', body }, response(200, { trigger: { id: 'trig_01TESTROUTINEAAAAAAAAAAA' } })));
@@ -545,7 +545,7 @@ test('doctor: says whether automatic preflight is on, and warns when it cannot a
   const run = (extra: Record<string, unknown>) => {
     const sb = sandbox();
     writeConfig(sb, extra);
-    return formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps), { verbose: true });
+    return formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps), { verbose: true, look: WIDE });
   };
   assert.match(run({}), /info  permission preflight: automatic preflight is off \(the default\)/);
   assert.match(run({ permission_hook: true, preflight_auto: true }), /info  permission preflight: automatic preflight is on: each launch writes/);
@@ -615,5 +615,5 @@ test('unblock: the automatic mode puts it on each side branch while the confirma
     managedPolicy: () => POLICY,
     repoRole: () => 'admin',
   };
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps)), /warn  unblock all: partly on: on: the confirmation of the unblock preset, automatic unblock; missing: auto mode for the account/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps), { look: WIDE }), /warn  unblock all: partly on: on: the confirmation of the unblock preset, automatic unblock; missing: auto mode for the account/);
 });

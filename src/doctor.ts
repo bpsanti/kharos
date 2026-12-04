@@ -27,6 +27,7 @@ import { describeUnblockAll, readUnblockAll, UNBLOCK_ALL_SHOW, UNBLOCK_ALL_SKILL
 import { accessFix, loadRepos, readOwnerType, readRemoteHeads, readRepoRole, type OwnerType, type RemoteHeads, type RepoBook, type RepoRole } from './repo.ts';
 import { environmentsOf, findSetup, loadEnvironments, loadSetups, type EnvironmentBook, type EnvironmentSetup } from './state.ts';
 import { manualUpdate, npmUpdate, updateAvailable, type ReleaseView } from './release.ts';
+import { PLAIN, renderChecklist, wrap, type Look, type Style } from './render.ts';
 
 /** How a person takes back what unblock all turned on. */
 const UNBLOCK_ALL_TAKE_BACK = '`/kharos:permissions off` takes back what unblock all turned on';
@@ -689,27 +690,32 @@ export const ACCESS_UNCHECKED = 'not checked yet';
 /** The reason recorded when Claude Code itself, through /schedule, confirmed Claude's access to a repository. */
 export const CHECKED_BY_CLAUDE_CODE = 'checked by Claude Code';
 
-export function formatChecks(checks: Check[], opts: { verbose?: boolean } = {}): string {
-  const lines: string[] = [];
+const TONE: Record<Check['level'], Style> = { ok: 'ok', info: 'dim', warn: 'accent', fail: 'bad' };
+
+export function formatChecks(checks: Check[], opts: { verbose?: boolean; look?: Look } = {}): string {
   const shown = opts.verbose ? checks : checks.filter((c) => c.level !== 'info');
-  for (const c of shown) {
-    lines.push(`${c.level.padEnd(4)}  ${c.name}: ${c.detail}`);
-    if (c.fix && c.level !== 'ok') for (const f of c.fix) lines.push(`      ${f}`);
-  }
+  const look = opts.look ?? PLAIN;
+  // Each check's text wraps under its own start; a failed one, which blocks a launch, carries the bar.
+  const lines = renderChecklist(
+    shown.map((c) => ({ mark: '', state: c.level, tone: TONE[c.level], text: `${c.name}: ${c.detail}`, more: c.fix && c.level !== 'ok' ? c.fix : [], bar: c.level === 'fail' })),
+    look,
+  );
+  // The closing sentences wrap within the same width, since the output is shown as it is.
+  const say = (text: string) => lines.push(...wrap(text, look.width));
   const fails = checks.filter((c) => c.level === 'fail').length;
   const warns = checks.filter((c) => c.level === 'warn').length;
   if (fails) {
-    lines.push(`${fails} problem(s) to fix before launching.`);
+    say(`${fails} problem(s) to fix before launching.`);
     return lines.join('\n');
   }
   const unchecked = checks.filter((c) => c.name.endsWith(': claude access') && c.detail.startsWith(ACCESS_UNCHECKED)).map((c) => c.name.replace(/: claude access$/, ''));
   const ready = warns ? `Ready to launch, with ${warns} warning(s)` : 'Ready to launch';
-  lines.push(
+  say(
     unchecked.length
       ? `${ready}; Claude's GitHub access is not confirmed yet for ${unchecked.join(', ')}: the first launch checks it before any session starts, at no cost.`
       : `${ready}.`,
   );
   const hidden = checks.length - shown.length;
-  if (hidden) lines.push(`${hidden} more line(s) of information with --verbose.`);
+  if (hidden) say(`${hidden} more line(s) of information with --verbose.`);
   return lines.join('\n');
 }

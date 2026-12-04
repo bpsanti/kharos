@@ -18,7 +18,7 @@ import type { RemoteSettings } from '../src/permissions.ts';
 import { stampedScript } from '../src/setup-hook.ts';
 import { formatSetup, parseScheduleView, runSetup, SetupError, type SetupInput } from '../src/setup.ts';
 import { findSetup, loadSetups } from '../src/state.ts';
-import { assertListFits, captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox } from './helpers.ts';
+import { assertListFits, captured, frontmatter, HEADS_OK, sandbox, T0, type Sandbox, WIDE } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = '#!/bin/bash\nset -e\necho setup\n';
@@ -279,7 +279,7 @@ test('setup: the in-session setup is refused where it cannot work, with the reas
   }
   // Without a declaration the question is the one it always was.
   const sb = sandbox();
-  const plain = formatSetup(setup(sb, deps({ 'tools/cloud/bootstrap.sh': SCRIPT })));
+  const plain = formatSetup(setup(sb, deps({ 'tools/cloud/bootstrap.sh': SCRIPT })), WIDE);
   const q = assertListFits(plain);
   assert.equal(q.question, 'Does "Default" run tools/cloud/bootstrap.sh? Only you know what it has.');
   assert.deepEqual(q.options.map((o) => [o.label, o.recommended]), [['Yes', false], ['No', false]]);

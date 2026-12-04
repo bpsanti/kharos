@@ -18,7 +18,7 @@ import { resolvePaths, type Paths } from '../src/paths.ts';
 import type { RemoteHeads } from '../src/repo.ts';
 import { formatSetup, parseScheduleView, runSetup, type SetupInput } from '../src/setup.ts';
 import { main } from '../src/cli.ts';
-import { assertListFits, captured, frontmatter, HEADS_OK, listOf, sandbox, T0, type Sandbox } from './helpers.ts';
+import { assertListFits, captured, frontmatter, HEADS_OK, listOf, sandbox, T0, type Sandbox, WIDE } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -255,7 +255,7 @@ test('env draft: with a script kharos drafted, it is written whole before one qu
   process.chdir(checkout.dir);
   let saved: string;
   try {
-    const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
+    const offer = formatSetup(runSetup(sb.paths, input(sb), deps()), WIDE);
     const copied = prepare(sb.paths, { repo: 'example/demo', revision: 'main', expect: yesToken(offer), now: T0 }, cloneOf({ 'package.json': '{}\n' }, cloned));
     assert.deepEqual(cloned, ['example/demo@main'], 'the repository is named, never the origin of the folder');
     const dir = draftFolder(sb.paths, 'example/demo', 'main');
@@ -616,7 +616,7 @@ test('env draft: with a long repository, branch and draft folder, the save quest
 
 test('env draft: a long script, many hosts and many variables keep the question on one screen: the summary cuts the lists, and the details hold the files whole', () => {
   const sb = sandbox();
-  const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
+  const offer = formatSetup(runSetup(sb.paths, input(sb), deps()), WIDE);
   prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: yesToken(offer), now: T0 }, cloneOf({ 'package.json': '{}\n' }, []), readerOf());
   const hosts = Array.from({ length: 40 }, (_, i) => `registry-${i}.packages.example.com`);
   const variables = Array.from({ length: 40 }, (_, i) => ({ name: `SERVICE_${i}_API_TOKEN`, required: i % 2 === 0 }));
@@ -639,7 +639,7 @@ test('env draft: a long script, many hosts and many variables keep the question 
 
 test('env draft: show asks for the reading\'s lines when it was not given them', () => {
   const sb = sandbox();
-  const offer = formatSetup(runSetup(sb.paths, input(sb), deps()));
+  const offer = formatSetup(runSetup(sb.paths, input(sb), deps()), WIDE);
   prepareDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: yesToken(offer), now: T0 }, cloneOf({ 'package.json': '{}\n' }, []), readerOf());
   draft(sb);
   const r = show(sb.paths, { repo: 'example/demo', revision: 'main' });

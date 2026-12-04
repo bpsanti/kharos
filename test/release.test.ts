@@ -24,7 +24,7 @@ import {
   type Fetcher,
   type ReleaseView,
 } from '../src/release.ts';
-import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const API = 'http://127.0.0.1:9/repos/bpsanti/kharos';
 const CHANGELOG = ['# Changelog', '', '## Unreleased', '', '- not out yet', '', '## 0.4.0', '', '- the newest', '', '## 0.3.2', '', '- a fix', '', '## 0.3.1', '', '- already installed', ''].join('\n');
@@ -189,9 +189,9 @@ test('doctor: a newer release shows a warning, what changed and the update offer
   assert.equal(v.latest, '0.4.0');
   assert.equal(loadReleaseCache(sb.paths)?.latest, '0.4.0', 'the doctor\'s read counts as the day\'s');
   writeConfig(sb);
-  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: v }, DOCTOR_DEPS));
-  assert.match(text, /^warn  kharos: 0\.3\.1 installed; 0\.4\.0 is the latest release$/m);
-  assert.match(text, /^warn  kharos npm: the kharos command installed from npm is 0\.3\.0\n {6}Run `npm install -g kharos@0\.4\.0` to update it\.$/m);
+  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: v }, DOCTOR_DEPS), { look: WIDE });
+  assert.match(text, /^  warn  kharos: 0\.3\.1 installed; 0\.4\.0 is the latest release$/m);
+  assert.match(text, /^  warn  kharos npm: the kharos command installed from npm is 0\.3\.0\n {8}Run `npm install -g kharos@0\.4\.0` to update it\.$/m);
   const changes = formatRelease(v);
   assert.match(changes, /What changed from 0\.3\.1 to 0\.4\.0/);
   assert.match(changes, /## 0\.4\.0[\s\S]*## 0\.3\.2/);
@@ -205,11 +205,11 @@ test('doctor: the latest release installed is ok, and an unreachable GitHub is o
   const same = await readReleaseView(sb.paths, online(sb), T0, { fetcher: github(`v${installed}`), root, npmVersion: () => null });
   writeConfig(sb);
   const deps = DOCTOR_DEPS;
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: same }, deps)), new RegExp(`^ok    kharos: ${installed.replace(/\./g, '\\.')}, the latest release$`, 'm'));
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: same }, deps), { look: WIDE }), new RegExp(`^  ok    kharos: ${installed.replace(/\./g, '\\.')}, the latest release$`, 'm'));
   assert.equal(formatRelease(same), '');
   const down = await readReleaseView(sb.paths, online(sb), T0, { fetcher: unreachable, root, npmVersion: () => assert.fail('npm is asked only when a release is known') });
-  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: down }, deps), { verbose: true });
-  assert.match(text, /^info  kharos: .*the latest release could not be read \(connect ECONNREFUSED/m);
+  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: down }, deps), { verbose: true, look: WIDE });
+  assert.match(text, /^  info  kharos: .*the latest release could not be read \(connect ECONNREFUSED/m);
   assert.equal(formatRelease(down), '');
 });
 
@@ -227,8 +227,8 @@ test('npm: the kharos command from npm is told the npm command, is not asked abo
   const v = await readReleaseView(sb.paths, online(sb), T0, { fetcher: github('v0.4.0'), root: dir, npmVersion: () => assert.fail('this kharos is the npm one') });
   assert.equal(v.npm, null);
   writeConfig(sb);
-  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: v }, DOCTOR_DEPS));
-  assert.match(text, /^warn  kharos: 0\.3\.1 installed; 0\.4\.0 is the latest release\n {6}To update it, run `npm install -g kharos@0\.4\.0`\.$/m);
+  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: v }, DOCTOR_DEPS), { look: WIDE });
+  assert.match(text, /^  warn  kharos: 0\.3\.1 installed; 0\.4\.0 is the latest release\n {8}To update it, run `npm install -g kharos@0\.4\.0`\.$/m);
   assert.doesNotMatch(text, /kharos npm|reinstall|install it again|restart Claude Code/);
   assert.doesNotMatch(formatRelease(v), new RegExp(UPDATE_OFFER));
   assert.match(applyUpdate(v, '0.4.0', () => assert.fail('nothing runs')).lines[0] as string, /not installed as a Claude Code plugin; run `npm install -g kharos@0\.4\.0`$/);
@@ -251,7 +251,7 @@ test('npm: npm is asked about its kharos at most once a day while it is current,
   const after = await readReleaseView(sb.paths, online(sb), T0 + 1000, deps);
   assert.equal(after.npm, '0.4.0', 'the person ran the npm command the doctor gave');
   writeConfig(sb);
-  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: after }, DOCTOR_DEPS)), /kharos npm/);
+  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: after }, DOCTOR_DEPS), { look: WIDE }), /kharos npm/);
   assert.equal(asked, 2);
   assert.equal((await readReleaseView(sb.paths, online(sb), T0 + RELEASE_TTL_MS - 1, deps)).npm, '0.4.0');
   assert.equal(asked, 2);
@@ -320,7 +320,7 @@ test('cli: kharos doctor reads the latest release and changes nothing; --update 
     const claude = recordingClaude(sb);
     const env = { ...claude.env, KHAROS_RELEASES_API: gh.api, PATH: '' };
     const r = await captured(() => main(['doctor'], env, () => ''));
-    assert.match(r.stdout, /^warn  kharos: .* installed; 99\.0\.0 is the latest release\n {6}To update it, run `git pull` in its folder, then restart Claude Code\.$/m);
+    assert.match(r.stdout, /^  warn  kharos: .* installed; 99\.0\.0 is the latest release\n {8}To update it, run `git pull` in its folder, then restart Claude Code\.$/m);
     assert.match(r.stdout, /What changed from .* to 99\.0\.0 \(CHANGELOG\.md\):\n## 99\.0\.0\n\n- something new/);
     const u = await captured(() => main(['doctor', '--update', '99.0.0'], env, () => ''));
     assert.equal(u.value, 1);

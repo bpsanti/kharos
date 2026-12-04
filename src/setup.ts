@@ -27,6 +27,7 @@ import { clean } from './body.ts';
 import { isPermissionChoice, loadConfig, MAX_OPEN_CHOICES, maxOpenChosen, normalizeRepo, otherAccount, PERMISSION_CHOICES, permissionChoice, repoSlug, saveConfig, type Config, type PermissionChoice, type Profile } from './config.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { accountChecks, CHECKED_BY_CLAUDE_CODE, LAUNCH_APPROVAL, runDoctor, type Check, type DoctorDeps } from './doctor.ts';
+import { PLAIN, renderChecklist, type CheckRow, type Look, type Style } from './render.ts';
 import type { Paths } from './paths.ts';
 import { accessFix, loadRepos, recordAccess } from './repo.ts';
 import { writeProfile } from './commands.ts';
@@ -902,26 +903,67 @@ function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>): stri
   return out;
 }
 
-const LABEL: Record<StepState, string> = { ok: 'ok', missing: 'missing', choose: 'choose', check: 'check', note: 'note', waiting: 'waiting' };
+const TONE: Record<StepState, Style | null> = { ok: 'ok', missing: 'bad', choose: 'accent', check: 'accent', note: 'dim', waiting: 'dim' };
 
-/** The report: the whole list up front while something is left, the short summary once it is ready. */
-export function formatSetup(r: SetupResult): string {
-  if (r.next.kind === 'ready' || r.next.kind === 'not-ready') return [...r.next.summary, `next: ${r.next.kind}`].join('\n');
-  const lines = [`kharos setup for ${r.repo} (profile ${r.profile}):`];
-  r.steps.forEach((s, i) => {
-    lines.push(`${String(i + 1)}. ${LABEL[s.state].padEnd(7)} ${s.title}: ${s.detail}`);
-    if (s.action && s.state !== 'ok') lines.push(`           ${s.state === 'note' ? 'to author commits as you' : 'do'}: ${s.action}`);
-    else if (s.action) lines.push(`           ${s.action}`);
-  });
+/** The setup checklist as data: what `kharos setup --json` prints, and what the text is drawn from. */
+export interface SetupView {
+  repo: string;
+  profile: string;
+  steps: { n: number; state: StepState; title: string; detail: string; action: string | null }[];
+  /** The step the output asks about now, which waits on the person; null once nothing is left. */
+  current: number | null;
+  /** Once nothing is left: the summary, in place of the list. */
+  summary: string[] | null;
+  /** The lines after the list, as printed: the questions and what each runs. */
+  after: string[];
+  next: string;
+}
+
+export function setupView(r: SetupResult): SetupView {
   const n = r.next;
-  if (n.kind === 'ask-environment-ready') lines.push('', ...environmentReadyQuestion(n));
-  else if (n.kind === 'ask-env-draft') lines.push('', ...envDraftQuestion(n));
-  else if (n.kind === 'env-assist') lines.push('', n.action);
-  else if (n.kind === 'ask-adopt') lines.push('', ...adoptQuestion(n.profiles));
-  else if (n.kind === 'ask-initial-commit') lines.push('', ...initialCommitQuestion(r.repo));
-  else if (n.kind === 'ask-environment') lines.push('', ...environmentQuestion(n, r.repo, r.profile));
-  else if (n.kind === 'ask-permissions') lines.push('', `Launch approval: ${n.approval}.`, '', ...permissionQuestion(n));
-  else if (n.kind === 'ask-max-open' && r.maxOpen) lines.push('', ...maxOpenQuestion(r.maxOpen));
-  lines.push(`next: ${n.kind === 'person' ? `person (step ${n.step})` : n.kind}`);
-  return lines.join('\n');
+  const done = n.kind === 'ready' || n.kind === 'not-ready';
+  const after: string[] = [];
+  if (n.kind === 'ask-environment-ready') after.push('', ...environmentReadyQuestion(n));
+  else if (n.kind === 'ask-env-draft') after.push('', ...envDraftQuestion(n));
+  else if (n.kind === 'env-assist') after.push('', n.action);
+  else if (n.kind === 'ask-adopt') after.push('', ...adoptQuestion(n.profiles));
+  else if (n.kind === 'ask-initial-commit') after.push('', ...initialCommitQuestion(r.repo));
+  else if (n.kind === 'ask-environment') after.push('', ...environmentQuestion(n, r.repo, r.profile));
+  else if (n.kind === 'ask-permissions') after.push('', `Launch approval: ${n.approval}.`, '', ...permissionQuestion(n));
+  else if (n.kind === 'ask-max-open' && r.maxOpen) after.push('', ...maxOpenQuestion(r.maxOpen));
+  const current = done ? -1 : n.kind === 'person' ? n.step - 1 : r.steps.findIndex((s) => s.state === 'missing' || s.state === 'choose');
+  return {
+    repo: r.repo,
+    profile: r.profile,
+    steps: r.steps.map((s, i) => ({
+      n: i + 1,
+      state: s.state,
+      title: s.title,
+      detail: s.detail,
+      action: !s.action ? null : s.state === 'ok' ? s.action : `${s.state === 'note' ? 'to author commits as you' : 'do'}: ${s.action}`,
+    })),
+    current: current >= 0 ? current + 1 : null,
+    summary: done ? n.summary : null,
+    after,
+    next: n.kind === 'person' ? `person (step ${n.step})` : n.kind,
+  };
+}
+
+/**
+ * The report: the whole list up front while something is left, the short summary once it is ready. Each step's
+ * text is wrapped under its own start and kept whole, since the model that runs setup reads it to go on; the
+ * questions after it are printed as they are.
+ */
+export function formatSetup(r: SetupResult, look: Look = PLAIN): string {
+  const v = setupView(r);
+  if (v.summary) return [...v.summary, `next: ${v.next}`].join('\n');
+  const rows: CheckRow[] = v.steps.map((s) => ({
+    mark: `${s.n}.`,
+    state: s.state,
+    tone: TONE[s.state],
+    text: `${s.title}: ${s.detail}`,
+    more: s.action ? [s.action] : [],
+    bar: s.n === v.current,
+  }));
+  return [`kharos setup for ${v.repo} (profile ${v.profile}):`, ...renderChecklist(rows, look), ...v.after, `next: ${v.next}`].join('\n');
 }

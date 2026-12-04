@@ -185,7 +185,7 @@ test('accounts: with none declared, a launch, the list and the registry are as b
   assert.equal(r.stdout, 'k-0001 prepared: demo, claude-sonnet-5-5.\nNext: call RemoteTrigger with action "create" and body {"kharos_launch":"k-0001"}.\n');
   const s = sessions(m.paths())[0] as Session;
   assert.ok(!('config_dir' in s) && !('account_name' in s));
-  assert.match((await m.run(['list'])).stdout, /^k-0001  launch prepared/);
+  assert.match((await m.run(['list'])).stdout, /^  working \(1\)\n  k-0001  launch prepared/);
   assert.ok(m.calls().every((c) => c.dir === 'unset' && !c.args.includes('/usage')), 'no usage is read');
   assert.match((await m.run(['prepare', '--account', 'work'], 'Do it.')).stdout, /^not launched:\n {2}no account "work" is declared on this machine \(none is\)/);
   assert.equal(sessions(m.paths()).length, 1);
@@ -538,8 +538,8 @@ test('sessions: ids from before accounts were declared stay with the account in 
   assert.match((await m.run(['followers', 'work/k-0001'])).stdout, /The session id is work\/k-0001\./);
   assert.equal(relabel('/kharos:send k-0001 "x", kharos follow k-0001 --detach, branch kharos/k-0001, /kharos:run --resume k-0001, k-00012', work), '/kharos:send work/k-0001 "x", kharos follow work/k-0001 --detach, branch kharos/k-0001, /kharos:run --resume work/k-0001, k-00012');
   const list = (await m.run(['list'])).stdout;
-  assert.match(list, /^account main \(in use\)[^\n]*\nk-0001 .*of main/m);
-  assert.match(list, /^account work[^\n]*\n(?:warning: [^\n]*\n)?work\/k-0001 .*of work/m);
+  assert.match(list, /^account main \(in use\)[^\n]*\n\n  working \(1\)\n  k-0001 .*of main/m);
+  assert.match(list, /^account work[^\n]*\n(?:  [^\n]*\n)*(?:warning: [^\n]*\n(?:  [^\n]*\n)*)?\n  working \(1\)\n  work\/k-0001 .*of work/m);
   assert.throws(() => locate(m.paths(), m.env, 'nope/k-0001'), /no account "nope" is declared/);
   assert.throws(() => locate(m.paths(), m.env, 'work/k-0009'), /no session k-0009 on account work/);
   const third = path.join(m.dir, '.claude-third');

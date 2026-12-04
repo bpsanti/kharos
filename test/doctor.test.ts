@@ -8,8 +8,9 @@ import { actionNames } from '../src/actions.ts';
 import { main, runHook } from '../src/cli.ts';
 import { accountChecks, formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { recordAccess } from '../src/repo.ts';
+import { PLAIN } from '../src/render.ts';
 import { saveEnvironments } from '../src/state.ts';
-import { captured, frontmatter, HEADS_EMPTY, HEADS_OK, sandbox, T0, writeConfig } from './helpers.ts';
+import { captured, frontmatter, HEADS_EMPTY, HEADS_OK, sandbox, T0, writeConfig, WIDE } from './helpers.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -34,11 +35,29 @@ test('doctor: a ready profile passes, with the Claude side still to be seen', ()
   saveEnvironments(sb.paths, [{ id: 'env_01TESTENVIRONMENT', routines: 2, last_used: null }], T0);
   const checks = runDoctor(sb.paths, { now: T0, env: sb.env }, deps());
   assert.equal(checks.filter((c) => c.level === 'fail').length, 0);
-  const text = formatChecks(checks, { verbose: true });
+  const text = formatChecks(checks, { verbose: true, look: WIDE });
   assert.match(text, /demo: claude access: not checked yet/);
   assert.match(text, /demo: environment: env_01TESTENVIRONMENT \(used by 2/);
   assert.match(text, /Ready to launch; Claude's GitHub access is not confirmed yet for demo/);
-  assert.doesNotMatch(formatChecks(checks), /^info/m, 'information lines show only with --verbose');
+  assert.doesNotMatch(formatChecks(checks, { look: WIDE }), /^ {2}info/m, 'information lines show only with --verbose');
+});
+
+test('doctor: the closing verdict wraps within the width like the checks above it, keeping every word', () => {
+  const sb = sandbox();
+  writeConfig(sb, {
+    profiles: {
+      demo: { repo: 'https://github.com/example/demo', environment: 'env_01TESTENVIRONMENT' },
+      'payments-service-staging': { repo: 'https://github.com/example/payments-service', environment: 'env_01TESTENVIRONMENT' },
+    },
+  });
+  saveEnvironments(sb.paths, [{ id: 'env_01TESTENVIRONMENT', routines: 2, last_used: null }], T0);
+  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps()), { look: PLAIN });
+  // The doctor skill shows this output in a code block as it is, so no line may pass the look's width.
+  for (const line of text.split('\n')) assert.ok(line.length <= PLAIN.width, `within ${PLAIN.width} columns: ${line}`);
+  assert.match(
+    text.replace(/\n/g, ' '),
+    /Ready to launch; Claude's GitHub access is not confirmed yet for demo, payments-service-staging: the first launch checks it before any session starts, at no cost\./,
+  );
 });
 
 test('doctor: every plan that runs cloud sessions passes, and the warning and the README name the same plans', () => {
@@ -63,13 +82,13 @@ test('doctor: the keys of the deadline and of the timed ends are named as ignore
     watch: { unmarked_end_min: 5, quiet_end_min: 40 },
   });
   const checks = runDoctor(sb.paths, { now: T0, env: sb.env }, deps());
-  const text = formatChecks(checks);
-  assert.match(text, /^warn {2}config: watch\.unmarked_end_min, watch\.quiet_end_min, profiles\.demo\.deadline_min are ignored: kharos no longer ends a session at a time, only on a declaration/m);
+  const text = formatChecks(checks, { look: WIDE });
+  assert.match(text, /^ {2}warn {2}config: watch\.unmarked_end_min, watch\.quiet_end_min, profiles\.demo\.deadline_min are ignored: kharos no longer ends a session at a time, only on a declaration/m);
   assert.match(text, /Remove them from .*config\.json; the next change kharos writes there drops them too\./);
-  assert.doesNotMatch(text, /^fail {2}config/m);
+  assert.doesNotMatch(text, /^(?: {2}|▎ )fail {2}config/m);
   // Without them, nothing is said.
   writeConfig(sb);
-  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps())), /are ignored|is ignored/);
+  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps()), { look: WIDE }), /are ignored|is ignored/);
 });
 
 test('doctor: each gap comes with its fix', () => {
@@ -82,7 +101,7 @@ test('doctor: each gap comes with its fix', () => {
     { now: T0, env: { ...sb.env, ANTHROPIC_API_KEY: 'k' }, noRemoteTool: true },
     deps({ claudeVersion: () => '2.1.200 (Claude Code)', heads: () => HEADS_EMPTY }),
   );
-  const text = formatChecks(checks);
+  const text = formatChecks(checks, { look: WIDE });
   assert.match(text, /fail {2}claude: .*needs 2\.1\.323/);
   assert.match(text, /fail {2}login: ANTHROPIC_API_KEY/);
   assert.match(text, /fail {2}remote tool/);
@@ -105,7 +124,7 @@ test('doctor: an unreadable registry is a failed check, and the other checks sti
   assert.deepEqual(registry?.fix, ['Repair or move that file.']);
   assert.equal(checks.find((c) => c.name === 'demo: repo')?.level, 'ok');
   assert.equal(checks.find((c) => c.name === 'config')?.level, 'ok');
-  assert.match(formatChecks(checks), /problem\(s\) to fix/);
+  assert.match(formatChecks(checks, { look: WIDE }), /problem\(s\) to fix/);
 });
 
 test('doctor: wrongly shaped environments and repos files are failed checks, not a crash', () => {
@@ -151,7 +170,7 @@ test('config: a syntax error is one line from the CLI and a failed doctor check'
 
 test('doctor: no configuration points to setup', () => {
   const sb = sandbox();
-  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps())), /no configuration .*\n {6}Run \/kharos:setup/);
+  assert.match(formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps()), { look: WIDE }), /no configuration .*\n▎ {7}Run \/kharos:setup/);
 });
 
 test('plugin: every hook event in hooks.json has a handler', async () => {

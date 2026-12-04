@@ -8,7 +8,7 @@ allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" doctor:*), Ba
 1. If you have the RemoteTrigger tool, run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" environments --session ${CLAUDE_SESSION_ID}`, then call RemoteTrigger with action `list` and no other field, and wait for its answer before the next step (never in the same batch of calls).
    If you do not have the RemoteTrigger tool, remember that, and skip the call.
 2. Run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" doctor $ARGUMENTS`, adding `--no-remote-tool` if you had no RemoteTrigger tool.
-3. Show the output of step 2 to the person as it is, with nothing added.
+3. Show the output of step 2 to the person in one code block, exactly as printed: keep every line, every space and every `▎` mark where they are, and never reflow, re-wrap, shorten, reorder or redraw it as a table, with nothing added: a check's text goes on in the lines under it, and the `▎` mark is a check that stops a launch.
    Do not fix anything yourself: /kharos:setup does the fixes that need a decision, and the steps below ask the person before the few the doctor offers.
 Each question below is one AskUserQuestion call that holds that one question alone, single-select, with no preview on any option, and its options in the order given, each with its label and its description exactly as written here or as the output prints them: one question with no preview shows every description at once and is answered by the pick itself, and a second question brings tabs and a Submit step, so ask the questions of steps 4 to 6 one call each.
 A pick of Other, a note, or a dismissed question is not an answer: run nothing and change nothing.

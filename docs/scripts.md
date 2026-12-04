@@ -53,7 +53,7 @@ The reads of `kharos follow` and `kharos wait` go through a small headless `clau
 | To | Use |
 |---|---|
 | send a message or an answer | `printf '%s' 'the answer' \| kharos send <id>` |
-| see a session, or the open ones | `kharos show <id>`, `kharos list` |
+| see a session, or the open ones | `kharos show <id>`, `kharos list`; `kharos list --json` prints the same list as data |
 | read its events | `kharos log <id> [lines] --full` |
 | read its result | `kharos result <id>` |
 | end it for kharos | `kharos close <id>`, or with `--ask-stop` to ask the session to stop first |
@@ -61,6 +61,10 @@ The reads of `kharos follow` and `kharos wait` go through a small headless `clau
 
 `kharos send` delivers the message with the official `claude -p --cloud`.
 A permission prompt is answered on the session page, never from a script.
+
+`kharos list`, `kharos setup`, `kharos doctor` and `kharos show` color their text only when it goes to a terminal, and never when `NO_COLOR` is set; in a pipe, a file or a Claude Code session the text is the same, with no escape codes.
+Their lines wrap at 98 columns, so they stay whole in a 100-column terminal, with Claude Code's indent of two; a word of kharos's own text longer than the line, such as a link, is never cut and runs past it, while text from the session in `show` is cut across lines when one run of characters is longer than the line.
+`kharos list --json` and `kharos setup ... --json` print what the text is drawn from, for a program that draws it itself: the sessions in their groups, the slots, the followers and what is wrong; the steps of the setup, the one that waits on the person, and the lines after the list as printed.
 
 ## firstmate
 
