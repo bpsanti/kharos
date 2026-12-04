@@ -19,7 +19,7 @@ It shows one list of everything a launch needs, in the order each step depends o
    "Keep prompts" (`as-is`) leaves the rules as they are: a cloud session waits at each permission prompt until you answer on its page, and kharos tells you when one waits.
    Unblock all frees every prompt kharos can free for the account with one confirmation: the unblock preset on a side branch of each launch, and the account's sessions in auto mode (see [permissions.md](permissions.md#unblock-all)).
    Picking it is that confirmation: when you pick it, setup turns all of it on itself, with no separate command for you to run.
-   When unblock all has nothing left to turn on for the account, or the organization rules all of it out, keeping the prompts would be the only answer, so setup asks nothing and the profile records which one holds.
+   When unblock all has nothing it can turn on for the account, setup asks nothing and the profile records the mode (below).
 7. Profile: written only when the steps above are settled, as the default profile when it is the first one.
 
 ### Recommended answers
