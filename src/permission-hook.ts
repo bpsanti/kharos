@@ -273,19 +273,12 @@ export function prefixRefusal(rule: string, broad: boolean, policy: ManagedPolic
  * The change to the three files of a branch. Throws HookError for a change kharos refuses: an allow pattern
  * or prefix rule that is broad (unless the unblock preset allows everything anyway) or that a deny rule
  * covers, or the unblock preset where the organization rules it out.
- * The preset, the mirrored rules and broad rules come only with the change's preset, that is from this
- * person's confirmation: a branch whose own rules file has them (one merged by mistake, say) passes on its
- * narrow allow patterns and prefix rules alone, so a launch whose confirmation lapsed never runs with them.
+ * The rules are this change's alone: a rules file the branch has already (one merged by mistake, say) is
+ * replaced, never added to, so no rule of it acts again with a new expiry.
  */
 export function planHook(files: HookFiles, change: HookChange, policy: ManagedPolicy): HookPlan {
   const settings = parseSettings(files.settings);
   const repoDeny = readRules(settings).deny;
-  const current = files.rules === null ? null : parseRulesText(files.rules);
-  if (current && 'error' in current) throw new HookError(`${HOOK_RULES_PATH}: ${current.error}; fix it on the branch, or remove the hook from it`);
-  // Broad rules, like the preset, come only with this launch's confirmation.
-  const own = change.unblock;
-  const base: HookRules = { allow: (current?.allow ?? []).filter((p) => own || !isBroadPattern(p)), mirror: [] };
-  const basePrefix = (current?.prefix ?? []).filter((p) => own || broadRuleWhy(p) === null);
   if (change.unblock) {
     const refusal = mirrorRefusal(policy);
     if (refusal) throw new HookError(`the unblock preset: ${refusal}`);
@@ -302,10 +295,11 @@ export function planHook(files: HookFiles, change: HookChange, policy: ManagedPo
   }
   for (const p of change.confirmed ?? []) if (!change.prefix.includes(p)) throw new HookError(`confirmed rule "${p}" is not one of the prefix rules of the change`);
   const mirror = change.unblock ? planMirror(policy.status === 'found' ? policy.ask : [], true) : null;
-  const prefix = [...basePrefix, ...change.prefix.filter((p, i, a) => a.indexOf(p) === i && !basePrefix.includes(p))];
-  const confirmed = (change.confirmed ?? []).filter((p, i, a) => a.indexOf(p) === i);
+  const unique = (p: string, i: number, a: string[]) => a.indexOf(p) === i;
+  const prefix = change.prefix.filter(unique);
+  const confirmed = (change.confirmed ?? []).filter(unique);
   const kept: HookRules = {
-    allow: [...base.allow, ...change.allow.filter((p, i, a) => a.indexOf(p) === i && !base.allow.includes(p))],
+    allow: change.allow.filter(unique),
     mirror: mirror ? mirror.converted : [],
     ...(prefix.length ? { prefix } : {}),
     ...(confirmed.length ? { confirmed } : {}),

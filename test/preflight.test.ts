@@ -235,9 +235,9 @@ test('permission hook: prefix rules are planned with the same deny and broad che
   assert.throws(() => planHook(empty, { ...NO_CHANGE, prefix: ['Bash(bash:*)'] }, POLICY), /is refused: it is broad \(bash runs other commands/);
   assert.throws(() => planHook(empty, { ...NO_CHANGE, prefix: ['Bash(git *:*)'] }, POLICY), /its words must be literal/);
   assert.throws(() => readHookRules({ version: 1, allow: [], prefix: ['Bash(sh:*)'], mirror: [] }), /prefix rule "Bash\(sh:\*\)" is not valid: it is broad/);
-  // A later launch adds to the rules the branch has, and keeps them.
+  // A later launch writes its own rules over the ones the branch has.
   const more = planHook({ ...empty, rules: written }, { ...NO_CHANGE, prefix: ['Bash(grep:*)', 'Bash(wc:*)'] }, POLICY);
-  assert.deepEqual(JSON.parse(more.changes.find((c) => c.path === HOOK_RULES_PATH)?.after ?? '').prefix, ['Bash(ls:*)', 'Bash(grep:*)', 'Bash(wc:*)']);
+  assert.deepEqual(JSON.parse(more.changes.find((c) => c.path === HOOK_RULES_PATH)?.after ?? '').prefix, ['Bash(grep:*)', 'Bash(wc:*)']);
 });
 
 /** A stored log in which each Bash call prompts, then has the given result, or none (null: nobody answered). */
@@ -387,28 +387,14 @@ test('preflight: earlier prompts on the same repository are prefix suggestions, 
   assert.equal(r.asks.find((a) => a.rule === 'Bash(redis-cli:*)')?.state, 'review');
 });
 
-test('preflight: what the hook on the branch allows already is not suggested again', () => {
+test('preflight: what the hook on the branch allows is suggested all the same, since the side branch writes its own rules over it', () => {
   const settings = JSON.stringify({ hooks: { PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: 'node .claude/hooks/kharos-permission.mjs' }] }] } });
   const rules = JSON.stringify({ version: 1, allow: ['psql -h 127.0.0.1 -U dev -d app -c *', LITERAL], mirror: ['Bash(pg_dump:*)'] });
-  const r = report({ 'package.json': PACKAGE, '.claude/settings.json': settings, [HOOK_SCRIPT_PATH]: shippedScript(), [HOOK_RULES_PATH]: rules });
-  assert.deepEqual(r.suggestions.filter((s) => s.program === 'psql').map((s) => s.status), ['covered', 'covered']);
-  assert.equal(r.asks.find((a) => a.rule === 'Bash(pg_dump:*)')?.state, 'hook');
-  assert.equal(r.asks.find((a) => a.rule === 'Bash(psql:*)')?.state, 'hook');
-  assert.deepEqual(applicable(r), { allow: [], prefix: [] });
-});
-
-test('preflight: an ask rule counts as answered by a prefix rule on the branch only when the hook counts the prefix and it covers the rule', () => {
-  const settings = JSON.stringify({ hooks: { PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: 'node .claude/hooks/kharos-permission.mjs' }] }] } });
-  const policy = parseManagedPolicy(JSON.stringify({ permissions: { ask: ['Bash(docker:*)', 'Bash(redis-cli:*)', 'Bash(ls:*)'] } }), 'f');
-  const state = (rules: Record<string, unknown>) => {
-    const r = report({ '.claude/settings.json': settings, [HOOK_SCRIPT_PATH]: shippedScript(), [HOOK_RULES_PATH]: JSON.stringify(rules) }, { policy });
-    return Object.fromEntries(r.asks.map((a) => [a.rule, a.state]));
-  };
-  const prefix = ['Bash(docker compose exec:*)', 'Bash(redis-cli:*)', 'Bash(ls:*)'];
-  // In a rules file that allows broad rules, every prefix counts; `docker ps` still prompts, so Bash(docker:*) stays open.
-  assert.deepEqual(state({ version: 1, broad: true, allow: [], prefix, mirror: [] }), { 'Bash(docker:*)': 'open', 'Bash(redis-cli:*)': 'hook', 'Bash(ls:*)': 'hook' });
-  // In one written by an older kharos without that mark, the hook ignores the prefix rules off its short list.
-  assert.deepEqual(state({ version: 1, allow: [], prefix, mirror: [] }), { 'Bash(docker:*)': 'open', 'Bash(redis-cli:*)': 'open', 'Bash(ls:*)': 'hook' });
+  const files = { 'package.json': PACKAGE, '.claude/settings.json': settings };
+  const r = report({ ...files, [HOOK_SCRIPT_PATH]: shippedScript(), [HOOK_RULES_PATH]: rules });
+  assert.deepEqual(applicable(r), applicable(report(files)));
+  assert.equal(r.suggestions.find((s) => s.pattern === LITERAL)?.status, 'suggested');
+  assert.equal(r.asks.find((a) => a.rule === 'Bash(psql:*)')?.state, 'suggested');
 });
 
 test('preflight: the repository ask rules count too, and with no managed settings nothing is guessed', () => {

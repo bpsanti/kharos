@@ -318,7 +318,7 @@ export function baseHookNote(files: HookFiles, label: string, now: number): stri
   }
   return (
     `${label} itself carries the kharos permission hook (${what}), which kharos only ever writes to a side branch, so it likely came in with a merged pull request: ${acts}. ` +
-    `Remove ${HOOK_SCRIPT_PATH}, ${HOOK_RULES_PATH} and the hook's entry in ${SETTINGS_PATH} from it; this launch's side branch writes its own rules over them`
+    `Remove ${HOOK_SCRIPT_PATH}, ${HOOK_RULES_PATH} and the hook's entry in ${SETTINGS_PATH} from it`
   );
 }
 
@@ -358,12 +358,15 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
         : `the unblock preset was not applied: ${unblockState.state === 'changed' ? describeConfirmation(unblockState, 'unblock') : 'it is not confirmed'}; /kharos:permissions lists what it opens and confirms it again, in one step`,
     );
   }
-  if (onBase) notes.push(onBase);
-  const note = notes.length ? notes.join('; ') : null;
+  const noteWith = (base: string | null) => {
+    const all = base ? [...notes, base] : notes;
+    return all.length ? all.join('; ') : null;
+  };
+  const skipNote = noteWith(onBase);
   // A launch branch whose hook still answers gets a side branch anyway: the session's hook then has this launch's rules, never the branch's.
   // A lapsed or partial hook answers no prompt there, so it is left as it is, never stamped with a new expiry.
   const baseAnswers = onBase !== null && hookSnapshot(baseFiles, now) !== null;
-  if (patterns.length === 0 && !unblock && !baseAnswers) return { skipped: `the preflight found no narrow rule to apply${note ? `; ${note}` : ''}` };
+  if (patterns.length === 0 && !unblock && !baseAnswers) return { skipped: `the preflight found no narrow rule to apply${skipNote ? `; ${skipNote}` : ''}` };
   let changes: FileChange[];
   let rulesText: string;
   let mirrored: string[] = [];
@@ -379,6 +382,7 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   }
   // The rules file is always written: the launch stamps it with its own id and expiry.
   const files = changes.flatMap((c) => (c.after === null || c.path === HOOK_RULES_PATH ? [] : [{ path: c.path, content: c.after }]));
+  const note = noteWith(onBase && `${onBase}; this launch's side branch writes its own rules over them`);
   return { patterns, mirrored, unblock, note, files: [...files, { path: HOOK_RULES_PATH, content: rulesText }], base: snap.base };
 }
 

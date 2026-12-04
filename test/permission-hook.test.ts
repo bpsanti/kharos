@@ -322,18 +322,20 @@ test('permission hook: a mirrored rule never allows a program that runs other co
   }
 });
 
-test('permission hook: a branch whose rules have the preset, mirrored or broad rules passes on only its narrow rules, whatever the organization says now', () => {
+test('permission hook: the rules a branch has already never reach the plan, whatever they hold and whatever the organization says now', () => {
   const disabled = policyOf({ permissions: { ...POLICY.permissions, disableBypassPermissionsMode: 'disable' } });
   const preset = applied(repoFiles(), planHook(repoFiles(), { ...NO_CHANGE, allow: ['pg_isready'], unblock: true }, policyOf()));
   assert.equal(readHookRules(JSON.parse(preset.rules ?? '')).unblock, true);
   for (const policy of [policyOf(), disabled]) {
     const plan = planHook(preset, { ...NO_CHANGE, allow: ['psql -d app'] }, policy);
-    assert.deepEqual(JSON.parse(plan.rules), { version: 1, allow: ['pg_isready', 'psql -d app'], mirror: [] }, 'no preset, no mirror, no broad rule');
+    assert.deepEqual(JSON.parse(plan.rules), { version: 1, allow: ['psql -d app'], mirror: [] }, 'no rule of the branch, no preset, no mirror, no broad rule');
   }
   const onlyMirror = { ...repoFiles(), script: shippedScript(), rules: JSON.stringify({ version: 1, broad: true, allow: ['bash -c *', 'pg_isready'], prefix: ['Bash(sh:*)', 'Bash(git log:*)'], mirror: ['Bash(redis-cli:*)'] }) };
-  assert.deepEqual(JSON.parse(planHook(onlyMirror, NO_CHANGE, disabled).rules), { version: 1, allow: ['pg_isready'], prefix: ['Bash(git log:*)'], mirror: [] });
-  // With this launch's own preset, the branch's rules stay, and the mirror is the organization's of today.
-  assert.deepEqual(readHookRules(JSON.parse(planHook(onlyMirror, { ...NO_CHANGE, unblock: true }, policyOf()).rules)).allow, ['bash -c *', 'pg_isready']);
+  assert.deepEqual(JSON.parse(planHook(onlyMirror, NO_CHANGE, disabled).rules), { version: 1, allow: [], mirror: [] });
+  // A rules file kharos cannot read is replaced as well.
+  assert.deepEqual(JSON.parse(planHook({ ...onlyMirror, rules: '{ not json' }, { ...NO_CHANGE, allow: ['pg_isready'] }, disabled).rules), { version: 1, allow: ['pg_isready'], mirror: [] });
+  // With this launch's own preset, the mirror is the organization's of today, and still nothing of the branch.
+  assert.deepEqual(readHookRules(JSON.parse(planHook(onlyMirror, { ...NO_CHANGE, unblock: true }, policyOf()).rules)).allow, []);
 });
 
 test('permission hook: deny rules are never touched, and an allow pattern a deny rule covers is refused', () => {

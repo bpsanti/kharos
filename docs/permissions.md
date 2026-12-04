@@ -225,7 +225,8 @@ The log has no line for the answer itself, so a call that ran is the only sign s
 A suggested rule must also allow, by the hook's own decision, each command it was learned from; one that does not is listed for review instead.
 Earlier prompts with the same prefix give one rule, and a repository pattern that a suggested prefix rule allows anyway is listed as covered by it.
 A rule for every command (such as a bare `Bash` ask rule) does not make every line of every script a likely prompt: only earlier prompts count for it.
-Each pattern goes through the hook's own filter: a broad pattern (a shell, an interpreter, a wrapper) or one a deny rule covers is listed as not suggested, with why, and a pattern the hook on the branch allows already is listed as answered.
+Each pattern goes through the hook's own filter: a broad pattern (a shell, an interpreter, a wrapper) or one a deny rule covers is listed as not suggested, with why.
+A pattern the hook on the branch allows already is suggested all the same, since each launch's side branch writes its own rules over the branch's.
 An ask rule that nothing found runs is listed with no rule to suggest, and the form a narrow rule would take if the task needs it.
 A program the instruction names comes first.
 Other tools that prompted in earlier sessions are listed too; the hook answers only Bash calls.

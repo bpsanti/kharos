@@ -289,7 +289,42 @@ test('launch: a launch branch whose merged hook has lapsed gets no side branch w
   assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/heads/kharos/k-0002'], { cwd: bare, env: gitEnv(sb) }).status, 1);
   assert.deepEqual(hookFilesAt(sb, bare, 'main'), merged);
   assert.equal(loadRegistry(sb.paths).sessions['k-0002']?.permission_hook ?? null, null);
-  assert.match(preflightLine(s) ?? '', new RegExp(`^permission preflight: the preflight found no narrow rule to apply; example/demo@main itself carries the kharos permission hook \\(written for launch k-0001\\), .*: its rules expired at ${expires.replace(/\./g, '\\.')}, so it answers no prompt any more\\. Remove `));
+  assert.match(
+    preflightLine(s) ?? '',
+    new RegExp(`^permission preflight: the preflight found no narrow rule to apply; example/demo@main itself carries the kharos permission hook \\(written for launch k-0001\\), .*: its rules expired at ${expires.replace(/\./g, '\\.')}, so it answers no prompt any more\\. Remove ${HOOK_SCRIPT_PATH}, ${HOOK_RULES_PATH} and the hook's entry in ${SETTINGS_PATH} from it\\.$`),
+  );
+});
+
+test('launch: an allow rule of a lapsed hook on the launch branch never reaches the side branch of a launch with rules of its own', () => {
+  const sb = sandbox();
+  const bare = makeOrigin(sb);
+  const now = Date.now();
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, permission_unblock: true });
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, now);
+  launch(sb, bare, now, POLICY);
+  // The side commit reaches main, with an allow rule of that launch, and a script that runs psql comes later.
+  const merger = clone(sb, bare, 'merger', 'main');
+  merger.g('merge', '-q', '--squash', 'origin/kharos/k-0001');
+  const rulesFile = path.join(merger.dir, HOOK_RULES_PATH);
+  const old = JSON.parse(fs.readFileSync(rulesFile, 'utf8'));
+  fs.writeFileSync(rulesFile, JSON.stringify({ ...old, allow: ['npm run lint'] }, null, 2) + '\n');
+  fs.writeFileSync(path.join(merger.dir, 'package.json'), JSON.stringify({ scripts: { db: 'psql -h 127.0.0.1 -U dev -d app -c "select 1"' } }));
+  merger.g('add', '-A');
+  merger.g('commit', '-q', '-m', 'chore: hooks by mistake (#7)');
+  merger.g('push', '-q', 'origin', 'main');
+  const later = Date.parse(old.expires) + 1000;
+
+  writeConfig(sb, { permission_hook: true, preflight_auto: true, watch: { max_open: 5 } });
+  const s = launch(sb, bare, later, POLICY, 'Another task.');
+  assert.equal(s.revision, 'kharos/k-0002');
+  const rules = JSON.parse(gitIn(sb, bare)('show', `kharos/k-0002:${HOOK_RULES_PATH}`));
+  assert.equal(rules.launch, 'k-0002');
+  assert.ok(rules.allow.length > 0, 'the launch has a rule of its own');
+  assert.ok(rules.allow.every((p: string) => p.startsWith('psql ')), JSON.stringify(rules.allow));
+  assert.equal(rules.allow.includes('npm run lint'), false);
+  // The note says the side branch has this launch's rules, as it does here.
+  assert.match(preflightLine(s) ?? '', /from it; this launch's side branch writes its own rules over them/);
 });
 
 test('guard: a commit that carries kharos files without being the side commit is refused with what it changed', () => {
