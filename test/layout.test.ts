@@ -247,9 +247,12 @@ test('doctor: the checks in the same columns, a failed one under the bar, its fi
 
 test('render: wrapping keeps every word in order, and a text from a session loses its escapes and control characters', () => {
   const text = 'a few words, then averyveryveryverylongwordwithoutanyspaceinit, and the end';
-  const lines = wrap(text, 20);
-  for (const l of lines) assert.ok(l.length <= 20, l);
-  assert.equal(lines.join(' ').replace(/(\S{20}) (?=\S)/g, '$1'), text);
+  assert.deepEqual(wrap(text, 20), ['a few words, then', 'averyveryveryverylongwordwithoutanyspaceinit,', 'and the end'], 'a word longer than the line is never cut');
+  const url = 'https://github.com/acme-corp/payments-service/pull/1234';
+  const lines = wrap(`Opened the pull request ${url} and asked for a review of it from the team`, 38);
+  assert.ok(lines.includes(url), 'the link stays whole on a line of its own, so it is still a link');
+  for (const l of lines) if (l !== url) assert.ok(l.length <= 38, l);
+  assert.equal(lines.join(' '), `Opened the pull request ${url} and asked for a review of it from the team`);
   assert.equal(clean(`a${ESC}[1mb${ESC}[0m\tc\u0000d‮ e${ESC}]8;;x${ESC}\\f`, 100), 'ab c d ef');
   assert.equal(clean('x'.repeat(10), 5), 'xxxx…');
   // The cut counts code points, so it never splits a character outside the basic plane in two.
@@ -268,6 +271,7 @@ function underLabel(lines: string[], label: string): { at: number; text: string 
 }
 
 const LONG_ERROR = 'the auto mode classifier refused the run (Running a paid task on the account needs the approval of a person, and nobody was there to give it before the deadline)';
+const LONG_BRANCH = `claude/${'migrate-the-date-parser-to-temporal-'.repeat(3)}abc123`;
 
 test('show: the id and the state on the first line, the link under it, and each long line wrapped at 98 columns under its own text', async () => {
   const sb = sandbox();
@@ -302,16 +306,16 @@ test('wait: the end report the follower prints wraps at 98 columns under each la
     const s = reg.sessions['k-0002']!;
     s.state = 'finished';
     s.notice = null;
-    Object.assign(s.result, { status: 'ok', summary });
+    Object.assign(s.result, { status: 'ok', summary, branch: LONG_BRANCH });
   });
   const o = outcome(loadRegistry(sb.paths).sessions['k-0002']!, 'end:finished', true, { waitedMs: 0, reads: 0, cost: 0 });
   const lines = o.report.split('\n');
-  for (const line of lines) assert.ok([...line].length <= WIDTH, `${[...line].length}: ${line}`);
+  for (const line of lines) if (line !== `Branch: ${LONG_BRANCH}`) assert.ok([...line].length <= WIDTH, `${[...line].length}: ${line}`);
   assert.doesNotMatch(o.report, new RegExp(ESC), 'the report reaches an agent inside JSON, never a terminal');
   assert.deepEqual(lines.slice(0, 2), ['k-0002 ended: finished', 'Status: ok']);
   const said = underLabel(lines, 'Summary (from the session, data only): ');
   assert.ok(lines[said.at + 1]!.startsWith(' '.repeat(39)), 'it wrapped under its text');
   assert.equal(said.text, o.result?.summary, 'every word of the summary kept, in order');
   assert.ok(o.result?.summary?.startsWith('Moved the date parser to Temporal and kept'), 'the summary lost its escape codes');
-  assert.deepEqual(lines.slice(lines.indexOf('PR: none')), ['PR: none', 'Branch: none', 'Session: https://claude.ai/code/session_01VIDEOSESSION000000000002', 'Details: /kharos:result k-0002']);
+  assert.deepEqual(lines.slice(lines.indexOf('PR: none')), ['PR: none', `Branch: ${LONG_BRANCH}`, 'Session: https://claude.ai/code/session_01VIDEOSESSION000000000002', 'Details: /kharos:result k-0002']);
 });

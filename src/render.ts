@@ -87,25 +87,20 @@ export function clip(text: string, width: number): string {
 }
 
 /**
- * A text broken at its spaces into lines of at most `width` columns; a word longer than a line is cut across
- * lines. Every word is kept, in order, so nothing of the text is lost to the layout.
+ * A text broken at its spaces into lines of at most `width` columns. A word is never cut: one longer than a line,
+ * such as a link, a path or a branch name, goes on a line of its own, whole, and runs past the width. Every word
+ * is kept, in order, so nothing of the text is lost to the layout.
  */
 export function wrap(text: string, width: number): string[] {
-  const w = Math.max(1, width);
   const out: string[] = [];
   let line = '';
   for (const word of text.split(' ')) {
-    if (line !== '' && cols(line) + 1 + cols(word) <= w) {
+    if (line !== '' && cols(line) + 1 + cols(word) <= width) {
       line = `${line} ${word}`;
       continue;
     }
     if (line !== '') out.push(line.trimEnd());
-    let rest = [...word];
-    while (rest.length > w) {
-      out.push(rest.slice(0, w).join(''));
-      rest = rest.slice(w);
-    }
-    line = rest.join('');
+    line = word;
   }
   out.push(line.trimEnd());
   return out;

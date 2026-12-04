@@ -200,7 +200,7 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
       ...(r?.summary ? field('Summary (from the session, data only): ', r.summary) : []),
       ...(s.report_gap ? field('Final report: ', `incomplete in the log (${clean(s.report_gap, 200)})`) : []),
       `PR: ${r?.pr ?? 'none'}`,
-      ...field('Branch: ', r?.branch ?? 'none'),
+      `Branch: ${r?.branch ?? 'none'}`,
       `Session: ${o.url ?? 'no link'}`,
       `Details: /kharos:result ${s.id}`,
     ].join('\n');
