@@ -18,7 +18,7 @@ import { saveConfirmation } from '../src/org-confirmations.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, hookSnapshot, type HookFiles } from '../src/permission-hook.ts';
 import { loadRegistry } from '../src/registry.ts';
 import { SETTINGS_PATH } from '../src/settings.ts';
-import { HEADS_OK, sandbox, writeConfig, type Sandbox } from './helpers.ts';
+import { HEADS_OK, sandbox, WIDE, writeConfig, type Sandbox } from './helpers.ts';
 
 /** An organization policy with example rules; never a real one. */
 const POLICY_JSON = { permissions: { ask: ['Bash(psql:*)'], deny: [] } };
@@ -236,9 +236,9 @@ test('side branch, end to end: the guard keeps the commit out of pull requests, 
     managedPolicy: () => POLICY,
     repoRole: () => 'admin',
   };
-  const doctor = formatChecks(runDoctor(sb.paths, { now, env: sb.env }, deps));
+  const doctor = formatChecks(runDoctor(sb.paths, { now, env: sb.env }, deps), { look: WIDE });
   const hookLine = doctor.split('\n').find((l) => l.includes('demo: permission hook')) ?? '';
-  assert.match(hookLine, new RegExp(`^warn  demo: permission hook: example/demo@main has the kharos permission hook until ${rules.expires}: 0 allow pattern\\(s\\), 1 mirrored organization ask rule\\(s\\), any other prompt allowed by the unblock preset`));
+  assert.match(hookLine, new RegExp(`^  warn  demo: permission hook: example/demo@main has the kharos permission hook until ${rules.expires}: 0 allow pattern\\(s\\), 1 mirrored organization ask rule\\(s\\), any other prompt allowed by the unblock preset`));
   assert.doesNotMatch(hookLine, /denied with the allowed forms/);
   assert.match(hookLine, /its rules were written for launch k-0001, on that launch's side branch, so they likely came in with a merged pull request; remove them/);
 
@@ -309,7 +309,7 @@ test('launch: an allow rule of a lapsed hook on the launch branch never reaches 
   const rulesFile = path.join(merger.dir, HOOK_RULES_PATH);
   const old = JSON.parse(fs.readFileSync(rulesFile, 'utf8'));
   fs.writeFileSync(rulesFile, JSON.stringify({ ...old, allow: ['npm run lint'] }, null, 2) + '\n');
-  fs.writeFileSync(path.join(merger.dir, 'package.json'), JSON.stringify({ scripts: { db: 'psql -h 127.0.0.1 -U dev -d app -c "select 1"' } }));
+  fs.writeFileSync(path.join(merger.dir, 'package.json'), JSON.stringify({ scripts: { db: 'psql -h 127.0.0.1 -U dev -d app -f sql/check.sql' } }));
   merger.g('add', '-A');
   merger.g('commit', '-q', '-m', 'chore: hooks by mistake (#7)');
   merger.g('push', '-q', 'origin', 'main');

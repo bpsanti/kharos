@@ -214,8 +214,8 @@ test('permission hook: a prefix rule off its short list, from a rules file an ol
   const repo = path.join(sb.dir, 'repo');
   fs.mkdirSync(path.join(repo, '.claude', 'hooks'), { recursive: true });
   fs.writeFileSync(path.join(repo, HOOK_SCRIPT_PATH), shippedScript());
-  // What automatic preflight of an older kharos wrote on its own, with no "broad": true.
-  const old = { version: 1, allow: [], prefix: ['Bash(awk:*)', 'Bash(find:*)', 'Bash(git log:*)', 'Bash(rsync:*)', 'Bash(sed:*)', 'Bash(tar:*)', 'Bash(ls:*)'], mirror: [] };
+  // What automatic preflight of an older kharos wrote on its own, with no "broad": true; stamped with a live expiry, so the hook decides.
+  const old = { version: 1, launch: 'k-0009', expires: new Date(Date.now() + 3600_000).toISOString(), allow: [], prefix: ['Bash(awk:*)', 'Bash(find:*)', 'Bash(git log:*)', 'Bash(rsync:*)', 'Bash(sed:*)', 'Bash(tar:*)', 'Bash(ls:*)'], mirror: [] };
   const ask = (rules: unknown, command: string) => {
     fs.writeFileSync(path.join(repo, HOOK_RULES_PATH), JSON.stringify(rules));
     const r = spawnSync('/bin/sh', ['-c', HOOK_COMMAND], { input: JSON.stringify(bash(command)), encoding: 'utf8', env: { PATH: process.env.PATH ?? '', CLAUDE_PROJECT_DIR: repo, CLAUDE_CODE_REMOTE: 'true' } });
@@ -479,7 +479,7 @@ test('doctor: reads the managed-policy copy, warns about the ask rules that stop
   assert.match(hook?.detail ?? '', /1 allow pattern\(s\), 2 mirrored organization ask rule\(s\), any other prompt denied/);
   assert.match(hook?.detail ?? '', /1 broad rule\(s\), which allow any command they cover in this repository's cloud sessions, with no person asked: Bash\(\*\.db\.example\.com\*\)$/);
   // A rules file an older kharos wrote with a prefix rule off the hook's short list: the hook ignores it, and says so.
-  const oldFiles: HookFiles = { ...files, rules: JSON.stringify({ version: 1, allow: [], prefix: ['Bash(find:*)', 'Bash(ls:*)'], mirror: [] }) };
+  const oldFiles: HookFiles = { ...files, rules: JSON.stringify({ version: 1, expires: STAMP.expires, allow: [], prefix: ['Bash(find:*)', 'Bash(ls:*)'], mirror: [] }) };
   const oldHook = runDoctor(sb.paths, { now: T0, env: sb.env }, { ...withHook, hookFiles: () => ({ status: 'found', files: oldFiles }) }).find((c) => c.name === 'demo: permission hook');
   assert.equal(oldHook?.level, 'warn');
   assert.match(oldHook?.detail ?? '', /1 prefix rule\(s\) allow a program with any arguments, which amounts to allowing any command, and the hook ignores them: Bash\(find:\*\)$/);
