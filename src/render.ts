@@ -175,7 +175,8 @@ export function renderChecklist(rows: readonly CheckRow[], look: Look): string[]
     lines.push(...hang(lead, under, r.text, width, { narrow }));
     for (const m of r.more) {
       const pad = /^ */.exec(m)![0];
-      lines.push(...hang(under + pad, under + pad, m.slice(pad.length), width, { narrow: narrow + pad }));
+      const marker = /^\d+\. /.exec(m.slice(pad.length))?.[0] ?? '';
+      lines.push(...hang(under + pad, under + pad + ' '.repeat(marker.length), m.slice(pad.length), width, { narrow: narrow + pad }));
     }
   }
   return lines;
