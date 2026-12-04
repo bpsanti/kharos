@@ -8,6 +8,7 @@ import { actionNames } from '../src/actions.ts';
 import { main, runHook } from '../src/cli.ts';
 import { accountChecks, formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { recordAccess } from '../src/repo.ts';
+import { PLAIN } from '../src/render.ts';
 import { saveEnvironments } from '../src/state.ts';
 import { captured, frontmatter, HEADS_EMPTY, HEADS_OK, sandbox, T0, writeConfig, WIDE } from './helpers.ts';
 
@@ -39,6 +40,24 @@ test('doctor: a ready profile passes, with the Claude side still to be seen', ()
   assert.match(text, /demo: environment: env_01TESTENVIRONMENT \(used by 2/);
   assert.match(text, /Ready to launch; Claude's GitHub access is not confirmed yet for demo/);
   assert.doesNotMatch(formatChecks(checks, { look: WIDE }), /^ {2}info/m, 'information lines show only with --verbose');
+});
+
+test('doctor: the closing verdict wraps within the width like the checks above it, keeping every word', () => {
+  const sb = sandbox();
+  writeConfig(sb, {
+    profiles: {
+      demo: { repo: 'https://github.com/example/demo', environment: 'env_01TESTENVIRONMENT' },
+      'payments-service-staging': { repo: 'https://github.com/example/payments-service', environment: 'env_01TESTENVIRONMENT' },
+    },
+  });
+  saveEnvironments(sb.paths, [{ id: 'env_01TESTENVIRONMENT', routines: 2, last_used: null }], T0);
+  const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env }, deps()), { look: PLAIN });
+  // The doctor skill shows this output in a code block as it is, so no line may pass the look's width.
+  for (const line of text.split('\n')) assert.ok(line.length <= PLAIN.width, `within ${PLAIN.width} columns: ${line}`);
+  assert.match(
+    text.replace(/\n/g, ' '),
+    /Ready to launch; Claude's GitHub access is not confirmed yet for demo, payments-service-staging: the first launch checks it before any session starts, at no cost\./,
+  );
 });
 
 test('doctor: every plan that runs cloud sessions passes, and the warning and the README name the same plans', () => {
