@@ -67,6 +67,8 @@ export function recordHookDecisions(paths: Paths, s: Session, added: readonly Lo
   const out: HookDecision[] = [];
   for (const e of added) {
     if (!isPermissionPrompt(e)) continue;
+    // Past the launch's expiry the hook says nothing, and the prompt waits for a person.
+    if (rules.expires !== undefined && Date.parse(e.ts) >= Date.parse(rules.expires)) continue;
     const tool = e.tool ?? 'unknown tool';
     const input = tool === 'Bash' ? { command: askedCommand(e, all) } : {};
     // A Bash line too cut to show its command cannot be attributed to a rule; only the unblock preset allows it.

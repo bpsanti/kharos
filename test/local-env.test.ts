@@ -104,16 +104,16 @@ test('local environment: with no declaration on the branch, a launch carries the
   // One commit: the hook, its configuration and the settings entry, then the saved declaration and the drafted script, nothing else.
   const written = forge.created[0]!;
   assert.equal(written.name, 'kharos/k-0001');
-  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH, 'tools/cloud/bootstrap.sh']);
+  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH, 'tools/cloud/bootstrap.sh']);
   assert.equal(written.files[DECLARATION_PATH], DECLARATION, 'the declaration as it was shown and saved');
   assert.equal(written.files['tools/cloud/bootstrap.sh'], SCRIPT);
   assert.equal(written.modes['tools/cloud/bootstrap.sh'], '100755', 'an executable script stays executable');
   assert.equal(written.files[SETUP_HOOK_PATH], shippedSetupHook());
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   assert.deepEqual(JSON.parse(written.files['.claude/settings.json']!).permissions, { deny: ['Bash(rm:*)'] }, 'the rest of the settings stays');
-  assert.match(written.message, /^chore: add the kharos in-session setup hook with the environment declaration kharos keeps for this repository for cloud session k-0001\n/);
+  assert.match(written.message, /^chore: add the kharos in-session setup hook with the environment declaration kharos keeps for this repository and the kharos guard for cloud session k-0001\n/);
   // The launch branch never changes: the session is told to keep that commit out of its pull request.
-  assert.match(bodyOf(sb, 'k-0001').job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook with the environment declaration kharos keeps for this repository for this session`));
+  assert.match(bodyOf(sb, 'k-0001').job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook with the environment declaration kharos keeps for this repository and the kharos guard for this session`));
   assert.match(setupLine(s) ?? '', /^environment setup: the environment of example\/demo saved on this machine goes on the side branch kharos\/k-0001 \(from main\), with a hook that runs tools\/cloud\/bootstrap\.sh as the session starts, unless the environment ran that same script\. main is not changed; \/kharos:close deletes the branch\.$/);
   assert.match(list(sb.paths, { all: false, now: T0 }, WIDE), /^  k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
   assert.match(show(sb.paths, 'k-0001', WIDE), /with the environment saved on this machine \(local environment\)/);
@@ -183,7 +183,7 @@ test('local environment: a repository script is read from the branch at the laun
   const s = launch(sb, same);
   assert.equal(s.session_setup?.status, 'applied');
   assert.deepEqual(same.reads, ['main', C], 'the script is read at the commit the side branch is made from');
-  assert.deepEqual(Object.keys(same.created[0]!.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH], "the repository's own script is not written again");
+  assert.deepEqual(Object.keys(same.created[0]!.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH], "the repository's own script is not written again");
   assert.doesNotMatch(setupLine(s) ?? '', /Note:/);
 
   const changed = `${SCRIPT}npm run build\n`;
@@ -217,7 +217,7 @@ test('local environment: a declaration on the launch branch wins, the saved one 
   const forge = fakeForge(branch);
   const s = launch(sb, forge, { session_setup: true });
   assert.deepEqual(s.session_setup, { status: 'applied', branch: 'kharos/k-0001', base: 'main', commit: N, script: 'tools/setup.sh', deleted_at: null });
-  assert.deepEqual(Object.keys(forge.created[0]!.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
+  assert.deepEqual(Object.keys(forge.created[0]!.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
   assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }, WIDE), /local environment/);
 
   // No answer in the profile: the saved environment turns nothing on by itself, so nothing is read or written for it.
@@ -828,7 +828,7 @@ test('local environment: save, share, the merged declaration wins and the saved 
   assert.ok(s.session_setup?.status === 'applied' && !s.session_setup.local, 'not the saved environment any more');
   assert.equal(s.revision, `kharos/${s.id}`);
   const written = after.created[0]!;
-  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
+  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/[^ ]+ \(from main\) runs tools\/cloud\/bootstrap\.sh as the session starts/);
   const row = list(sb.paths, { all: false, now: T0 }, WIDE).split('\n').find((l) => new RegExp(`^(?: {2}|▎ )${s.id} `).test(l));

@@ -7,6 +7,10 @@
 // person's approval. It decides only in cloud sessions (CLAUDE_CODE_REMOTE=true), where no person
 // watches the prompt; in any other session it says nothing and the prompt shows as usual.
 //
+// The rules belong to one launch: they name it (`launch`) and say until when they hold (`expires`). After
+// that, or in a rules file with no expiry, the hook says nothing and the prompt shows as usual, so these
+// files make no decision once they outlive their session, even on a branch they were merged into by mistake.
+//
 // - A Bash call that is one simple command (no chaining, pipe, substitution, redirection, variable or
 //   glob) and matches one of the rules file's allow patterns word by word is allowed.
 // - The same for a mirrored rule: an ask rule of the organization's managed settings that the person
@@ -49,7 +53,7 @@ export const UNBLOCK_RULE = 'unblock';
 export const REFUSAL_PREFIX = 'Refused by the kharos permission hook';
 
 /**
- * @typedef {{ allow: string[], mirror: string[], prefix?: string[], confirmed?: string[], broad?: boolean, unblock?: boolean }} HookRules
+ * @typedef {{ allow: string[], mirror: string[], prefix?: string[], confirmed?: string[], broad?: boolean, unblock?: boolean, launch?: string, expires?: string }} HookRules
  * @typedef {{ ok: true, words: string[] } | { ok: false, why: string }} Split
  * @typedef {{ ok: true, words: (string | null)[] } | { ok: false, why: string }} Pattern
  * @typedef {{ behavior: 'allow', rule: string, source: 'allow' | 'mirror' | 'prefix' | 'unblock', broad: boolean }} Allow
@@ -438,6 +442,8 @@ export function readHookRules(value) {
   };
   if (o.broad !== undefined && typeof o.broad !== 'boolean') throw new Error('"broad" must be true or false');
   if (o.unblock !== undefined && typeof o.unblock !== 'boolean') throw new Error('"unblock" must be true or false');
+  if (o.launch !== undefined && (typeof o.launch !== 'string' || !LAUNCH_RE.test(o.launch))) throw new Error('"launch" must be a kharos session id');
+  if (o.expires !== undefined && (typeof o.expires !== 'string' || !ISO_RE.test(o.expires) || Number.isNaN(Date.parse(o.expires)))) throw new Error('"expires" must be a UTC time such as 2026-12-01T12:00:00Z');
   const broad = o.broad === true;
   const allow = list(o.allow, 'allow');
   for (const p of allow) {
@@ -462,7 +468,25 @@ export function readHookRules(value) {
   if (prefix.length) out.prefix = prefix;
   if (confirmed.length) out.confirmed = confirmed;
   if (o.unblock === true) out.unblock = true;
+  if (typeof o.launch === 'string') out.launch = o.launch;
+  if (typeof o.expires === 'string') out.expires = o.expires;
   return out;
+}
+
+/** A kharos session id, as a rules file names its launch. */
+const LAUNCH_RE = /^k-(?:[a-z][a-z0-9-]*-)?\d{4,}$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+/**
+ * Why the rules make no decision at `now` (milliseconds), or null while they hold: past their expiry, or
+ * with none, since kharos writes one in every rules file of a launch.
+ * @param {HookRules} rules
+ * @param {number} now
+ */
+export function rulesLapsed(rules, now) {
+  if (rules.expires === undefined) return 'the rules file has no expiry';
+  if (Date.parse(rules.expires) <= now) return `the rules expired at ${rules.expires}`;
+  return null;
 }
 
 /** @param {string} tool */
@@ -601,7 +625,10 @@ async function main() {
   }
   if (typeof input !== 'object' || input === null) return;
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const d = decide(/** @type {Record<string, unknown>} */ (input), loadHookRules(path.join(here, '..', RULES_FILE)));
+  const rules = loadHookRules(path.join(here, '..', RULES_FILE));
+  // Rules past their launch say nothing: the prompt shows as it would without the hook.
+  if (!('error' in rules) && rulesLapsed(rules, Date.now()) !== null) return;
+  const d = decide(/** @type {Record<string, unknown>} */ (input), rules);
   process.stdout.write(JSON.stringify(hookOutput(d)) + '\n');
 }
 

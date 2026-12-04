@@ -21,6 +21,7 @@ It is not tried again by itself: what came of it is printed, and `/kharos:run --
 A launch starts on the branch asked for, unless something has to be in the clone for that session alone: the permission hook of unblock all ([permissions.md](permissions.md#unblock-all)), or the hook of the in-session setup ([setup.md](setup.md#the-in-session-setup)), with the environment saved on this machine when the branch declares none ([setup.md](setup.md#the-environment-kept-on-this-machine)).
 Then kharos makes a branch `kharos/<id>` on GitHub, one commit on top of the branch asked for, and the session starts there.
 It is made through the GitHub API with your `gh`, so no checkout changes; the session is told to keep that commit out of its work, and `/kharos:close` deletes the branch while its tip is still that commit.
+That commit also holds a guard that refuses a pull request still carrying it, and its permission rules stop acting three days after the launch ([permissions.md](permissions.md#keeping-the-side-commit-out-of-pull-requests)).
 
 ## When an answer is lost
 

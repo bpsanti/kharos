@@ -35,6 +35,16 @@
   - `kharos result` stays as it is: it carries long text from the session that must stay whole.
   - `kharos accounts` and `kharos env` stay as they are: short lists, with no state column and no waiting group.
   - The launch lines of `kharos prepare` stay as they are: they are instructions the model acts on.
+- The commit of a launch's side branch `kharos/<id>` can no longer act for long, or reach a pull request unnoticed in the session ([#59](https://github.com/bpsanti/kharos/issues/59)).
+  Its permission rules now name the launch and expire three days after it: past that, or in a rules file with no expiry, the hook makes no decision, even in a cloud session and with the unblock preset, so a copy merged into a branch by mistake stops acting by itself.
+  The hook cannot tell which session it runs in, so it relies on the expiry alone.
+  See [docs/permissions.md](docs/permissions.md#keeping-the-side-commit-out-of-pull-requests).
+- Every side branch also gets a guard, `.claude/hooks/kharos-guard.mjs`, a `PreToolUse` hook of cloud sessions that refuses a pull request (`gh pr create`, `gh api` posting to pulls, `hub pull-request`, a GitHub connector tool that creates one) whose head still carries that commit, and a `git push` into the launch branch that does, with the two commands that take it out.
+  A push of the session's own branch goes through, so its work in progress is saved and the hooks stay in its working tree until the end.
+- A launch's rules are its own: it takes nothing from the rules file the launch branch already carries, neither the unblock preset, mirrored or broad rules nor narrow ones, so a launch whose confirmation lapsed starts with its narrow rules alone, as it says, even from a branch that has the preset, and a lapsed rule of the branch never acts again with a new expiry.
+  The preflight suggests a rule the branch's hook allows all the same, since the side branch writes its own rules over the branch's.
+- When the launch branch itself carries the permission hook's files, the launch says so plainly (which launch they were written for, and what they do there) instead of "the suggested rules are on the branch already", and still writes its own rules to a side branch while that hook answers prompts there; when it has lapsed and the launch has no rule of its own, the session starts on the launch branch as before, and the lapsed rules get no new expiry.
+  `/kharos:doctor` says until when a branch's hook rules act or that they expired, warns about rules written for a launch, and with the unblock preset no longer also says that every other prompt is denied.
 
 ## 0.6.0
 
