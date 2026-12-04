@@ -333,5 +333,11 @@ npm run validate     # claude plugin validate . --strict
 npm run build        # compile to dist/, which only the npm package ships
 ```
 
+## Contributing
+
+Pull requests are welcome.
+Every pull request to `main` is raised through [no-mistakes](https://github.com/kunchenguid/no-mistakes); [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the steps and the conventions.
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says.
+
 This project is not affiliated with or endorsed by Anthropic.
 It works with Claude Code.
