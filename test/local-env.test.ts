@@ -116,7 +116,7 @@ test('local environment: with no declaration on the branch, a launch carries the
   assert.match(bodyOf(sb, 'k-0001').job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook with the environment declaration kharos keeps for this repository for this session`));
   assert.match(setupLine(s) ?? '', /^environment setup: the environment of example\/demo saved on this machine goes on the side branch kharos\/k-0001 \(from main\), with a hook that runs tools\/cloud\/bootstrap\.sh as the session starts, unless the environment ran that same script\. main is not changed; \/kharos:close deletes the branch\.$/);
   assert.match(list(sb.paths, { all: false, now: T0 }, WIDE), /^  k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
-  assert.match(show(sb.paths, 'k-0001'), /with the environment saved on this machine \(local environment\)/);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /with the environment saved on this machine \(local environment\)/);
   assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true, 'the launch does not change the profile');
 });
 

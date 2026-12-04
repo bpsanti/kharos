@@ -4,6 +4,7 @@
 
 import crypto from 'node:crypto';
 import type { Profile } from './config.ts';
+import { clip, stripAnsi } from './render.ts';
 
 export const DONE_MARK = 'KHAROS-DONE';
 export const QUESTION_MARK = 'KHAROS-QUESTION';
@@ -161,11 +162,15 @@ export function sha256(text: string): string {
   return crypto.createHash('sha256').update(text).digest('hex');
 }
 
-/** Removes control characters and cuts a remote string before it reaches an event or a person. */
+/**
+ * A remote string made safe to show on one line before it reaches an event or a person: escape sequences and
+ * control characters (bidirectional overrides included) are taken out, runs of space become one, and it is cut
+ * to `max` columns.
+ */
 export function clean(text: string, max: number): string {
   // eslint-disable-next-line no-control-regex
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim();
-  return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
+  const flat = stripAnsi(text).replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim();
+  return clip(flat, max);
 }
 
 /** Extracts the JSON object that follows a mark in a text, or null when there is none or it is cut. */

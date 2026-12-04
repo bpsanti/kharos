@@ -305,7 +305,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       }
       case 'show': {
         const at = session();
-        say(at, cmd.show(at.paths, at.ref));
+        say(at, cmd.show(at.paths, at.ref, lookFor(process.stdout, env)));
         return 0;
       }
       case 'fire': {

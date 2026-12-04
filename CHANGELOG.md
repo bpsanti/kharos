@@ -21,6 +21,16 @@
 - `kharos list`, `kharos setup` and `kharos doctor` color their text when it goes to a terminal (the bar and the waiting group in yellow, states in green or red, links and the footer dimmed), and never when `NO_COLOR` is set or the text goes to a pipe, a file or Claude Code.
 - `kharos list --json` and `kharos setup ... --json` print the list and the checklist as data.
 - The skills of `/kharos:list`, `/kharos:setup` and `/kharos:doctor` ask the model to show these outputs in a code block, exactly as printed, never re-wrapped.
+- `kharos show`, what `/kharos:run` prints after a launch, wraps each line at 98 columns under its own text, keeps the id and the state on its first line, and on a terminal draws the id in bold, the state in its color and the link dimmed.
+  The end report the follower prints wraps its long lines the same way, with no color: it reaches the follower agent inside the JSON of `kharos wait`.
+  Neither says anything new.
+- Text from a cloud session, wherever kharos shows it, loses its escape codes as well as its control characters, and is cut by characters, never in the middle of one.
+- The other outputs a person sees were checked against the look of the launch videos:
+  - `/kharos:list`, the `/kharos:setup` checklist and `/kharos:doctor`: the new layout above.
+  - `kharos show` and the follower's end report: wrapped at 98 columns, as above.
+  - `kharos result` stays as it is: it carries long text from the session that must stay whole.
+  - `kharos accounts` and `kharos env` stay as they are: short lists, with no state column and no waiting group.
+  - The launch lines of `kharos prepare` stay as they are: they are instructions the model acts on.
 
 ## 0.6.0
 

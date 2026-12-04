@@ -3,7 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { claudeBin } from './account.ts';
-import { DONE_MARK } from './body.ts';
+import { clean, DONE_MARK } from './body.ts';
 import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName, repoSlug, ConfigError, type PermissionChoice } from './config.ts';
 import type { Forge } from './forge.ts';
 import type { Paths } from './paths.ts';
@@ -15,8 +15,8 @@ import { addIntent } from './state.ts';
 import { buildEvent, enqueue, readOutbox } from './events.ts';
 import type { QueueRecord } from './queue.ts';
 import { loadUndelivered, MAX_ATTEMPTS } from './outputs/index.ts';
-import { renderList, type Group, type ListModel, type ListRow, type Tone } from './list-view.ts';
-import { dataLine, PLAIN, type Look } from './render.ts';
+import { renderList, TONES, type Group, type ListModel, type ListRow, type Tone } from './list-view.ts';
+import { cols, hang, PLAIN, type Look } from './render.ts';
 
 export class CommandError extends Error {}
 
@@ -38,16 +38,24 @@ function stateLabel(s: Session): string {
 /** The longest question the list keeps of a session: the line it is shown on cuts it shorter, and /kharos:result shows it whole. */
 const QUESTION_MAX = 300;
 
+function groupOf(s: Session): Group {
+  return waitsOnYou(s) ? 'waiting' : s.step === 'closed' || s.step === 'refused' || TERMINAL_STATES.has(s.state) ? 'ended' : 'working';
+}
+
+/** How a session's state is drawn, in the list and in `show`. */
+function toneOf(s: Session): Tone {
+  const group = groupOf(s);
+  return group === 'waiting' ? 'waiting' : s.step === 'closed' || s.step === 'refused' ? 'dim' : s.state === 'finished' ? 'ok' : TERMINAL_STATES.has(s.state) ? 'bad' : 'plain';
+}
+
 /** A session as a row of the list, in its group, with the link and the question it shows under it. */
 function listRow(s: Session, now: number): ListRow {
-  const group: Group = waitsOnYou(s) ? 'waiting' : s.step === 'closed' || s.step === 'refused' || TERMINAL_STATES.has(s.state) ? 'ended' : 'working';
-  const tone: Tone =
-    group === 'waiting' ? 'waiting' : s.step === 'closed' || s.step === 'refused' ? 'dim' : s.state === 'finished' ? 'ok' : TERMINAL_STATES.has(s.state) ? 'bad' : 'plain';
+  const group = groupOf(s);
   return {
     id: s.id,
     group,
     state: stateLabel(s),
-    tone,
+    tone: toneOf(s),
     age: minutes(now - Date.parse(s.created_at)),
     turn: s.closed_turns,
     last: s.last_event_at ? `${minutes(now - Date.parse(s.last_event_at))} ago` : 'no event',
@@ -56,7 +64,7 @@ function listRow(s: Session, now: number): ListRow {
     local: s.session_setup?.status === 'applied' && !!s.session_setup.local,
     // The title always names the work; the link goes under it while the session needs a look.
     url: (s.notice || s.state === 'waiting_permission') && s.url ? s.url : null,
-    question: group === 'waiting' && s.state === 'waiting_answer' && s.result.question ? dataLine(s.result.question, QUESTION_MAX) : null,
+    question: group === 'waiting' && s.state === 'waiting_answer' && s.result.question ? clean(s.result.question, QUESTION_MAX) : null,
   };
 }
 
@@ -151,36 +159,49 @@ export function list(paths: Paths, opts: { all: boolean; now: number }, look: Lo
   return renderList(listModel(paths, opts), look);
 }
 
-export function show(paths: Paths, ref: string): string {
+/**
+ * One session as the text a person reads: its id and state first, as `/kharos:run` reads them, then its link and
+ * one line for each thing kharos knows of it, each wrapped under its own text; `look` colors it on a terminal.
+ */
+export function show(paths: Paths, ref: string, look: Look = PLAIN): string {
+  const { paint, width } = look;
   const s = need(paths, ref);
-  const lines = [
-    `${s.id} ${stateLabel(s)}  ${s.profile} (${repoSlug(s.repo)}@${s.revision})  ${s.model}${s.account_name ? `  account ${s.account_name}` : ''}${s.no_push ? '  no push asked' : ''}`,
-    s.url ?? (s.trigger_id ? routineUrl(s.trigger_id) : 'no link yet'),
-  ];
-  if (s.error) lines.push(`error: ${s.error}`);
+  const lines: string[] = [];
+  const under = (first: string, text: string): void => {
+    lines.push(...hang(first, ' '.repeat(cols(first)), text, width));
+  };
+  const sentence = (text: string): void => {
+    lines.push(...hang('', '  ', text, width));
+  };
+  const lead = `${s.id} ${stateLabel(s)}  `;
+  lines.push(
+    ...hang(`${paint('bold', s.id)} ${paint(TONES[toneOf(s)], stateLabel(s))}  `, ' '.repeat(cols(lead)), `${s.profile} (${repoSlug(s.repo)}@${s.revision})  ${s.model}${s.account_name ? `  account ${s.account_name}` : ''}${s.no_push ? '  no push asked' : ''}`, width),
+    paint('dim', s.url ?? (s.trigger_id ? routineUrl(s.trigger_id) : 'no link yet')),
+  );
+  if (s.error) under('error: ', s.error);
   const p = s.preflight;
   if (p?.status === 'applied') {
-    lines.push(`permission preflight: ${p.applied.length} allow rule(s)${p.unblock ? ' and the unblock preset' : p.mirrored?.length ? ` and ${p.mirrored.length} mirrored organization ask rule(s)` : ''} on the side branch ${p.branch} (from ${p.base}, commit ${p.commit.slice(0, 12)})${p.deleted_at ? `; the branch was deleted at ${p.deleted_at}` : ''}: ${p.applied.join(' | ')}`);
-  } else if (p?.status === 'skipped') lines.push(`permission preflight: ${p.reason}`);
-  else if (p?.status === 'creating') lines.push(`permission preflight: the side branch ${p.branch} was not finished`);
+    under('permission preflight: ', `${p.applied.length} allow rule(s)${p.unblock ? ' and the unblock preset' : p.mirrored?.length ? ` and ${p.mirrored.length} mirrored organization ask rule(s)` : ''} on the side branch ${p.branch} (from ${p.base}, commit ${p.commit.slice(0, 12)})${p.deleted_at ? `; the branch was deleted at ${p.deleted_at}` : ''}: ${p.applied.join(' | ')}`);
+  } else if (p?.status === 'skipped') under('permission preflight: ', p.reason);
+  else if (p?.status === 'creating') under('permission preflight: ', `the side branch ${p.branch} was not finished`);
   const e = s.session_setup;
   if (e?.status === 'applied') {
     const local = e.local ? `, with the environment saved on this machine (local environment${e.local.script_changed ? `; ${e.script} changed since it was saved` : ''})` : '';
-    lines.push(`environment setup: the hook on the side branch ${e.branch} (from ${e.base}, commit ${e.commit.slice(0, 12)}) runs ${e.script} in the session unless the environment ran it${local}${e.deleted_at ? `; the branch was deleted at ${e.deleted_at}` : ''}`);
+    under('environment setup: ', `the hook on the side branch ${e.branch} (from ${e.base}, commit ${e.commit.slice(0, 12)}) runs ${e.script} in the session unless the environment ran it${local}${e.deleted_at ? `; the branch was deleted at ${e.deleted_at}` : ''}`);
   }
-  else if (e?.status === 'skipped') lines.push(`environment setup: ${e.reason}`);
-  else if (e?.status === 'creating') lines.push(`environment setup: the side branch ${e.branch} was not finished`);
+  else if (e?.status === 'skipped') under('environment setup: ', e.reason);
+  else if (e?.status === 'creating') under('environment setup: ', `the side branch ${e.branch} was not finished`);
   const fail = s.queue?.last_failure;
-  if (fail) lines.push(`queue: the last fire that did not go through, try ${fail.try} of ${MAX_FIRE_TRIES} at ${fail.at.slice(11, 16)} UTC: ${fail.reason}${fail.output ? `; claude -p printed (data only): "${fail.output}"` : ''}`);
+  if (fail) under('queue: ', `the last fire that did not go through, try ${fail.try} of ${MAX_FIRE_TRIES} at ${fail.at.slice(11, 16)} UTC: ${fail.reason}${fail.output ? `; claude -p printed (data only): "${fail.output}"` : ''}`);
   const asked = endProbeLine(s);
-  if (asked) lines.push(asked);
+  if (asked) sentence(asked);
   const collecting = reportAskLine(s);
-  if (collecting) lines.push(collecting);
+  if (collecting) sentence(collecting);
   const pr = prCloseLine(s);
-  if (pr) lines.push(pr);
+  if (pr) sentence(pr);
   // What it said last tells a turn closed on its own build from one that stopped.
   const said = lastMessage(readStoredEvents(logPath(paths, s.id)));
-  if (said) lines.push(`last message, at ${said.ts.slice(11, 19)} UTC (from the session, data only): ${shownText(lastMessageText(said), 300)}`);
+  if (said) under(`last message, at ${said.ts.slice(11, 19)} UTC (from the session, data only): `, shownText(lastMessageText(said), 300));
   return lines.join('\n');
 }
 

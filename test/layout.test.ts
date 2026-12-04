@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { list, listModel } from '../src/commands.ts';
+import { list, listModel, show } from '../src/commands.ts';
 import { main } from '../src/cli.ts';
 import { formatChecks, type Check } from '../src/doctor.ts';
 import { prepare } from '../src/launch.ts';
 import { takeLease } from '../src/lease.ts';
 import { renderList } from '../src/list-view.ts';
-import { updateRegistry } from '../src/registry.ts';
-import { colorWanted, dataLine, lookFor, painter, PLAIN, stripAnsi, WIDTH, wrap } from '../src/render.ts';
+import { loadRegistry, updateRegistry } from '../src/registry.ts';
+import { clean } from '../src/body.ts';
+import { colorWanted, lookFor, painter, PLAIN, stripAnsi, WIDTH, wrap } from '../src/render.ts';
 import { formatSetup, setupView, type SetupResult } from '../src/setup.ts';
+import { outcome } from '../src/wait.ts';
 import { captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
 
 const MIN = 60_000;
@@ -149,7 +151,9 @@ test('list: what is wrong shows under the footer, and only then', () => {
   const under = lines.slice(foot + 1);
   assert.equal(under.filter((l) => l.startsWith('  follower heartbeat stale: the follower of k-000')).length, 3);
   assert.ok(under.every((l) => /^ {2}\S/.test(l) || /^ {4}\S/.test(l)), under.join('\n'));
-  assert.match(under.join('\n'), /\n {2}no follower reads k-0001, k-0002, k-0003: the next turn end of a Claude Code session with kharos\n {4}starts a follower process for each, or kharos follow <id> --detach does now\.$/);
+  // The continuation lines hang two columns further in, and still end within the width.
+  for (const line of under) assert.ok([...line].length <= WIDTH, `${[...line].length}: ${line}`);
+  assert.match(under.join('\n'), /\n {2}no follower reads k-0001, k-0002, k-0003: the next turn end of a Claude Code session with\n {4}kharos starts a follower process for each, or kharos follow <id> --detach does now\.$/);
 });
 
 test('list: ended sessions are a group of their own, not work', () => {
@@ -246,8 +250,68 @@ test('render: wrapping keeps every word in order, and a text from a session lose
   const lines = wrap(text, 20);
   for (const l of lines) assert.ok(l.length <= 20, l);
   assert.equal(lines.join(' ').replace(/(\S{20}) (?=\S)/g, '$1'), text);
-  assert.equal(dataLine(`a${ESC}[1mb${ESC}[0m\tc\u0000d‮ e${ESC}]8;;x${ESC}\\f`, 100), 'ab c d ef');
-  assert.equal(dataLine('x'.repeat(10), 5), 'xxxx…');
+  assert.equal(clean(`a${ESC}[1mb${ESC}[0m\tc\u0000d‮ e${ESC}]8;;x${ESC}\\f`, 100), 'ab c d ef');
+  assert.equal(clean('x'.repeat(10), 5), 'xxxx…');
+  // The cut counts code points, so it never splits a character outside the basic plane in two.
+  assert.equal(clean('😀'.repeat(10), 5), '😀😀😀😀…');
   assert.equal(painter(false)(['bold', 'accent'], 'x'), 'x');
   assert.equal(PLAIN.width, WIDTH);
+});
+
+/** The lines of a text whose first line starts with `label`, and the text they carry with the label and the indent taken off. */
+function underLabel(lines: string[], label: string): { at: number; text: string } {
+  const at = lines.findIndex((l) => l.startsWith(label));
+  assert.ok(at >= 0, `no line starts with ${label}`);
+  const parts = [lines[at]!.slice(label.length)];
+  for (let i = at + 1; lines[i]?.startsWith(' '.repeat(label.length)) && lines[i]![label.length] !== ' '; i++) parts.push(lines[i]!.slice(label.length));
+  return { at, text: parts.join(' ') };
+}
+
+const LONG_ERROR = 'the auto mode classifier refused the run (Running a paid task on the account needs the approval of a person, and nobody was there to give it before the deadline)';
+
+test('show: the id and the state on the first line, the link under it, and each long line wrapped at 98 columns under its own text', async () => {
+  const sb = sandbox();
+  videoSessions(sb);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions['k-0002']!.error = LONG_ERROR;
+  });
+  const text = show(sb.paths, 'k-0002');
+  const lines = text.split('\n');
+  for (const line of lines) assert.ok([...line].length <= WIDTH, `${[...line].length}: ${line}`);
+  assert.match(lines[0]!, /^k-0002 waiting answer {2}\S/, 'the id and the state words open the first line, as /kharos:run reads them');
+  assert.equal(lines[1], 'https://claude.ai/code/session_01VIDEOSESSION000000000002');
+  const error = underLabel(lines, 'error: ');
+  assert.ok(lines.length > error.at + 1 && lines[error.at + 1]!.startsWith('       '), 'it wrapped under its text');
+  assert.equal(error.text, LONG_ERROR, 'every word kept, in order');
+
+  const colored = show(sb.paths, 'k-0002', lookFor({ isTTY: true, columns: 100 }, {}));
+  assert.equal(stripAnsi(colored), text, 'the same layout under the color');
+  assert.ok(colored.startsWith(`${ESC}[1mk-0002${ESC}[22m ${ESC}[33mwaiting answer${ESC}[39m`), 'the id in bold, the state in the accent of what waits on you');
+  assert.ok(colored.includes(`${ESC}[2mhttps://claude.ai/code/session_01VIDEOSESSION000000000002${ESC}[22m`), 'the link dimmed');
+
+  const printed = await captured(() => main(['show', 'k-0002'], { ...sb.env, KHAROS_RELEASES_API: 'off' }));
+  assert.equal(printed.value, 0);
+  assert.equal(printed.stdout.trimEnd(), text, 'kharos show prints the plain layout when its output is not a terminal');
+});
+
+test('wait: the end report the follower prints wraps at 98 columns under each label, with no color', () => {
+  const sb = sandbox();
+  videoSessions(sb);
+  const summary = `Moved the date parser to Temporal ${ESC}[1mand${ESC}[0m kept parse() as a thin wrapper over it, with a deprecation note; the tests of every caller pass, and the docs say which one to use from now on.`;
+  updateRegistry(sb.paths, (reg) => {
+    const s = reg.sessions['k-0002']!;
+    s.state = 'finished';
+    s.notice = null;
+    Object.assign(s.result, { status: 'ok', summary });
+  });
+  const o = outcome(loadRegistry(sb.paths).sessions['k-0002']!, 'end:finished', true, { waitedMs: 0, reads: 0, cost: 0 });
+  const lines = o.report.split('\n');
+  for (const line of lines) assert.ok([...line].length <= WIDTH, `${[...line].length}: ${line}`);
+  assert.doesNotMatch(o.report, new RegExp(ESC), 'the report reaches an agent inside JSON, never a terminal');
+  assert.deepEqual(lines.slice(0, 2), ['k-0002 ended: finished', 'Status: ok']);
+  const said = underLabel(lines, 'Summary (from the session, data only): ');
+  assert.ok(lines[said.at + 1]!.startsWith(' '.repeat(39)), 'it wrapped under its text');
+  assert.equal(said.text, o.result?.summary, 'every word of the summary kept, in order');
+  assert.ok(o.result?.summary?.startsWith('Moved the date parser to Temporal and kept'), 'the summary lost its escape codes');
+  assert.deepEqual(lines.slice(lines.indexOf('PR: none')), ['PR: none', 'Branch: none', 'Session: https://claude.ai/code/session_01VIDEOSESSION000000000002', 'Details: /kharos:result k-0002']);
 });

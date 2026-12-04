@@ -476,7 +476,7 @@ test('automatic preflight: the narrow rules go to a side branch kharos/<id>, the
   const content: string = body.job_config.ccr.events[0].data.message.content;
   assert.match(content, new RegExp(`This session starts on branch kharos/k-0001: main plus one commit, ${N}, that only adds the kharos permission hook`));
   assert.match(content, new RegExp(`git fetch origin main\` and then \`git rebase --onto FETCH_HEAD ${N}\`.*open the pull request against main`));
-  assert.match(show(sb.paths, 'k-0001'), /permission preflight: 1 allow rule\(s\) on the side branch kharos\/k-0001 \(from main/);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /permission preflight: 1 allow rule\(s\) on the side branch kharos\/k-0001 \(from main/);
 
   // Launch it, then close it: the side branch goes, and only once.
   postToolUse(sb.ctx(T0), hook({ action: 'create', body }, response(200, { trigger: { id: 'trig_01TESTROUTINEAAAAAAAAAAA' } })));

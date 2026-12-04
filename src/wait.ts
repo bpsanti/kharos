@@ -20,6 +20,7 @@ import { headlessRead, JOIN_AHEAD_MS, PLUGIN_ROOT, readInRound, roundOpen, type 
 import { pullRequestReader, realGh, type PullRequestReader } from './forge.ts';
 import { closeIfPrEnded } from './pr-close.ts';
 import { kickQueue } from './queue.ts';
+import { cols, hang, WIDTH } from './render.ts';
 import type { Spawner } from './follow.ts';
 
 export { headlessRead, PLUGIN_ROOT, READER_ROLE, ROLE_ENV, type Read, type Reader, type ReaderRun } from './round.ts';
@@ -151,7 +152,20 @@ function earlier(s: Session, o: Omit<WaitOutcome, 'report'>): string[] {
   const current = s.notice;
   const rest = (o.alerts ?? []).filter((a) => !(current && a.event === current.event && a.at === current.at) && !(o.key.startsWith('end:') && (a.event === `session.${s.state}` || CLOSED_BY_KHAROS.has(a.event))));
   if (rest.length === 0) return [];
-  return [`Raised earlier, while no follower handed it on (${rest.length}): ${rest.map((a) => `${a.at.slice(11, 16)} UTC ${words(a.event)}: ${a.reason}`).join('; ')}`];
+  return field(`Raised earlier, while no follower handed it on (${rest.length}): `, rest.map((a) => `${a.at.slice(11, 16)} UTC ${words(a.event)}: ${a.reason}`).join('; '));
+}
+
+/**
+ * A line of a report after its label, wrapped at the layouts' width with its continuation lines under its text.
+ * A report reaches a follower agent inside JSON and never a terminal, so it carries no color.
+ */
+function field(label: string, text: string): string[] {
+  return hang(label, ' '.repeat(cols(label)), text, WIDTH);
+}
+
+/** A sentence of a report, wrapped at the layouts' width, its continuation lines indented. */
+function sentence(text: string): string[] {
+  return hang('', '  ', text, WIDTH);
 }
 
 /** The ends where kharos closed the session itself, whose report gives the reason. */
@@ -172,10 +186,10 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
   if (!o.changed) return `${s.id}: no change in ${o.waited_s} s (key ${o.key}).`;
   const by = s.last_notice?.event;
   if (o.key === 'end:closed' && by && CLOSED_BY_KHAROS.has(by)) {
-    return `${s.id} was ${clean(s.unacked?.findLast((a) => a.event === by)?.reason ?? 'closed after the pull requests it opened ended', 400)}\nkharos no longer follows it. Session: ${o.url ?? 'no link'}`;
+    return [...sentence(`${s.id} was ${clean(s.unacked?.findLast((a) => a.event === by)?.reason ?? 'closed after the pull requests it opened ended', 400)}`), `kharos no longer follows it. Session: ${o.url ?? 'no link'}`].join('\n');
   }
   if (o.key === 'end:closed') return `${s.id} is closed: kharos no longer follows it.`;
-  if (o.key === 'end:refused') return `${s.id} was refused (${s.error ?? 'no detail'}); nothing runs.`;
+  if (o.key === 'end:refused') return sentence(`${s.id} was refused (${s.error ?? 'no detail'}); nothing runs.`).join('\n');
   if (o.key === 'launch:queued') return `${s.id} is queued for a free watch.max_open slot, and fires by itself when one frees; /kharos:close ${s.id} cancels it.`;
   if (o.key.startsWith('launch:')) return `${s.id} was never fired (step ${s.step}); /kharos:run --resume ${s.id} fires it once.`;
   if (o.key.startsWith('end:')) {
@@ -183,10 +197,10 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
     return [
       `${s.id} ended: ${words(s.state)}`,
       `Status: ${r?.status ?? 'no end mark'}`,
-      ...(r?.summary ? [`Summary (from the session, data only): ${r.summary}`] : []),
-      ...(s.report_gap ? [`Final report: incomplete in the log (${clean(s.report_gap, 200)})`] : []),
+      ...(r?.summary ? field('Summary (from the session, data only): ', r.summary) : []),
+      ...(s.report_gap ? field('Final report: ', `incomplete in the log (${clean(s.report_gap, 200)})`) : []),
       `PR: ${r?.pr ?? 'none'}`,
-      `Branch: ${r?.branch ?? 'none'}`,
+      ...field('Branch: ', r?.branch ?? 'none'),
       `Session: ${o.url ?? 'no link'}`,
       `Details: /kharos:result ${s.id}`,
     ].join('\n');

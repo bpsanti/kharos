@@ -561,7 +561,7 @@ test('queue: kharos list and show say what claude -p printed when a queued fire 
   const lines = await dispatchQueued(sb.paths, { env, spawner: () => process.pid, deliver: noDeliver, now: clock.now, wait });
   assert.match(shown, new RegExp(`^  queue: ${queued} \\(1st in line, .*; not fired: claude -p exited 1; claude -p printed \\(data only\\): "Error: OAuth token has expired\\. Please run /login" \\(try 1 of ${MAX_FIRE_TRIES} at 18:00 UTC, tried again at 18:10 UTC\\)\\)`, 'm'));
   assert.match(lines[0]!, /not fired \(claude -p exited 1\); claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"; left in the queue, tried again at 2026-11-27T18:10:00\.000Z$/);
-  assert.match(show(sb.paths, queued), /^queue: the last fire that did not go through, try 1 of 3 at 18:00 UTC: claude -p exited 1; claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"$/m);
+  assert.match(show(sb.paths, queued, WIDE), /^queue: the last fire that did not go through, try 1 of 3 at 18:00 UTC: claude -p exited 1; claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"$/m);
   const ev = readOutbox(sb.paths).find((x) => x.event.event === 'session.not_fired')?.event;
   assert.match(ev?.reason ?? '', /did not go through \(claude -p exited 1; claude -p printed \(data only\): "Error: OAuth token has expired\. Please run \/login"\); it is tried again at 18:10 UTC, 2 more time\(s\) at most/);
 });

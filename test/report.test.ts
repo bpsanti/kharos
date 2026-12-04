@@ -140,7 +140,7 @@ test('report: a session whose parts never reached the log is asked for each part
   const f = follower(sb, T0 + 90_000, () => log.text, (now) => (p, i, text) => {
     // While kharos collects the report the session holds its slot, and says so.
     slots.push(activeCount(loadRegistry(sb.paths)));
-    shown.push(show(sb.paths, id).split('\n')[2] ?? '');
+    shown.push(show(sb.paths, id, WIDE).split('\n')[2] ?? '');
     reportAnswers(log, now, REPORT, sent)(p, i, text);
   });
   const o = await f.run();
@@ -347,7 +347,7 @@ test('report: a request that cannot be sent is sent again, three times at most',
       throw new CommandError('not sent: network error');
     },
     {},
-    () => shown.push(show(down.paths, id).split('\n')[2] ?? ''),
+    () => shown.push(show(down.paths, id, WIDE).split('\n')[2] ?? ''),
   );
   assert.equal((await f.run()).key, 'end:finished');
   assert.deepEqual(tried, [reportAsk(1, null), reportAsk(1, null), reportAsk(1, null)]);

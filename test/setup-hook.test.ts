@@ -16,7 +16,7 @@ import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { HOOK_SCRIPT_PATH } from '../src/permission-hook.ts';
 import { loadRegistry } from '../src/registry.ts';
 import { planSetupHook, SETUP_COMMAND, SETUP_CONFIG_PATH, SETUP_HOOK_PATH, SETUP_TIMEOUT_S, shippedSetupHook, stampedScript } from '../src/setup-hook.ts';
-import { HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { HEADS_OK, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -247,7 +247,7 @@ test('launch: the in-session setup goes to the side branch, pinned to the script
   assert.equal(body.job_config.ccr.session_context.sources[0].git_repository.revision, 'kharos/k-0001');
   assert.match(body.job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook for this session`));
   assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/k-0001 \(from main\) runs tools\/cloud\/setup\.sh as the session starts, unless the environment ran that same script\./);
-  assert.match(show(sb.paths, 'k-0001'), /environment setup: the hook on the side branch kharos\/k-0001/);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /environment setup: the hook on the side branch kharos\/k-0001/);
 
   assert.match(close(sb.paths, 'k-0001', T0 + 1000, forge), /Deleted the side branch kharos\/k-0001 of example\/demo, which held only the commit kharos made for this launch/);
   assert.deepEqual(forge.deleted, ['kharos/k-0001']);

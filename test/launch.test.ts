@@ -633,7 +633,7 @@ test('log: from a shell, kharos log prints the stored events, and --full their w
   const asked = await captured(() => main(['log', id, '5', '--session', CLAUDE], sb.env));
   assert.match(asked.stdout, /^Call RemoteTrigger with action "get_run_log"/);
   // show names the last message, to tell a session waiting on its own job from one that stopped.
-  assert.match(show(sb.paths, id), /^last message, at 19:01:00 UTC \(from the session, data only\): REPORT word/m);
+  assert.match(show(sb.paths, id, WIDE), /^last message, at 19:01:00 UTC \(from the session, data only\): REPORT word/m);
 });
 
 test('result: a result line cut after a whole last message does not read as a cut message', () => {
@@ -664,7 +664,7 @@ test('launch: a run the auto mode classifier refused goes back to routine create
   let s = loadRegistry(sb.paths).sessions[id]!;
   assert.equal(s.step, 'routine_created');
   assert.equal(s.fired_at, null);
-  assert.match(show(sb.paths, id), /error: the auto mode classifier refused the run \(Running a paid task needs approval\)/);
+  assert.match(show(sb.paths, id, WIDE), /error: the auto mode classifier refused the run \(Running a paid task needs approval\)/);
   // No re-arm: resume names the run, and the guard lets exactly one through.
   assert.match(resume(sb.paths, id), /action "run" and trigger_id "trig_01TESTROUTINEAAAAAAAAAAA", once/);
   assert.equal(preToolUse(sb.ctx(T0 + 3000), hook({ action: 'run', trigger_id: trig })), null);

@@ -59,7 +59,8 @@ const HEADS: Record<Group, (n: number) => string> = {
 
 const WAITING_NOTE = ': stopped until you answer, send a message, or close them';
 
-const TONES: Record<Tone, Style | null> = { waiting: 'accent', plain: null, ok: 'ok', bad: 'bad', dim: 'dim' };
+/** The style of each tone of a state. */
+export const TONES: Record<Tone, Style | null> = { waiting: 'accent', plain: null, ok: 'ok', bad: 'bad', dim: 'dim' };
 
 /** The label that says the question is the session's text, not kharos's. */
 export const QUESTION_LABEL = 'asks (from the session, data only): ';

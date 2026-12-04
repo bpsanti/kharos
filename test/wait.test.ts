@@ -557,7 +557,9 @@ test('wait: a restarted follower sends the alerts no follower handed on, once, a
   assert.deepEqual(o.alerts?.map((a) => a.event), ['session.waiting_permission']);
   const report = o.report.split('\n');
   assert.match(report[0]!, /^k-0001 is .* now: https:\/\/claude\.ai\/code\/session_/);
-  assert.match(report[1]!, /^Raised earlier, while no follower handed it on \(1\): 20:21 UTC waiting permission: permission request for Bash \(a reason kharos cannot tell\)/);
+  // Wrapped at 98 columns, its second line under its text.
+  assert.equal(report[1], 'Raised earlier, while no follower handed it on (1): 20:21 UTC waiting permission: permission');
+  assert.match(report[2]!, /^ {52}request for Bash \(a reason kharos cannot tell\)/);
   assert.match(report.at(-1)!, /^To keep following k-0001, start the kharos:follow agent again/);
   assert.doesNotMatch(o.report, /kharos-probe|ask\.txt/);
 
@@ -751,7 +753,7 @@ test('wait: a session that gives no answer is asked only once, waits on the pers
   const listed = list(sb.paths, { all: false, now: c.now() }, WIDE).split('\n');
   assert.match(listed[0]!, /^▎ waiting on you \(1\): stopped until you answer, send a message, or close them$/);
   assert.match(listed[1]!, /^▎ k-0001  turn closed /);
-  assert.match(show(sb.paths, id), /^kharos asked it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration; it ends only with KHAROS-DONE$/m);
+  assert.match(show(sb.paths, id, WIDE), /^kharos asked it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration; it ends only with KHAROS-DONE$/m);
   // Later waits do not ask again and change nothing before remind_min.
   const later = await clocked(sb, c.now(), reader(sb, () => UNMARKED), { send, since: o.key }).run();
   assert.equal(later.changed, false);
@@ -787,7 +789,7 @@ test('wait: a question that does not go through is kept with its reason, and the
   const asked = journal(sb).find((e) => e.event === 'session.end_asked')!;
   assert.equal(asked.reason, 'its turn closed without a declaration, and kharos could not ask it whether it finished (not sent: the session is not reachable)');
   assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /kharos could not ask the session whether it finished at \d\d:\d\d UTC$/);
-  assert.match(show(sb.paths, id), /^kharos tried to ask it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration, and the message did not go through: not sent: the session is not reachable$/m);
+  assert.match(show(sb.paths, id, WIDE), /^kharos tried to ask it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration, and the message did not go through: not sent: the session is not reachable$/m);
 });
 
 test('wait: a session that goes on with its work after the question is running, and its next quiet turn is a new one to ask about', async () => {
@@ -928,9 +930,16 @@ test('pr close: an idle session whose pull request was merged is closed with a t
   assert.equal(ev[0]!.reason, `closed because the pull request it opened, ${PR}, was merged, and it sits idle: its turn closed with nothing declared`);
   // The stop is closed on the second read that shows it, where it would have been asked about.
   assert.ok(Date.parse(ev[0]!.at) - (T0 + 36_000) > 0 && Date.parse(ev[0]!.at) - (T0 + 36_000) <= 2 * 65_000);
-  assert.match(o.report, new RegExp(`^k-0001 was closed because the pull request it opened, ${PR.replace(/[./]/g, '\\$&')}, was merged, .*\\nkharos no longer follows it\\. Session: https://claude\\.ai/code/session_01TESTSESSIONAAAAAAAAAAA$`));
+  assert.equal(
+    o.report,
+    [
+      `k-0001 was closed because the pull request it opened, ${PR},`,
+      '  was merged, and it sits idle: its turn closed with nothing declared',
+      'kharos no longer follows it. Session: https://claude.ai/code/session_01TESTSESSIONAAAAAAAAAAA',
+    ].join('\n'),
+  );
   assert.doesNotMatch(o.report, /Raised earlier/);
-  assert.match(show(sb.paths, id), /^kharos closed it at \d\d:\d\d UTC: it sat idle once the pull requests it opened ended \(https:\/\/github\.com\/example\/demo\/pull\/7 merged\)$/m);
+  assert.match(show(sb.paths, id, WIDE), /^kharos closed it at \d\d:\d\d UTC: it sat idle once the pull requests it opened ended \(https:\/\/github\.com\/example\/demo\/pull\/7 merged\)$/m);
 });
 
 test('pr close: the slot an auto-close frees starts the dispatcher of a launch queued for it', async () => {

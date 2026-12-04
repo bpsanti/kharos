@@ -112,11 +112,11 @@ export function wrap(text: string, width: number): string[] {
 }
 
 /**
- * A text after a prefix, its continuation lines under its first character: `first` starts the first line,
- * `next` the others, both as wide once their color is set aside.
+ * A text after a prefix: `first` starts the first line and `next` the others, so the continuation lines sit
+ * under the text when both are as wide, or hang further in when `next` is wider. No line passes `width`.
  */
 export function hang(first: string, next: string, text: string, width: number): string[] {
-  const room = Math.max(MIN_TEXT, width - cols(stripAnsi(first)));
+  const room = Math.max(MIN_TEXT, width - Math.max(cols(stripAnsi(first)), cols(stripAnsi(next))));
   return wrap(text, room).map((line, i) => `${i === 0 ? first : next}${line}`);
 }
 
@@ -126,17 +126,6 @@ const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b
 
 export function stripAnsi(text: string): string {
   return text.replace(ANSI, '');
-}
-
-/**
- * A text that came from a cloud session, made safe to show on one line of a terminal: escape sequences and
- * control characters (bidirectional overrides included) are taken out, runs of space become one, and it is cut
- * to `max` columns.
- */
-export function dataLine(text: string, max: number): string {
-  // eslint-disable-next-line no-control-regex
-  const flat = stripAnsi(text).replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim();
-  return clip(flat, max);
 }
 
 /** A line of a checklist: its number, if any, its state, its text, and the lines under it. */
