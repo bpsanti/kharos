@@ -232,6 +232,7 @@ Other tools that prompted in earlier sessions are listed too; the hook answers o
 
 A wide rule is a prefix rule for a program off the hook's short list, such as `Bash(npm test:*)` or `Bash(psql:*)`, or an allow pattern with a `*` from the repository's files.
 While automatic preflight is on, the preflight output lists the wide rules you have not answered yet under `wide rules to confirm once`, at most 4 per launch, each with its warning and two commands: `kharos permissions rules confirm` and `kharos permissions rules decline`, each with the rule, `--repo` and a token for that rule.
+After that list, the questions about those rules follow between `--- questions ---` and `--- end of questions ---`; they are for `/kharos:run`, which does not show them.
 When the launch goes to a declared account other than the one in use (named with `--account` or pinned by the profile), both commands also carry `--account <name>`, so the answer is kept with that account's launches.
 `/kharos:run` asks you about each one, once, as one question on one screen: the rule and its warning, then "Keep it for review" and "Confirm it", each saying what it does, with neither recommended.
 With several rules it asks them one after the other, one question in each call, and runs the command for each answer before the next question; there is no "confirm all".
