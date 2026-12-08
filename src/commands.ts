@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { claudeBin } from './account.ts';
 import { clean, DONE_MARK } from './body.ts';
 import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName, repoSlug, ConfigError, type PermissionChoice } from './config.ts';
-import { realGh, type Forge } from './forge.ts';
+import { realGh, type Forge, type PullRequestState } from './forge.ts';
 import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
@@ -427,7 +427,8 @@ export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv, claude
     lines.push(`PR: ${r.pr}`);
     const v = spawnSync('gh', ['pr', 'view', r.pr, '--json', 'state,isDraft,title', '--jq', '"\\(.state) draft=\\(.isDraft) \\(.title)"'], { encoding: 'utf8', timeout: 20_000, env });
     if (!v.error && v.status === 0) lines.push(`     ${v.stdout.trim().slice(0, 200)}`);
-    const warn = hookFilesLine(files, r.pr);
+    const state = !v.error && v.status === 0 ? /^(OPEN|MERGED|CLOSED)\b/.exec(v.stdout.trim())?.[1]?.toLowerCase() : undefined;
+    const warn = hookFilesLine(files, r.pr, state as PullRequestState | undefined);
     if (warn) lines.push(`warning: ${warn}`);
   }
   if (r.branch) {

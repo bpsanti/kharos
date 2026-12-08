@@ -1220,16 +1220,37 @@ test('pr files: /kharos:result warns for a pull request that carries them, and s
   }
 });
 
+test('pr files: /kharos:result gives the advice for a pull request gh shows merged', () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions[id]!.result.pr = PR;
+  });
+  const bin = path.join(path.dirname(sb.paths.registry), 'fake-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\necho "MERGED draft=false Fix the typo"\n', { mode: 0o755 });
+  const out = result(sb.paths, id, { ...sb.env, PATH: `${bin}:${process.env.PATH}` }, 'claude', withFiles);
+  assert.match(out, /^ +MERGED draft=false/m);
+  assert.match(out, /^warning: .*: remove them from the branch it was merged into/m);
+  assert.doesNotMatch(out, FIX);
+});
+
 test('pr files: closing a session whose pull request ended names the files in the reason, or nothing when it carried none', async () => {
   for (const [files, warned] of [[withFiles, true], [noFiles, false]] as const) {
     const sb = sandbox();
     openOne(sb);
     // The warning about the files reaches the follower first; the next wait closes the session.
     let since: string | null = null;
-    for (let i = 0; i < 3 && since !== 'end:closed'; i++) since = (await clocked(sb, T0 + 40_000 + i * 6 * MIN, reader(sb, () => PR_OPENED), { send: () => {}, since, pullRequest: prReader(() => 'merged'), pullRequestFiles: files, maxMs: 10 * MIN }).run()).key;
+    let report = '';
+    for (let i = 0; i < 3 && since !== 'end:closed'; i++) {
+      const o = await clocked(sb, T0 + 40_000 + i * 6 * MIN, reader(sb, () => PR_OPENED), { send: () => {}, since, pullRequest: prReader(() => 'merged'), pullRequestFiles: files, maxMs: 10 * MIN }).run();
+      since = o.key;
+      report = o.report;
+    }
     const ev = journal(sb).find((e) => e.event === 'session.auto_closed')!;
     assert.equal(/kharos-permissions\.json/.test(ev.reason), warned);
-    if (warned) assert.match(ev.reason, /was merged with kharos's hook files \(.*\): remove them from the branch it was merged into/);
+    // The advice survives the cut the follower's report makes.
+    if (warned) assert.match(report.replace(/\s+/g, ' '), /was merged with kharos's hook files \(.*\): remove them from the branch it was merged into/);
     else assert.match(ev.reason, /^closed because the pull request it opened, .* was merged, and it sits idle: its turn closed with nothing declared$/);
   }
 });
@@ -1248,5 +1269,21 @@ test('pr files: the doctor warns about an open session\'s pull request that carr
       assert.match(checks[0]!.detail, /kharos-permissions\.json/);
       assert.match(checks[0]!.fix?.join(' ') ?? '', /Remove those files/);
     }
+  }
+});
+
+test('pr files: the doctor gives the advice for where the pull request stands', () => {
+  for (const [state, advice, fix] of [['merged', /remove them from the branch it was merged into/, /merged into/], ['closed', /closed without merging, carried kharos's hook files \([^)]*\)$/, null]] as const) {
+    const sb = sandbox();
+    const id = openOne(sb);
+    updateRegistry(sb.paths, (reg) => {
+      reg.sessions[id]!.prs_opened = [PR];
+      reg.sessions[id]!.pr_states = { [PR]: { state, at: new Date(T0).toISOString() } };
+    });
+    const [check] = runDoctor(sb.paths, { now: T0 + 5 * MIN, env: sb.env }, { ...doctorDeps, pullRequestFiles: withFiles }).filter((c) => c.name === 'pull request files');
+    assert.match(check!.detail, advice);
+    assert.doesNotMatch(check!.detail, FIX);
+    if (fix) assert.match(check!.fix?.join(' ') ?? '', fix);
+    else assert.equal(check!.fix, undefined);
   }
 });

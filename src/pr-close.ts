@@ -102,7 +102,7 @@ export function closeIfPrEnded(paths: Paths, id: string, now: number, watch: Wat
     cur.pr_check_failed = asked.failed === null ? null : { at: new Date(now).toISOString(), error: asked.failed };
     // A read that landed meanwhile may show the session at work again.
     if (!ended || cur.last_event_at !== s.last_event_at || cur.state !== s.state || cur.step !== 'open' || (cur.prs_opened?.length ?? 0) !== prs.length) return false;
-    enqueue(paths, transition(cur, { state: cur.state, notice: 'auto_closed', reason: [closeReason(prs, states), ...warnings.map((w) => `warning: ${w}`)].join('; ') }, now, watch.renotify_min, false, watch.remind_min));
+    enqueue(paths, transition(cur, { state: cur.state, notice: 'auto_closed', reason: warnings.length ? `closed; ${[...warnings.map((w) => `warning: ${w}`), closeReason(prs, states).replace(/^closed /, '')].join('; ')}` : closeReason(prs, states) }, now, watch.renotify_min, false, watch.remind_min));
     cur.step = 'closed';
     cur.closed_at = new Date(now).toISOString();
     cur.notice = null;

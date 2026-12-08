@@ -294,10 +294,13 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
   }
   if (reg && deps.pullRequestFiles) {
     // The pull requests of sessions still open, at most the last ten recorded: each is one gh call.
-    const urls = Object.values(reg.sessions).filter((s) => s.step !== 'closed').flatMap((s) => s.prs_opened ?? []).slice(-10);
+    const open = Object.values(reg.sessions).filter((s) => s.step !== 'closed');
+    const states = new Map(open.flatMap((s) => Object.entries(s.pr_states ?? {}).map(([url, p]) => [url, p.state] as const)));
+    const urls = open.flatMap((s) => s.prs_opened ?? []).slice(-10);
     for (const url of new Set(urls)) {
-      const warn = hookFilesLine(deps.pullRequestFiles, url);
-      if (warn) add('warn', 'pull request files', warn, ['Remove those files from the pull request before merging it.']);
+      const state = states.get(url) ?? 'open';
+      const warn = hookFilesLine(deps.pullRequestFiles, url, state);
+      if (warn) add('warn', 'pull request files', warn, state === 'closed' ? undefined : [state === 'merged' ? 'Remove those files from the branch the pull request was merged into.' : 'Remove those files from the pull request before merging it.']);
     }
   }
   if (reg) {
