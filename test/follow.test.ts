@@ -8,7 +8,7 @@ import { postToolUse, preToolUse, stop, type HookInput } from '../src/hook.ts';
 import { runHook } from '../src/cli.ts';
 import { prepare } from '../src/launch.ts';
 import { followerReport, HANDOVER_MS, LEASE_STALE_MS, liveFollowers, releaseLease, takeLease } from '../src/lease.ts';
-import { loadRegistry, type Session } from '../src/registry.ts';
+import { collectGarbage, loadRegistry, type Registry, type Session } from '../src/registry.ts';
 import { stopKey, type WaitOutcome } from '../src/wait.ts';
 import { captured, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
 
@@ -276,4 +276,30 @@ test('stop hook: the plugin registers it, and the CLI runs it', async () => {
   const r = await captured(() => runHook('stop', sb.ctx(T0), () => JSON.stringify({ hook_event_name: 'Stop', session_id: 'person' })));
   assert.equal(r.value, 0);
   assert.equal(r.stdout, '');
+});
+
+test('garbage collection: a session closed past the retention loses its follower lease lock, a recent one keeps it', () => {
+  const sb = sandbox();
+  const DAY = 24 * 3600_000;
+  const oldId = 'k-old';
+  const newId = 'k-new';
+  for (const id of [oldId, newId]) {
+    assert.equal(takeLease(sb.paths, id, T0), true);
+    releaseLease(sb.paths, id);
+  }
+  const traces = (id: string): string[] => fs.readdirSync(sb.paths.followers).filter((n) => n.startsWith(`${id}.`));
+  assert.ok(traces(oldId).length > 0, 'taking a lease leaves its lock behind');
+  const reg = {
+    version: 1,
+    next_seq: 3,
+    sessions: {
+      [oldId]: { id: oldId, closed_at: new Date(T0 - 15 * DAY).toISOString() },
+      [newId]: { id: newId, closed_at: new Date(T0 - 13 * DAY).toISOString() },
+    },
+  } as unknown as Registry;
+  collectGarbage(sb.paths, reg, T0);
+  assert.deepEqual(traces(oldId), []);
+  assert.ok(traces(newId).length > 0, 'a session closed 13 days ago keeps its lease lock');
+  assert.equal(takeLease(sb.paths, oldId, T0), true, 'the lease of a collected session can still be taken');
+  fs.rmSync(sb.dir, { recursive: true, force: true });
 });

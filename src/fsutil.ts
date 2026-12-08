@@ -1,6 +1,7 @@
 // File helpers shared by the registry and the state files: atomic JSON writes, private modes, and an
 // advisory lock that a crashed holder cannot keep forever.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -63,39 +64,99 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+const OWNER_FILE = 'owner';
+const RELEASED_FILE = 'released';
+
+function readOwner(dir: string): string | undefined {
+  try {
+    return fs.readFileSync(path.join(dir, OWNER_FILE), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+function generations(lock: string): number[] {
+  return fs
+    .readdirSync(lock)
+    .filter((name) => /^[1-9][0-9]*$/.test(name))
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
+/** Whether generation `dir` is still held: not released, and younger than LOCK_STALE_MS. */
+function isHeld(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, RELEASED_FILE))) return false;
+  try {
+    return Date.now() - fs.statSync(dir).mtimeMs <= LOCK_STALE_MS;
+  } catch {
+    return true; // superseded and removed meanwhile; the next look sees the newer generation
+  }
+}
+
+/** The directory of the lock that withLock takes on `file`. */
+export function lockDir(file: string): string {
+  return `${file}.locks`;
+}
+
 /**
- * Runs `fn` while holding a lock directory next to `file`.
- * A lock older than LOCK_STALE_MS is taken over: the holders are short CLI and hook processes, so an old
- * lock means its holder died.
+ * Runs `fn` while holding a lock next to `file`.
+ * The lock is a directory of generations numbered 1, 2, 3, and so on; the highest one decides who holds it.
+ * A process takes the lock by creating the next generation, and only when the highest one is released or
+ * older than LOCK_STALE_MS (the holders are short CLI and hook processes, so an old lock means its holder
+ * died). mkdir is exclusive, so of all the processes that saw the same generation free or stale, one creates
+ * the next: a stale generation is superseded, never moved or deleted, and no process can remove a lock it did
+ * not see stale. The highest generation is never deleted, so numbers only grow and a generation is never
+ * created twice. A generation holds an owner token (pid and a random nonce), and only a generation that still
+ * holds the token of the process is marked released.
  */
 export function withLock<T>(file: string, fn: () => T): T {
-  const lock = `${file}.lock`;
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const lock = lockDir(file);
+  const token = `${process.pid}.${randomBytes(8).toString('hex')}`;
+  fs.mkdirSync(lock, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + LOCK_WAIT_MS;
+  let mine: string;
+  let held: number;
   for (;;) {
-    try {
-      fs.mkdirSync(lock, { mode: 0o700 });
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      let age = 0;
-      try {
-        age = Date.now() - fs.statSync(lock).mtimeMs;
-      } catch {
-        continue;
-      }
-      if (age > LOCK_STALE_MS) {
-        fs.rmSync(lock, { recursive: true, force: true });
-        continue;
-      }
+    const top = generations(lock).at(-1) ?? 0;
+    if (top > 0 && isHeld(path.join(lock, String(top)))) {
       if (Date.now() > deadline) throw new Error(`kharos: ${lock} is held by another process`);
       sleepSync(25);
+      continue;
+    }
+    held = top + 1;
+    mine = path.join(lock, String(held));
+    try {
+      fs.mkdirSync(mine, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw err;
+    }
+    try {
+      fs.writeFileSync(path.join(mine, OWNER_FILE), token, { mode: 0o600 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      fs.rmSync(mine, { recursive: true, force: true });
+      throw err;
+    }
+    if ((generations(lock).at(-1) ?? 0) === held) break;
+    fs.rmSync(mine, { recursive: true, force: true });
+  }
+  for (const older of generations(lock)) {
+    if (older >= held) break;
+    try {
+      fs.rmSync(path.join(lock, String(older)), { recursive: true, force: true });
+    } catch {
+      // a slow holder of that generation is writing into it; a later holder removes it
     }
   }
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    try {
+      if (readOwner(mine) === token) fs.writeFileSync(path.join(mine, RELEASED_FILE), '', { mode: 0o600 });
+    } catch {
+      // the generation was superseded and removed
+    }
   }
 }
 

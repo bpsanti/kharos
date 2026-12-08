@@ -67,6 +67,7 @@ A profile's `session_setup`, which setup writes when you pick it, or when you sa
 | `~/.local/state/kharos/logs/<id>.jsonl` | The events read from each session, deleted 14 days after it is closed |
 | `~/.local/state/kharos/bodies/` | The routine body of each launch, as written to disk before it is created, deleted with the log |
 | `~/.local/state/kharos/followers/<id>.json` | The lease of the follower that reads a session now: its process id, its kind (agent or process) and a heartbeat, or a handover while the next follower starts |
+| `<file>.locks/` | Next to each file kharos writes under a lock (the registry, `accounts.json`, a lease, and others): the lock, with its owner; it stays on disk, and that of a lease is deleted with the session's log |
 | `~/.local/state/kharos/logs/<id>.follower.log` | The JSON lines of a follower process |
 | `~/.local/state/kharos/logs/dispatch.log` | The fires of queued launches, one timed line each |
 | `~/.local/state/kharos/rounds.json` | The read rounds of the last minute: which followers share a reader, with each one's result and share of the cost, never a log |

@@ -34,7 +34,7 @@ export interface Lease {
   handover_at?: string;
 }
 
-function leasePath(paths: Paths, id: string): string {
+export function leasePath(paths: Paths, id: string): string {
   return path.join(paths.followers, `${id}.json`);
 }
 
