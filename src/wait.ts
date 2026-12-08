@@ -18,7 +18,7 @@ import { categoryText, type PermissionCategory } from './permission-request.ts';
 import { appendMark, buildEvent, enqueue, remember, type AlertRef } from './events.ts';
 import { headlessRead, JOIN_AHEAD_MS, PLUGIN_ROOT, readInRound, roundOpen, type Read, type Reader } from './round.ts';
 import { pullRequestReader, realGh, type PullRequestReader } from './forge.ts';
-import { closeIfPrEnded } from './pr-close.ts';
+import { closeIfPrEnded, PR_STATE_TTL_MS } from './pr-close.ts';
 import { hookFilesWarning, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import { kickQueue } from './queue.ts';
 import { cols, hang, WIDTH } from './render.ts';
@@ -382,15 +382,20 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
 
 /**
  * Reads the files of each pull request the session opened (or its end mark names) once, and raises a
- * warning when one carries kharos's hook files. A pull request gh could not read is tried again at the next read.
+ * warning when one carries kharos's hook files. A pull request gh could not read is tried again after PR_STATE_TTL_MS.
  */
 function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestFiles): void {
   const s = loadRegistry(paths).sessions[id];
   if (!s || s.step === 'closed') return;
+  if (s.pr_files_failed && now - Date.parse(s.pr_files_failed.at) < PR_STATE_TTL_MS) return;
   const urls = [...new Set([...(s.prs_opened ?? []), ...(s.result.pr ? [s.result.pr] : [])])].filter((u) => !s.pr_files_checked?.[u]);
+  let failed: string | null = null;
   for (const url of urls) {
     const r = read(url);
-    if (!r.ok) continue;
+    if (!r.ok) {
+      failed = r.error;
+      continue;
+    }
     updateRegistry(paths, (reg) => {
       const cur = reg.sessions[id];
       if (!cur || cur.pr_files_checked?.[url]) return;
@@ -401,6 +406,11 @@ function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestF
       enqueue(paths, [ev]);
     });
   }
+  if (!urls.length || (failed === null && !s.pr_files_failed)) return;
+  updateRegistry(paths, (reg) => {
+    const cur = reg.sessions[id];
+    if (cur) cur.pr_files_failed = failed === null ? null : { at: new Date(now).toISOString(), error: failed };
+  });
 }
 
 /**

@@ -45,8 +45,8 @@ export function pullRequestFilesReader(gh: Gh): PullRequestFiles {
     const found = paths.filter((p) => OWN_FILE_RE.test(p));
     if (paths.includes(SETTINGS_PATH)) {
       const d = gh(['pr', 'diff', url]);
-      if (d.status !== 0) return { ok: false, error: lastLine(d) };
-      if (diffAddsHookEntry(d.stdout)) found.push(SETTINGS_PATH);
+      if (d.status !== 0 && !found.length) return { ok: false, error: lastLine(d) };
+      if (d.status === 0 && diffAddsHookEntry(d.stdout)) found.push(SETTINGS_PATH);
     }
     return { ok: true, found: found.sort() };
   };

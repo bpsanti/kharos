@@ -17,7 +17,8 @@ import { prepare } from '../src/launch.ts';
 import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { acknowledge, followersToStart, headlessRead, PLUGIN_ROOT, stopKey, wait, type Reader, type WaitOptions } from '../src/wait.ts';
 import { type Gh } from '../src/forge.ts';
-import { hookFilesLine, pullRequestFilesReader } from '../src/pr-files.ts';
+import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from '../src/pr-files.ts';
+import { PR_STATE_TTL_MS } from '../src/pr-close.ts';
 import { NO_ANSWER_READS } from '../src/classify.ts';
 import { health } from '../src/follow.ts';
 import { captured, fixture, HEADS_OK, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox, WIDE } from './helpers.ts';
@@ -1108,6 +1109,10 @@ test('pr files: the reader names the kharos files, settings.json only when its d
   const other = ['diff --git a/.claude/settings.json b/.claude/settings.json', '+  "model": "x"', '-        "command": "node .claude/hooks/kharos-permission.mjs"'].join('\n');
   assert.deepEqual(pullRequestFilesReader(fakeFilesGh(['.claude/settings.json'], other))(PR), { ok: true, found: [] });
   assert.deepEqual(pullRequestFilesReader(() => ({ status: 1, stdout: '', stderr: 'HTTP 502' }))(PR), { ok: false, error: 'HTTP 502' });
+  // A diff GitHub refuses still leaves the files the list names; with none of them, gh could not tell.
+  const noDiff = (files: string[]): Gh => (args) => (args[1] === 'diff' ? { status: 1, stdout: '', stderr: 'HTTP 406: diff exceeded the maximum number of lines' } : fakeFilesGh(files, '')(args));
+  assert.deepEqual(pullRequestFilesReader(noDiff(HOOK_FILES))(PR), { ok: true, found: ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json'] });
+  assert.deepEqual(pullRequestFilesReader(noDiff(['.claude/settings.json']))(PR), { ok: false, error: 'HTTP 406: diff exceeded the maximum number of lines' });
   const warning = hookFilesLine(withFiles, PR)!;
   assert.match(warning, /\.claude\/hooks\/kharos-guard\.mjs, \.claude\/hooks\/kharos-permission\.mjs, \.claude\/kharos-permissions\.json, \.claude\/settings\.json/);
   assert.match(warning, FIX);
@@ -1133,6 +1138,26 @@ test('pr files: the follower warns once when a pull request the session opened c
       assert.deepEqual(loadRegistry(sb.paths).sessions[id]!.pr_files_checked?.[PR], []);
     }
   }
+});
+
+test('pr files: the follower asks a gh that failed to read the files again only after PR_STATE_TTL_MS', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  let calls = 0;
+  let fail = true;
+  const files: PullRequestFiles = (url) => {
+    calls++;
+    return fail ? { ok: false, error: 'gh: HTTP 502' } : withFiles(url);
+  };
+  await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  assert.equal(calls, 1);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.pr_files_failed?.error, 'gh: HTTP 502');
+  assert.equal(journal(sb).filter((e) => e.event === 'session.pr_hook_files').length, 0);
+  fail = false;
+  await clocked(sb, T0 + 40_000 + PR_STATE_TTL_MS + MIN, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  assert.equal(calls, 2);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.pr_files_failed, null);
+  assert.equal(journal(sb).filter((e) => e.event === 'session.pr_hook_files').length, 1);
 });
 
 test('pr files: /kharos:result warns for a pull request that carries them, and says nothing for one that does not', () => {

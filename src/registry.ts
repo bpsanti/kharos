@@ -87,6 +87,8 @@ export interface Session {
   pr_states?: Record<string, { state: PullRequestState; at: string }>;
   /** The pull requests whose files kharos read, with the kharos hook files each carries (none: an empty list). */
   pr_files_checked?: Record<string, string[]>;
+  /** When gh last failed to read the files of one of those pull requests, and why; gh is not asked again before PR_STATE_TTL_MS. */
+  pr_files_failed?: { at: string; error: string } | null;
   /** When gh last failed to tell where one of those pull requests stands, and why; gh is not asked again before PR_STATE_TTL_MS. */
   pr_check_failed?: { at: string; error: string } | null;
   /** When list_runs last came back empty while the launch was firing; a person may re-arm it after that. */
