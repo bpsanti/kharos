@@ -4,7 +4,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isObject, readState, withLock, writeJsonAtomic } from './fsutil.ts';
+import { isObject, lockDir, readState, withLock, writeJsonAtomic } from './fsutil.ts';
+import { leasePath } from './lease.ts';
 import type { HookRules } from '../cloud/kharos-permission.mjs';
 import type { OutputConfig } from './config.ts';
 import type { AlertRef } from './events.ts';
@@ -303,13 +304,14 @@ export function isFollowed(s: Session): boolean {
 
 const LOG_RETENTION_MS = 14 * 24 * 3600_000;
 
-/** Deletes raw logs and stored bodies of sessions closed more than 14 days ago. */
+/** Deletes raw logs, stored bodies and follower lease locks of sessions closed more than 14 days ago. */
 export function collectGarbage(paths: Paths, reg: Registry, now: number): void {
   for (const s of Object.values(reg.sessions)) {
     if (!s.closed_at || now - Date.parse(s.closed_at) < LOG_RETENTION_MS) continue;
     fs.rmSync(logPath(paths, s.id), { force: true });
     fs.rmSync(path.join(paths.logs, `${s.id}.follower.log`), { force: true });
     fs.rmSync(bodyPath(paths, s.id), { force: true });
+    fs.rmSync(lockDir(leasePath(paths, s.id)), { recursive: true, force: true });
   }
 }
 

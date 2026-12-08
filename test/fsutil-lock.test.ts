@@ -49,7 +49,7 @@ async function plantStaleLock(dir: string, file: string): Promise<void> {
   fs.writeFileSync(go, '');
   const dead = await child(file, go, `withLock(file, () => process.exit(0));`);
   assert.equal(dead.code, 0, dead.out);
-  age(`${file}.lock`);
+  age(`${file}.locks`);
 }
 
 const q = JSON.stringify;
@@ -84,7 +84,7 @@ test('a process that found the lock stale does not take over the fresh lock anot
     const log = path.join(dir, 'log');
     await plantStaleLock(dir, file);
     fs.writeFileSync(go, '');
-    const b = child(file, go, `${pauseAtStaleCheck(`${file}.lock`, bSaw, aIn)}
+    const b = child(file, go, `${pauseAtStaleCheck(`${file}.locks`, bSaw, aIn)}
       withLock(file, () => { ${enter(inside, log, 'B')} ${leave(inside)} });`);
     waitFor(bSaw);
     const a = child(file, go, `withLock(file, () => { ${enter(inside, log, 'A')} ${touch(aIn)}; sleep(500); ${leave(inside)} });`);
@@ -114,7 +114,7 @@ test('three processes around one stale lock never share the lock, and each enter
     fs.writeFileSync(go, '');
     // B finds the lock stale and pauses; A takes it over and holds it; B resumes while A holds it, and D keeps
     // trying to take the lock all along.
-    const b = child(file, go, `${pauseAtStaleCheck(`${file}.lock`, bSaw, bResume)}
+    const b = child(file, go, `${pauseAtStaleCheck(`${file}.locks`, bSaw, bResume)}
       withLock(file, () => { ${enter(inside, log, 'B')} sleep(100); ${leave(inside)} });`);
     waitFor(bSaw);
     const a = child(file, go, `withLock(file, () => { ${enter(inside, log, 'A')} ${touch(aIn)}; ${until(aOut)}; ${leave(inside)} });`);
@@ -151,7 +151,7 @@ test('a holder that outlived the stale timeout does not release the lock of the 
     fs.writeFileSync(go, '');
     const a = child(file, go, `withLock(file, () => { ${touch(aIn)}; ${until(aOut)}; });`);
     waitFor(aIn);
-    age(`${file}.lock`); // A is now slower than the stale timeout
+    age(`${file}.locks`); // A is now slower than the stale timeout
     const b = child(file, go, `withLock(file, () => { ${enter(inside, log, 'B')} ${touch(bIn)}; ${until(bOut)}; ${leave(inside)} });`);
     waitFor(bIn); // B took the lock over
     fs.writeFileSync(aOut, ''); // A finishes and releases

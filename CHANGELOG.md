@@ -51,6 +51,7 @@
 - Two kharos processes no longer both write the registry or a state file at once.
   The lock kharos takes around those writes now records its owner, and a process releases only a lock it still owns.
   When two processes find the same stale lock (one left behind by a process that died), only one of them takes it over.
+  A session still running hooks from an older kharos does not lock out this one, since the two use different lock paths, so restart open sessions after updating.
 
 ## 0.6.0
 

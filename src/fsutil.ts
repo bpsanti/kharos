@@ -93,6 +93,11 @@ function isHeld(dir: string): boolean {
   }
 }
 
+/** The directory of the lock that withLock takes on `file`. */
+export function lockDir(file: string): string {
+  return `${file}.locks`;
+}
+
 /**
  * Runs `fn` while holding a lock next to `file`.
  * The lock is a directory of generations numbered 1, 2, 3, and so on; the highest one decides who holds it.
@@ -105,7 +110,7 @@ function isHeld(dir: string): boolean {
  * holds the token of the process is marked released.
  */
 export function withLock<T>(file: string, fn: () => T): T {
-  const lock = `${file}.lock`;
+  const lock = lockDir(file);
   const token = `${process.pid}.${randomBytes(8).toString('hex')}`;
   fs.mkdirSync(lock, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + LOCK_WAIT_MS;
@@ -126,7 +131,13 @@ export function withLock<T>(file: string, fn: () => T): T {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
       throw err;
     }
-    fs.writeFileSync(path.join(mine, OWNER_FILE), token, { mode: 0o600 });
+    try {
+      fs.writeFileSync(path.join(mine, OWNER_FILE), token, { mode: 0o600 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      fs.rmSync(mine, { recursive: true, force: true });
+      throw err;
+    }
     if ((generations(lock).at(-1) ?? 0) === held) break;
     fs.rmSync(mine, { recursive: true, force: true });
   }
