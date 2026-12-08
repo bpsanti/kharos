@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- CI runs `npm run validate` on every pull request, on both Node versions of the `check` job, with a pinned `@anthropic-ai/claude-code` and no login or secret, so a broken plugin manifest or invalid skill frontmatter no longer goes green.
+- CI runs `npm run validate` on every pull request, on both Node versions of the `check` job, with a pinned `@anthropic-ai/claude-code` and no login or secret, so a pull request fails on what it rejects in the plugin manifest or a skill's frontmatter.
 - Every question kharos asks is now one question on one screen, the way the permission question already was: one AskUserQuestion question alone in its call, drawn as a list with no tabs, no previews and no pages, each answer saying what it does in a sentence or two, and the whole text only behind a "See ... first" answer, which answers nothing and asks again.
   Each fits a terminal of 100 columns by 30 rows, and the tokens, the guards and what each answer runs are unchanged.
 - Saving the drafted environment in `/kharos:setup` asks "Save", "Don't save" or "See the files first", with the summary of the environment and what each session runs in the question, instead of the tabs "Files 1", "Files 2", "Environment" and "Submit" with pages of the files.
