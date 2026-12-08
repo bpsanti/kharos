@@ -15,9 +15,10 @@ import { resolvePaths } from '../src/paths.ts';
 import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, planHook, shippedScript, type HookChange } from '../src/permission-hook.ts';
 import { GUARD_MATCHER, GUARD_PATH, guardCommand, shippedGuard } from '../src/guard.ts';
 import { preflight } from '../src/permissions.ts';
-import { applicable, buildPreflight, commandLines, formatPreflight, promptRan, readHistory, selectFiles, simpleCommands, toCandidate, type HistoryPrompt, type PreflightReport } from '../src/preflight.ts';
+import { applicable, buildPreflight, commandLines, formatPreflight, promptRan, readHistory, selectFiles, simpleCommands, toCandidate, wideRuleQuestions, type HistoryPrompt, type PreflightReport, type Suggestion } from '../src/preflight.ts';
 import { loadRegistry, logPath, updateRegistry } from '../src/registry.ts';
-import { captured, HEADS_OK, response, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
+import { ruleToken } from '../src/rule-decisions.ts';
+import { assertListFits, assertQuestionFits, captured, HEADS_OK, listsOf, response, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 /** An organization policy with example rules; never a real one. */
 const POLICY_JSON = {
@@ -732,6 +733,73 @@ test('wide rules: with unblock all on and confirmed nothing is asked, since the 
   const hook = readHookRules(JSON.parse(forge.created.at(-1)?.files.find((f) => f.path === HOOK_RULES_PATH)?.content ?? '{}'));
   assert.equal(decide({ tool_name: 'Bash', tool_input: { command: 'npm test -- --runInBand' } }, hook).behavior, 'allow');
   assert.equal(fs.existsSync(sb.paths.ruleDecisions), false, 'no answer is recorded');
+});
+
+/** The text the skill is given between the markers, which the person is not shown. */
+function questionsOf(out: string): string {
+  const m = /^--- questions ---\n([\s\S]*?)\n--- end of questions ---$/m.exec(out);
+  assert.ok(m, `the questions are printed between their markers in:\n${out}`);
+  return m[1] as string;
+}
+
+test('wide rules: each rule is one list question on one screen, in the order listed, keep it for review first and neither recommended; each option runs the command printed for it', () => {
+  const { ask } = wideSetup();
+  const out = ask();
+  const section = out.slice(out.indexOf('wide rules to confirm once'));
+  const listed = [...section.matchAll(/^ {2}\d\. (Bash\(.*\))$/gm)].map((m) => m[1] as string);
+  assert.deepEqual(listed, ['Bash(find:*)', 'Bash(npm test:*)']);
+  const text = questionsOf(out);
+  assert.match(text, /^Ask the 2 questions below in turn, one call each and never two in one call; after each answer run what the option picked runs, then ask the next\.$/m);
+  assert.deepEqual([...text.matchAll(/^--- question (\d) of (\d) ---$/gm)].map((m) => [m[1], m[2]]), [['1', '2'], ['2', '2']]);
+  const questions = listsOf(text);
+  assert.equal(questions.length, 2);
+  questions.forEach((q, i) => {
+    const rule = listed[i] as string;
+    assertQuestionFits(q);
+    assert.equal(q.header, 'Permissions');
+    assert.match(q.question, new RegExp(`^Confirm the wide rule ${rule.replace(/[().*:]/g, '\\$&')} for example/demo\\? Warning: it would allow `));
+    assert.deepEqual(q.options.map((o) => [o.label, o.recommended]), [['Keep it for review', false], ['Confirm it', false]]);
+    // What each runs is the command the output prints for the rule, with the token of that rule.
+    for (const [o, decision] of [[q.options[0], 'decline'], [q.options[1], 'confirm']] as const) {
+      const printedCommand = out.split('\n').find((l) => l.includes(`-> ${decision}: kharos permissions rules ${decision} '${rule}'`))?.split(`-> ${decision}: `)[1];
+      assert.equal(o?.runs, printedCommand);
+      assert.match(o?.runs ?? '', new RegExp(`--expect ${ruleToken('example/demo', rule)}$`));
+    }
+    assert.match((q.options[0] as { description: string }).description, /^It is never applied and is not asked again; it stays listed for review\./);
+    assert.match((q.options[1] as { description: string }).description, /^Each launch of example\/demo applies it from now on: its cloud sessions run .* with no one asked, and an argument can make that run any other command or write any file\./);
+  });
+  assert.match((questions[1]?.options[1] as { description: string }).description, /run npm test <any arguments> with no one asked/);
+  // One rule is one question with no line about turns; the markers hold nothing else.
+  const one = wideRuleQuestions('example/demo', [{ pattern: 'Bash(find:*)', prompt: 'find <any arguments>', refusal: 'it would allow find with any arguments' } as Suggestion]).join('\n');
+  assert.doesNotMatch(one, /in turn|--- question 1/);
+  assert.equal(assertListFits(one).options.length, 2);
+});
+
+test('wide rules: four rules with long names, on a long repository name and another account, each question still fits 100 by 30 and keeps the account in what it runs', () => {
+  const warning = (p: string) => `it would allow ${p} with any arguments, and most programs take an argument that makes them run another command or write any file (${p.split(' ')[0]} may well be one), so kharos counts it as allowing any command, and applies it only once you confirm it (a launch with automatic preflight asks you once), or with the unblock preset (/kharos:permissions)`;
+  const long = 'psql -h database.internal.example.com -p 5432 -U application_user -d application_production -c *';
+  const rules = [`Bash(${long})`, 'Bash(npm test:*)', 'Bash(find:*)', 'Bash(docker compose -f deploy/docker-compose.production.yml run --rm migrate:*)'].map(
+    (pattern) => ({ pattern, prompt: pattern.slice(5, -1).replace(':*', ' <any arguments>'), refusal: warning(pattern.slice(5, -1)) }) as Suggestion,
+  );
+  const text = wideRuleQuestions('acme-corp-with-a-long-name/payments-service-with-a-long-name', rules, 'work-account').join('\n');
+  const all = listsOf(text);
+  assert.equal(all.length, 4);
+  for (const q of all) {
+    assertQuestionFits(q);
+    for (const o of q.options) assert.match(o.runs, /--repo acme-corp-with-a-long-name\/payments-service-with-a-long-name --account work-account --expect [0-9a-f]{12}$/);
+  }
+});
+
+test('wide rules: nothing is asked, and no question is printed, with automatic preflight off or when the unblock preset answers every prompt', async () => {
+  const { saveConfirmation } = await import('../src/org-confirmations.ts');
+  const { sb, forge, ask } = wideSetup();
+  writeConfig(sb, { permission_hook: true });
+  assert.doesNotMatch(preflight(sb.paths, { instruction: '', forge, now: T0 }, sb.env), /--- questions ---|Ask one AskUserQuestion/);
+  const config = { permission_hook: true, preflight_auto: true, permission_unblock: true };
+  if (POLICY.status !== 'found') throw new Error('test policy');
+  saveConfirmation(sb.paths, 'unblock', POLICY, T0);
+  writeConfig(sb, config);
+  assert.doesNotMatch(ask(), /--- questions ---|Ask one AskUserQuestion/);
 });
 
 /** The Bash rules of a skill's allowed-tools, as Claude Code reads them: `Bash(<prefix>:*)` matches a command that starts with the prefix and a space, `Bash(<command>)` only that command. */

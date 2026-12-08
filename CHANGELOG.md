@@ -13,6 +13,9 @@
   The open sessions question is always asked alone, once the other steps are settled, instead of in the same call as another question.
 - Declaring accounts and adopting shared profiles are one question each, single-select: one account is "Declare it" or "Don't declare it"; several are "Declare all", "Declare none" or "Choose one by one", which asks about each in turn, one question at a time (the same for profiles, with no answer recommended). Before, they were multiSelect questions, up to four in one call.
 - `/kharos:doctor` asks its update and delete questions, and `/kharos:run` its preflight question, one at a time, each answer with what it does.
+- The wide rules `/kharos:run` asks you to confirm once are asked the same way: one question per rule, each alone in its call, drawn as a list that fits a terminal of 100 columns by 30 rows, with "Keep it for review" and "Confirm it" saying what each does and neither recommended.
+  Several rules are asked one after the other, each answer recorded before the next question, instead of one call with a question per rule and its tabs and Submit step.
+  The tokens, the per-rule record and the skipped question under unblock all are unchanged.
 - `/kharos:list` has a new layout that fits a terminal of 100 columns: the columns are as wide as their widest value, a long title goes on under its own column, and a `▎` bar marks the sessions waiting on you.
   The question a waiting session asks shows on a line of its own under it, cut to that line and stripped of control characters and escape codes, as text from the session; `/kharos:result <id>` shows it whole.
   The rest are under `working (N)` instead of `others:`, and sessions that ended under `ended (N)`.
