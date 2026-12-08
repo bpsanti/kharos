@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.6.1
+
+Released 2026-12-08.
+`/kharos:list` and the checklist of `/kharos:setup` have a new layout, drawn in your theme's colors in the terminal, and every question kharos asks fits one screen.
+It also fixes how permission rules reach a side branch and a race between kharos processes, and warns when a pull request carries kharos hook files.
+
+### Upgrading from 0.6.0
+
+Claude Code 2.1.326 or newer is now required (was 2.1.323).
+Update the plugin with `claude plugin marketplace update kharos` and `claude plugin update kharos@kharos`, then restart every open Claude Code session: one still running the older kharos does not share the new lock.
+Update a `kharos` command installed from npm with `npm install -g kharos@0.6.1`.
+
+### Changes
+
 - The README and [follow.md](docs/follow.md#what-following-costs) now say roughly what following sessions costs per hour, the shared reader plus each extra session, in tokens of your plan and at API prices ([#61](https://github.com/bpsanti/kharos/issues/61)).
 - In the terminal, `/kharos:list` answers at once, with no turn of the model, and draws the list in your theme's colors, the way the launch video shows it: the yellow `▎` bar along the sessions waiting on you, ids in bold, the age, the turn, the last event, the link and the footer dimmed, and a title that does not fit cut with `…`; on a narrow terminal the last event, then the turn, then the age give way before the title.
   A mod that ships inside the plugin draws it, and installs with it; the model gets the list as data, so it can act on it when you ask next.
