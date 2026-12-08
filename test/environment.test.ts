@@ -242,6 +242,32 @@ test('setup --confirmed writes the id into the profile and records it for this a
   assert.equal(findSetup(loadSetups(sb.paths), stored.account, 'example/demo', 'main')?.script_sha256, null);
 });
 
+test('setup --last --json: the list the last setup printed, as data, for the kharos mod to draw under that call', async () => {
+  const sb = sandbox();
+  const env = tools(sb, { gh: 'case "$*" in *contents/.kharos/*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;; *) printf "%s" "echo setup";; esac' });
+  const none = await captured(() => main(['setup', '--last', '--json'], env, () => ''));
+  assert.equal(none.value, 1);
+  assert.match(none.stderr, /no setup list was printed on this account yet/);
+  const before = Date.now();
+  const r = await captured(() => main(['setup', '--profile', 'demo', '--repo', 'example/demo', '--revision', 'main'], env, () => ''));
+  const last = await captured(() => main(['setup', '--last', '--json'], env, () => ''));
+  assert.equal(last.value, 0, last.stderr);
+  const shown = JSON.parse(last.stdout) as { at: number; view: { repo: string; profile: string; steps: unknown[] } };
+  assert.ok(shown.at >= before);
+  assert.equal(shown.view.repo, 'example/demo');
+  assert.equal(shown.view.profile, 'demo');
+  assert.ok(shown.view.steps.length > 0);
+  assert.match(r.stdout, /^kharos setup for example\/demo \(profile demo\):/);
+  // Data asked for is not a list shown: a --json run leaves the last one as it was.
+  await captured(() => main(['setup', '--profile', 'demo', '--repo', 'example/other', '--revision', 'main', '--json'], env, () => ''));
+  assert.equal((JSON.parse((await captured(() => main(['setup', '--last', '--json'], env, () => ''))).stdout) as typeof shown).view.repo, 'example/demo');
+  for (const argv of [['setup', '--last'], ['setup', '--last', '--json', '--repo', 'example/demo'], ['setup', '--last', '--json', 'example/demo']]) {
+    const bad = await captured(() => main(argv, env, () => ''));
+    assert.notEqual(bad.value, 0, argv.join(' '));
+    assert.match(bad.stderr, /setup --last takes --json and nothing else/);
+  }
+});
+
 test('env-guide: copies the script, opens the page, and prints no value', async () => {
   const sb = sandbox();
   writeConfig(sb);

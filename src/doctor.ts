@@ -55,7 +55,7 @@ export const COMMIT_IDENTITY =
 export const LAUNCH_APPROVAL =
   "each launch asks for your approval before its routine is created and run: Claude Code asks on every create and run of a routine, ignores allow rules for the whole RemoteTrigger tool on them, and offers no \"always allow\", so kharos cannot make that approval durable; a headless launch (claude -p) runs only with --permission-mode auto, where Claude Code's classifier reviews each launch instead of you";
 
-export const MIN_CLAUDE = [2, 1, 323] as const;
+export const MIN_CLAUDE = [2, 1, 326] as const;
 const PLANS: ReadonlySet<string> = new Set(CLOUD_PLANS);
 
 export interface DoctorDeps {

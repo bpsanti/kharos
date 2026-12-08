@@ -24,6 +24,7 @@ import { isDraftRevision, liveDraft, markSessionSetupApplied, offerParts, prepar
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
 import { clean } from './body.ts';
+import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
 import { isPermissionChoice, loadConfig, MAX_OPEN_CHOICES, maxOpenChosen, normalizeRepo, otherAccount, PERMISSION_CHOICES, permissionChoice, repoSlug, saveConfig, type Config, type PermissionChoice, type Profile } from './config.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { accountChecks, CHECKED_BY_CLAUDE_CODE, LAUNCH_APPROVAL, runDoctor, type Check, type DoctorDeps } from './doctor.ts';
@@ -947,6 +948,23 @@ export function setupView(r: SetupResult): SetupView {
     after,
     next: n.kind === 'person' ? `person (step ${n.step})` : n.kind,
   };
+}
+
+/**
+ * The checklist the last `kharos setup` printed, and when (epoch milliseconds). The kharos mod of Claude Code reads
+ * it right after a setup call to draw the list under the call: the printed text stays what the model reads.
+ */
+export interface ShownSetup {
+  at: number;
+  view: SetupView;
+}
+
+export function saveShownSetup(paths: Paths, view: SetupView, now: number): void {
+  writeJsonAtomic(paths.shownSetup, { at: now, view } satisfies ShownSetup);
+}
+
+export function readShownSetup(paths: Paths): ShownSetup | undefined {
+  return readState<ShownSetup>(paths.shownSetup, (v) => isObject(v) && typeof v.at === 'number' && isObject(v.view) && Array.isArray(v.view.steps), 'the last setup list shown');
 }
 
 /**

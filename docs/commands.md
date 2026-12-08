@@ -26,11 +26,42 @@ For a first session, follow the [quickstart](../README.md#quickstart).
 These commands are typed by you; the model cannot start them by itself.
 An agent may launch a session with the CLI and the `RemoteTrigger` tool, when your instructions explicitly authorize it (the `kharos-guide` skill gives it the steps).
 
+## Drawn in Claude Code: the kharos mod
+
+The plugin carries a mod, a module Claude Code runs inside the session (`hooks/mod/`, named under `modules` in `hooks/hooks.json`).
+It installs with the plugin, with the same `claude plugin install kharos@kharos`, and needs Claude Code 2.1.326 or newer, which the plugin's manifest asks for.
+It only draws; the CLI prints the same text with it or without it.
+
+- `/kharos:list` is answered at once, with no turn of the model: the mod reads `kharos list --json` and draws the list in the command's output row, in your theme's colors, the way the launch video shows it.
+  The waiting group has the yellow `▎` bar, ids are bold, the age, the turn, the last event, the link and the footer are dimmed, and a title that does not fit ends in `…`.
+  On a narrow terminal the last event, then the turn, then the age give way before the title does.
+  The model gets the list as data, so it can act on it when you ask next, and does not show it again.
+- The checklist a `/kharos:setup` run prints is drawn right under its command, in the same colors, with the bar along the step that waits on you and every word of each step kept.
+  The model still reads the whole output, and is told that you already see the list, so it goes on with the question instead of repeating the steps.
+  The mod finds the list through `kharos setup --last --json`, which prints the one the last setup printed, with when.
+
+Where the mod does not draw, `/kharos:list` and `/kharos:setup` work as before, the model showing kharos's text in a code block:
+
+- in VS Code and in `claude -p` or the Agent SDK, where Claude Code draws no tree in a command's output row or under a tool call;
+- when the mod is off: `"disableAllHooks": true` in your settings, your organization's `allowManagedModsOnly` or `allowManagedHooksOnly`, or a Claude Code session started in safe mode;
+- when the mod fails (the CLI errs, prints no data, or the mod throws), which Claude Code then skips.
+
+`/kharos:list` with an argument other than `--all` also goes to the skill, which says what the CLI accepts.
+After a restart, or a `/reload-plugins` that loads a changed kharos, a list drawn before it shows as text.
+To turn the mod off for yourself, set `"disableAllHooks": true` in your Claude Code settings: that also stops kharos's other hooks, such as the follower started at each turn end.
+
+`claude plugin validate` lists what the mod hooks and calls, as the plugin's install page does: `hooks: command.run{command=kharos:list}, ui.render{component=CommandOutput}, tool.call{tool=Bash}, ui.render{component=Placed}` and `calls: $.process.run (via kharos), $.session.surfaces, $.ui.place, $.ui.resolve`.
+`$.process.run` runs only kharos's own CLI, `scripts/kharos` of the plugin, with `list --json` or `setup --last --json`; the `tool.call` hook reads every Bash call of the session to find a `kharos setup` one, and passes every other call on untouched.
+
 ## The CLI
 
 The plugin runs `kharos` by itself; from a shell of your own, install it with `npm install -g kharos` ([scripts.md](scripts.md)).
 `kharos help` prints every command with its flags.
 A command refuses any flag it does not take.
+
+`kharos list --json` prints the list as data, with the notice of a newer release, when there is one, as a field, and the text `kharos list` prints (the notice at its end) as `text`.
+The mod shows that text, in a code block, to an app beside the terminal that draws no list, such as a phone.
+`kharos setup --last --json` prints the checklist the last `kharos setup` printed on this account, with when it printed it (epoch milliseconds), for the mod; a setup run with `--json` does not change it.
 
 `kharos env` lists the cloud environments `/kharos:setup` saved on this machine, and `kharos env show <owner/repo>` prints one.
 `kharos env share <owner/repo>` asks whether to open a pull request with its files, shown whole on request (a script kharos drafted always), and on your yes with its token opens it ([setup.md](setup.md#sharing-it-with-the-team)); `kharos env review <owner/repo> [--revision <branch>]` asks whether to keep the repository's script it names when that changed on that branch, shown whole on request, and on your yes records the new version; `kharos env delete <owner/repo>` deletes it ([setup.md](setup.md#the-environment-kept-on-this-machine)).
@@ -80,6 +111,7 @@ A profile's `session_setup`, which setup writes when you pick it, or when you sa
 | `~/.local/state/kharos/release.json` | The latest kharos release, as the last daily read found it, and when its notice was last shown |
 | `~/.local/state/kharos/usage.json` | The account's usage percentages as last read, kept 5 minutes; only while accounts are declared |
 | `~/.local/state/kharos/drafts/` | The drafts `/kharos:setup` makes: a folder and a record (`.json`) per repository and launch branch until the drafted environment is saved, and the pull request `kharos env share` opened ([setup.md](setup.md#drafting-it-from-setup)) |
+| `~/.local/state/kharos/setup-shown.json` | The checklist the last `kharos setup` printed, with when, for the kharos mod to draw under that call |
 | `~/.local/state/kharos/npm.json` | The version of a `kharos` installed globally from npm, as npm last answered, so the doctor asks npm at most once a day while it is current |
 
 The state folder also holds kharos's own bookkeeping (`repos.json`, `environments.json`, `intents.json`, `outbox.json`, `login.json`, `account-mode.json`, `unblock-all.json`, `dispatch.json`, `migration.json`, `hook-errors.log`).

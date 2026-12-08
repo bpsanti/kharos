@@ -29,7 +29,7 @@ import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from 
 import { ghForge, pullRequestRestReader, realGh } from './forge.ts';
 import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
 import { accountPolicy, readAccountPolicy } from './org-confirmations.ts';
-import { formatSetup, parseScheduleView, runSetup, SetupError, setupView } from './setup.ts';
+import { formatSetup, parseScheduleView, readShownSetup, runSetup, saveShownSetup, SetupError, setupView } from './setup.ts';
 import { formatHookDecisions } from './approvals.ts';
 import { applyUnblockAll, showUnblockAll, withNoOrgSettings } from './unblock-all.ts';
 import { preflight, readRemoteFile } from './permissions.ts';
@@ -45,8 +45,8 @@ import { accountRows, launchLines, withUsage } from './usage.ts';
 import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate, otherAccounts, relabel, removeAccount, sameLogin, type Located } from './declared.ts';
 import { declareDetected, detectAccounts, formatDetection } from './detect.ts';
 import { elsewhereNote, healthAll, listView, pinAccount, showAccounts } from './account-commands.ts';
-import { renderListView } from './list-view.ts';
-import { lookFor } from './render.ts';
+import { renderListView, type ListView } from './list-view.ts';
+import { lookFor, PLAIN } from './render.ts';
 import { fireElsewhere, fireHint, readElsewhere } from './fire.ts';
 import type { Session } from './registry.ts';
 import { acknowledge, ROLE_ENV, wait, WAIT_DEFAULTS } from './wait.ts';
@@ -85,7 +85,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
   setup: {
-    booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings', 'json'],
+    booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings', 'json', 'last'],
     values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt', 'session-setup', 'env-draft'],
   },
   'repo-init': NO_FLAGS,
@@ -214,6 +214,7 @@ const USAGE = `usage: kharos <command>
         (the cloud environments /kharos:setup saved on this machine: shared with the team as a pull request, a changed repository script kept, or one deleted)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
         [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool] [--json]
+        | setup --last --json   (the list the last setup printed, as data: the kharos mod of Claude Code draws it under that call)
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
   permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
@@ -336,9 +337,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       }
       case 'list': {
         const opts = { all: args.flags.all === true, now };
-        // The same list as data, for a program that draws it: no notice, no color.
+        // The same list as data, for a program that draws it (the kharos mod of Claude Code): no color, the update
+        // notice as a field, and the text `kharos list` prints, for where that program draws nothing.
         if (args.flags.json === true) {
-          out(JSON.stringify(await listView(paths, env, opts)));
+          const view = await listView(paths, env, opts);
+          const notice = updateNotice(paths, env, now);
+          out(JSON.stringify({ ...view, notice, text: renderListView(view, PLAIN) + (notice ? `\n${notice}` : '') } satisfies ListView));
           return 0;
         }
         out(renderListView(await listView(paths, env, opts), lookFor(process.stdout, env)));
@@ -428,6 +432,14 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         return checks.some((c) => c.level === 'fail') ? 1 : 0;
       }
       case 'setup': {
+        // The list the last setup printed, as data: what the kharos mod draws under that call.
+        if (args.flags.last === true) {
+          if (args.flags.json !== true || Object.keys(args.flags).length !== 2 || args.positional.length) throw new cmd.CommandError('setup --last takes --json and nothing else');
+          const shown = readShownSetup(paths);
+          if (!shown) throw new cmd.CommandError('no setup list was printed on this account yet');
+          out(JSON.stringify(shown));
+          return 0;
+        }
         const repo = flag(args, 'repo') ?? args.positional[0];
         if (!repo) throw new cmd.CommandError('missing --repo (owner/name)');
         const r = runSetup(
@@ -454,7 +466,16 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           },
           realDeps(env),
         );
-        out(args.flags.json === true ? JSON.stringify(setupView(r)) : formatSetup(r, lookFor(process.stdout, env)));
+        if (args.flags.json === true) out(JSON.stringify(setupView(r)));
+        else {
+          out(formatSetup(r, lookFor(process.stdout, env)));
+          // Only for drawing it again: a setup that could not keep it has still done its work and printed it.
+          try {
+            saveShownSetup(paths, setupView(r), now);
+          } catch {
+            // The mod finds no list and draws nothing; the model still shows the printed one.
+          }
+        }
         return r.next.kind === 'not-ready' ? 1 : 0;
       }
       case 'env-draft': {

@@ -49,6 +49,8 @@ export interface Paths {
   npm: string;
   /** This account's plan usage, as it was last read; kept a few minutes. */
   usage: string;
+  /** The checklist the last `kharos setup` printed, for the kharos mod of Claude Code to draw under that call. */
+  shownSetup: string;
   /**
    * The environment declarations /kharos:setup drafts, one folder and one record per repository and launch
    * branch. It is the same for every account, since a draft is about a repository, and its default place is
@@ -114,6 +116,7 @@ function layout(home: string, account: string | null, configDir: string, state: 
     release: path.join(state, 'release.json'),
     npm: path.join(state, 'npm.json'),
     usage: path.join(state, 'usage.json'),
+    shownSetup: path.join(state, 'setup-shown.json'),
     drafts,
     localEnvironments,
   };

@@ -29,6 +29,20 @@ function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
   };
 }
 
+test('doctor: the claude check fails below the floor the plugin manifest asks of Claude Code, and passes at it', () => {
+  // The oracle is the manifest's engines field, which Claude Code itself enforces on install: a doctor
+  // that passed a version the plugin cannot install on would send the person to a broken setup.
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')) as { engines: { 'claude-code': string } };
+  const floor = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(manifest.engines['claude-code']);
+  assert.ok(floor, 'engines.claude-code is a >= floor');
+  const [major, minor, patch] = [Number(floor[1]), Number(floor[2]), Number(floor[3])];
+  const level = (version: string) =>
+    accountChecks({ noRemoteTool: false, env: {} }, deps({ claudeVersion: () => `${version} (Claude Code)` })).find((c) => c.name === 'claude')?.level;
+  assert.equal(level(`${major}.${minor}.${patch}`), 'ok');
+  assert.equal(level(`${major}.${minor}.${patch - 1}`), 'fail');
+  assert.equal(level(`${major}.${minor + 1}.0`), 'ok');
+});
+
 test('doctor: a ready profile passes, with the Claude side still to be seen', () => {
   const sb = sandbox();
   writeConfig(sb);
@@ -102,7 +116,7 @@ test('doctor: each gap comes with its fix', () => {
     deps({ claudeVersion: () => '2.1.200 (Claude Code)', heads: () => HEADS_EMPTY }),
   );
   const text = formatChecks(checks, { look: WIDE });
-  assert.match(text, /fail {2}claude: .*needs 2\.1\.323/);
+  assert.match(text, /fail {2}claude: .*needs 2\.1\.326/);
   assert.match(text, /fail {2}login: ANTHROPIC_API_KEY/);
   assert.match(text, /fail {2}remote tool/);
   assert.match(text, /fail {2}demo: repo: example\/demo has no commit/);

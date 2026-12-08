@@ -401,7 +401,7 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 
 | Check | Fails when | Fix |
 |---|---|---|
-| `claude` | Claude Code is missing or older than 2.1.323 | `claude update` |
+| `claude` | Claude Code is missing or older than 2.1.326 | `claude update` |
 | `login` | not logged in, logged in with an API key or a cloud provider, or `ANTHROPIC_API_KEY` is set | `claude auth login` with a claude.ai account; unset `ANTHROPIC_API_KEY` |
 | `plan` | the subscription is not Pro, Max, Ultra, Team or Enterprise (warning) | change the plan |
 | `remote tool` | the session has no `RemoteTrigger` tool | update Claude Code; on Team or Enterprise, an owner allows cloud sessions and scheduled tasks |

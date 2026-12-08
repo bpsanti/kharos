@@ -141,6 +141,8 @@ test('list: kharos list prints no escape code when its output is not a terminal,
   // The data draws the text of the launch video, so a program reading it misses nothing the text shows.
   assert.equal(renderList(m), VIDEO_LIST);
   assert.equal(text.stdout.trimEnd(), VIDEO_LIST);
+  // And the text itself, for where the list is not drawn: what `kharos list` prints.
+  assert.equal((JSON.parse(json.stdout) as { text: string }).text, VIDEO_LIST);
 });
 
 test('list: what is wrong shows under the footer, and only then', () => {

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- In the terminal, `/kharos:list` answers at once, with no turn of the model, and draws the list in your theme's colors, the way the launch video shows it: the yellow `▎` bar along the sessions waiting on you, ids in bold, the age, the turn, the last event, the link and the footer dimmed, and a title that does not fit cut with `…`; on a narrow terminal the last event, then the turn, then the age give way before the title.
+  A mod that ships inside the plugin draws it, and installs with it; the model gets the list as data, so it can act on it when you ask next.
+  In VS Code, in `claude -p`, with mods turned off (`disableAllHooks`, an organization's `allowManagedModsOnly`) or when the mod fails, the skill shows kharos's text as before ([commands.md](docs/commands.md#drawn-in-claude-code-the-kharos-mod)).
+- The checklist of `/kharos:setup` is drawn in the same colors right under its command, with the bar along the step that waits on you and every word kept, and the model no longer repeats it in a code block.
+- The plugin and `kharos doctor` need Claude Code 2.1.326 or newer (was 2.1.323), the first version that lets the mod answer `/kharos:list` with a text shown only to you, not read by the model; its install page now lists what the mod hooks and calls, `$.process.run` among them, which runs only kharos's own CLI.
+- `kharos list --json` carries the notice of a newer release as a field and the text `kharos list` prints, which the mod shows where an app draws no list (a phone beside the terminal), and `kharos setup --last --json` prints the checklist the last setup printed, for the mod.
 - CI runs `npm run validate` on every pull request, on both Node versions of the `check` job, with a pinned `@anthropic-ai/claude-code` and no login or secret, so a pull request fails on what it rejects in the plugin manifest or a skill's frontmatter.
 - kharos now warns when a pull request carries its hook files ([#68](https://github.com/bpsanti/kharos/issues/68)).
   Wherever it sees a pull request (the follower when a session reports one, `/kharos:result`, closing a session once its pull requests ended, and `/kharos:doctor`), it reads the pull request's files with `gh pr view <url> --json files` and warns when `.claude/hooks/kharos-*.mjs`, `.claude/kharos-permissions.json`, `.claude/kharos-setup.json`, or a `.claude/settings.json` whose diff adds the kharos hook entry is in it, naming the files and saying to remove them before merging (or, for a merged pull request, from the branch it was merged into).
