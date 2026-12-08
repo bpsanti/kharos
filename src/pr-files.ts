@@ -11,7 +11,8 @@ const OWN_FILE_RE = /^(?:\.claude\/hooks\/kharos-[^/]+\.mjs|\.claude\/kharos-per
 /** A line of settings.json that names one of kharos's hook scripts. */
 const HOOK_ENTRY_RE = /\.claude\/hooks\/kharos-[\w.-]+\.mjs/;
 
-export type PullRequestFiles = (url: string) => Outcome<{ found: string[] }>;
+/** settingsError: why the diff of .claude/settings.json could not be read, when the files list names others of kharos's files. */
+export type PullRequestFiles = (url: string) => Outcome<{ found: string[]; settingsError?: string }>;
 
 function lastLine(r: { stderr: string; status: number | null; error?: string }): string {
   if (r.error) return r.error;
@@ -42,24 +43,25 @@ export function pullRequestFilesReader(gh: Gh): PullRequestFiles {
     } catch {
       return { ok: false, error: 'gh gave no list of files' };
     }
-    const found = paths.filter((p) => OWN_FILE_RE.test(p));
+    const found = paths.filter((p) => OWN_FILE_RE.test(p)).sort();
     if (paths.includes(SETTINGS_PATH)) {
       const d = gh(['pr', 'diff', url]);
-      if (d.status !== 0 && !found.length) return { ok: false, error: lastLine(d) };
-      if (d.status === 0 && diffAddsHookEntry(d.stdout)) found.push(SETTINGS_PATH);
+      if (d.status !== 0) return found.length ? { ok: true, found, settingsError: lastLine(d) } : { ok: false, error: lastLine(d) };
+      if (diffAddsHookEntry(d.stdout)) found.push(SETTINGS_PATH);
     }
     return { ok: true, found: found.sort() };
   };
 }
 
 /** The warning for a pull request that carries kharos's files; the files are named and the fix is said. */
-export function hookFilesWarning(url: string, found: readonly string[]): string {
-  return `the pull request ${url} carries kharos's hook files (${found.join(', ')}): they are the commit of a launch's side branch and would run in every cloud session once merged; remove them from the pull request before merging (git rm them, or take that commit out with git rebase --onto <base> <side commit>, then push again)`;
+export function hookFilesWarning(url: string, found: readonly string[], settingsUnchecked = false): string {
+  const unchecked = settingsUnchecked ? `; it also changes ${SETTINGS_PATH}, which could not be checked (gh pr diff failed): remove the kharos hook entry from it too if it adds one` : '';
+  return `the pull request ${url} carries kharos's hook files (${found.join(', ')}): they are the commit of a launch's side branch and would run in every cloud session once merged; remove them from the pull request before merging (git rm them, or take that commit out with git rebase --onto <base> <side commit>, then push again)${unchecked}`;
 }
 
 /** The line a check adds, or null when the pull request is clean or gh could not tell. */
 export function hookFilesLine(read: PullRequestFiles, url: string): string | null {
   const r = read(url);
-  return r.ok && r.found.length ? hookFilesWarning(url, r.found) : null;
+  return r.ok && r.found.length ? hookFilesWarning(url, r.found, r.settingsError !== undefined) : null;
 }
 

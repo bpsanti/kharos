@@ -382,13 +382,14 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
 
 /**
  * Reads the files of each pull request the session opened (or its end mark names) once, and raises a
- * warning when one carries kharos's hook files. A pull request gh could not read is tried again after PR_STATE_TTL_MS.
+ * warning when one carries kharos's hook files, again only when a later read finds more. A pull request gh
+ * could not read, or whose settings.json diff it could not read, is read again after PR_STATE_TTL_MS.
  */
 function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestFiles): void {
   const s = loadRegistry(paths).sessions[id];
   if (!s || s.step === 'closed') return;
   if (s.pr_files_failed && now - Date.parse(s.pr_files_failed.at) < PR_STATE_TTL_MS) return;
-  const urls = [...new Set([...(s.prs_opened ?? []), ...(s.result.pr ? [s.result.pr] : [])])].filter((u) => !s.pr_files_checked?.[u]);
+  const urls = [...new Set([...(s.prs_opened ?? []), ...(s.result.pr ? [s.result.pr] : [])])].filter((u) => !s.pr_files_checked?.[u] || s.pr_files_partial?.includes(u));
   let failed: string | null = null;
   for (const url of urls) {
     const r = read(url);
@@ -396,12 +397,18 @@ function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestF
       failed = r.error;
       continue;
     }
+    if (r.settingsError !== undefined) failed = r.settingsError;
     updateRegistry(paths, (reg) => {
       const cur = reg.sessions[id];
-      if (!cur || cur.pr_files_checked?.[url]) return;
+      if (!cur) return;
+      const prev = cur.pr_files_checked?.[url];
+      if (prev && !cur.pr_files_partial?.includes(url)) return;
       cur.pr_files_checked = { ...cur.pr_files_checked, [url]: r.found };
-      if (!r.found.length) return;
-      const ev = { ...buildEvent(cur, 'session.pr_hook_files', cur.state, hookFilesWarning(url, r.found), now), pr: url };
+      const partial = (cur.pr_files_partial ?? []).filter((u) => u !== url);
+      if (r.settingsError !== undefined) cur.pr_files_partial = [...partial, url];
+      else if (cur.pr_files_partial) cur.pr_files_partial = partial;
+      if (!r.found.length || (prev && prev.join() === r.found.join())) return;
+      const ev = { ...buildEvent(cur, 'session.pr_hook_files', cur.state, hookFilesWarning(url, r.found, r.settingsError !== undefined), now), pr: url };
       remember(cur, [ev]);
       enqueue(paths, [ev]);
     });

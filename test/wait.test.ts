@@ -1111,7 +1111,10 @@ test('pr files: the reader names the kharos files, settings.json only when its d
   assert.deepEqual(pullRequestFilesReader(() => ({ status: 1, stdout: '', stderr: 'HTTP 502' }))(PR), { ok: false, error: 'HTTP 502' });
   // A diff GitHub refuses still leaves the files the list names; with none of them, gh could not tell.
   const noDiff = (files: string[]): Gh => (args) => (args[1] === 'diff' ? { status: 1, stdout: '', stderr: 'HTTP 406: diff exceeded the maximum number of lines' } : fakeFilesGh(files, '')(args));
-  assert.deepEqual(pullRequestFilesReader(noDiff(HOOK_FILES))(PR), { ok: true, found: ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json'] });
+  const refused = pullRequestFilesReader(noDiff(HOOK_FILES));
+  assert.deepEqual(refused(PR), { ok: true, found: ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json'], settingsError: 'HTTP 406: diff exceeded the maximum number of lines' });
+  assert.match(hookFilesLine(refused, PR)!, /\.claude\/settings\.json, which could not be checked/);
+  assert.doesNotMatch(hookFilesLine(withFiles, PR)!, /could not be checked/);
   assert.deepEqual(pullRequestFilesReader(noDiff(['.claude/settings.json']))(PR), { ok: false, error: 'HTTP 406: diff exceeded the maximum number of lines' });
   const warning = hookFilesLine(withFiles, PR)!;
   assert.match(warning, /\.claude\/hooks\/kharos-guard\.mjs, \.claude\/hooks\/kharos-permission\.mjs, \.claude\/kharos-permissions\.json, \.claude\/settings\.json/);
@@ -1158,6 +1161,33 @@ test('pr files: the follower asks a gh that failed to read the files again only 
   assert.equal(calls, 2);
   assert.equal(loadRegistry(sb.paths).sessions[id]!.pr_files_failed, null);
   assert.equal(journal(sb).filter((e) => e.event === 'session.pr_hook_files').length, 1);
+});
+
+test('pr files: the follower warns about the files a refused diff leaves, and reads that pull request again for settings.json', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  let calls = 0;
+  let refuse = true;
+  const files: PullRequestFiles = (url) => {
+    calls++;
+    const r = withFiles(url);
+    return refuse && r.ok ? { ok: true, found: r.found.filter((f) => f !== '.claude/settings.json'), settingsError: 'HTTP 406' } : r;
+  };
+  await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  let ev = journal(sb).filter((e) => e.event === 'session.pr_hook_files');
+  assert.equal(calls, 1);
+  assert.equal(ev.length, 1);
+  assert.match(ev[0]!.reason, /settings\.json, which could not be checked/);
+  refuse = false;
+  await clocked(sb, T0 + 40_000 + PR_STATE_TTL_MS + MIN, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  ev = journal(sb).filter((e) => e.event === 'session.pr_hook_files');
+  assert.equal(calls, 2);
+  assert.equal(ev.length, 2);
+  assert.doesNotMatch(ev[1]!.reason, /could not be checked/);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual(s.pr_files_checked?.[PR], [...HOOK_FILES].sort());
+  assert.deepEqual(s.pr_files_partial, []);
+  assert.equal(s.pr_files_failed, null);
 });
 
 test('pr files: /kharos:result warns for a pull request that carries them, and says nothing for one that does not', () => {
