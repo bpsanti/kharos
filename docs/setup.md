@@ -13,16 +13,22 @@ It shows one list of everything a launch needs, in the order each step depends o
 3. Repository access: a first commit (setup offers one, and writes it only on a yes), the branch, and whether Claude reaches the repository.
 4. Cloud environment: picked by name from the environments of your account; when the launch branch has no `.kharos/environment.json`, setup offers to draft it and keep it on this machine ([drafting it from setup](#drafting-it-from-setup)).
 5. Commit identity: how commits are authored (see below).
-6. Permission prompts: two modes, each with what it does and its trade-off; you pick one, once.
-   `unblock-all` comes first, as the recommended mode, whenever it is available, that is, whenever it has something to change of its own: it is the one that makes kharos easiest to use. The label changes only the order: unblock all stays opt-in and off until you pick it and confirm it, and a profile with no answer still reads as `as-is`.
-   `as-is` leaves the rules as they are: before each launch kharos lists the prompts the session is likely to hit, and tells you when one waits.
-   `unblock-all` frees every prompt kharos can free for the account with one confirmation: the unblock preset on a side branch of each launch, and the account's sessions in auto mode (see [permissions.md](permissions.md#unblock-all)); it is marked unavailable, with why, when this account or organization rules it out.
-   Picking it is that confirmation: setup shows the full list of what unblock all frees before it asks, and when you pick that mode it turns all of it on itself, with no separate command for you to run.
+6. Permission prompts: one question, on one screen, with each answer and what it does; you pick one, once ([the permission question](#the-permission-question)).
+   "Unblock all" (`unblock-all`) comes first, as the recommended answer, whenever it has something to change of its own: it is the one that makes kharos easiest to use.
+   The label changes only the order: unblock all stays opt-in and off until you pick it, and a profile with no answer still reads as `as-is`.
+   "Keep prompts" (`as-is`) leaves the rules as they are: a cloud session waits at each permission prompt until you answer on its page, and kharos tells you when one waits.
+   Unblock all frees every prompt kharos can free for the account with one confirmation: the unblock preset on a side branch of each launch, and the account's sessions in auto mode (see [permissions.md](permissions.md#unblock-all)).
+   Picking it is that confirmation: when you pick it, setup turns all of it on itself, with no separate command for you to run.
+   When unblock all has nothing it can turn on for the account, setup asks nothing and the profile records the mode (below).
 7. Profile: written only when the steps above are settled, as the default profile when it is the first one.
 
 ### Recommended answers
 
-A terminal that draws the previews of a question's options shows no description of any option, and does not draw a long preview at all: it shows "can't show the full preview" in its place. So in a question that uses previews every option has one, and it holds only what the option says, in this order for an option that turns something on: its title, what picking it confirms, what it does and costs, then the parts it leaves out (a statement option gives the statement and the check it needs in place of what it does and costs, which the pages hold). kharos keeps each preview, with its question's own text, within a terminal of 100 columns by 30 rows, so a larger one shows them whole; on a smaller terminal what is cut is the end, the least critical part. The text a person confirms (what unblock all frees, or what taking it back changes) is paged, whole, each page's part inside its own fence so a preview drawn as Markdown keeps a diff's `+` and `-` and its backticks, a line longer than a whole page going on in the next one, which says so after its fence (a shorter line moves whole to the next page, keeping its sign), over questions before the one that is answered, in the same call, with the same pages as the drafted files; picking a page answers nothing. The notice of a preview cut short or not drawn is in each question's own text, and "Read all of it first" shows the whole text without answering. A call holds at most 4 questions, so another question of the same step goes in a call of its own when it does not fit.
+Every question kharos asks is one AskUserQuestion question, alone in its call, single-select, drawn as a list with no preview: each answer shows its label with a description under it that says, in a sentence or two, what picking it does, all answers at once, and the pick answers it, with no tabs and no Submit step.
+Where there is more to read (every part of unblock all, the files of an environment, a script), it sits behind an answer "See ... first", which is not an answer: it shows the whole text, then the same question comes again.
+A setup script kharos drafted is the exception: it is new code that runs in every session, so it is shown whole before the question that saves or shares it, and the question says so.
+A question about several items (profiles, accounts) offers all of them, none, or "Choose one by one", which asks about each in turn, one question at a time.
+Each question, with its descriptions and its frame, fits a terminal of 100 columns by 30 rows, every row counted, and its own text with the descriptions takes at most 20 rows of 93 columns.
 
 Each question setup asks puts first, labeled recommended, the answer that makes kharos easier to use, when one does.
 The label changes only the order and the wording: it never answers for you, never skips a question, and turns nothing on; without your answer, or without the token a confirmation needs, setup stays at that question and writes nothing.
@@ -30,22 +36,21 @@ Every option keeps its whole explanation, what it does and what it costs.
 
 | Question | Recommended answer | Why |
 |---|---|---|
-| Create an initial commit | Yes | a cloud session cannot start from an empty repository; only your explicit yes writes it |
-| Cloud environment | the best fit for the repository, first | ranked by name and by the profiles of the repository |
-| Draft the environment declaration | Yes | it lets setup and each launch know what the sessions need; nothing is saved before the next question, and nothing goes to the repository |
-| Save the drafted environment on this machine | Yes | each launch then carries it to the cloud on its side branch; only your pick of yes saves it |
+| Create an initial commit | "Create it" | a cloud session cannot start from an empty repository; only your explicit yes writes it |
+| Cloud environment | the best fit for the repository, first | ranked by name and by the profiles of the repository; the three that fit best are offered by name, each with why it fits, then "A new environment", and another can be typed |
+| Draft the environment declaration | "Draft it" | it lets setup and each launch know what the sessions need; nothing is saved before the next question, and nothing goes to the repository |
+| Save the drafted environment on this machine | "Save" | each launch then carries it to the cloud on its side branch; only your pick of "Save" saves it |
 | Whether the environment runs the setup script | the in-session setup, when it is offered | nothing to paste; yes and no say what the environment has, which only you know, so neither is recommended |
-| Permission mode | `unblock-all`, whenever it has something to change of its own; otherwise `as-is` | it frees every prompt kharos can free, and its note says which parts it leaves out; it is still turned on only with its one confirmation. When it would change nothing without the statement below (an account in auto mode with no copy of the organization's settings), it is not offered, and `as-is` is recommended |
-| Confirm unblock all (the mode is picked already) | Yes | the same confirmation, with the whole text of what it frees; No, last, keeps the rules as they are |
-| Unblock all with the statement "this account has no organization settings" | none, and always after the other options | it is your statement, which kharos cannot check |
-| "Read all of it first", next to an option that carries text to confirm | none | it is not an answer: it shows the whole text, which a preview cut short does not, and the question comes again |
+| Permission prompts | "Unblock all", whenever it has something to change of its own; otherwise "Keep prompts" | it frees every prompt kharos can free, and its description says what it leaves out here and why; it is still turned on only with its one confirmation. On a Pro or Max plan with no copy of the organization's settings it includes the statement below, which the plan settles. When it would change nothing without that statement on any other plan (an account in auto mode with no copy of the organization's settings), it is not offered, and "Keep prompts" is recommended |
+| "No organization settings": unblock all with the statement "this account has no organization settings" | none, and always after the other answers | on a Team, Enterprise or Ultra plan, or one kharos cannot read, it is your statement, which kharos cannot check |
+| "See the details first", "See the files first", "See the script first" and "See what it needs first" | none | it is not an answer: it shows the whole text, and the question comes again |
 | Sessions open at once | 10, as before | no number is easier: a higher cap only spends more usage at once |
 | Profiles of the shared files that are yours | none | only you know which ones you made |
-| Other Claude accounts to declare | each account detected and logged in on this machine, first; "None of these" last, unlabeled | declaring lets kharos launch on it when you name it; the questions stay multiSelect, nothing is preselected, only what you pick is declared, and only you know whether an account is yours to use |
+| Other Claude accounts to declare | "Declare it", or "Declare all" for several; "Choose one by one" asks about each in turn | declaring lets kharos launch on it when you name it; only what you pick is declared, and only you know whether an account is yours to use |
 | `/kharos:permissions off` | none | you asked to take unblock all back |
 
-Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), with the question it asks anyway, or alone before the profile is written.
-It offers 10 (the default), 5 or 20, and any number can be named.
+Once per account, it also asks how many cloud sessions may run at once (`watch.max_open`), alone, once every other step is settled and before the profile is written.
+It offers 10 (the default), 5 or 20, each saying that a launch past it is refused, or waits in kharos's queue when made with `--queue` in auto mode, and any other number can be typed.
 The cap is kharos's own: each running session spends plan usage like any other session, the service publishes no limit on concurrent cloud sessions, and it caps runs started by hand at 30 per routine and 100 per account per hour.
 A session holds a slot while its turn is open, while it declared `KHAROS-WAIT`, or while a message to it is on its way; one stopped and waiting on you holds none, so answering several of them at once can run more than the cap for a while ([states.md](states.md#the-slot)).
 
@@ -59,6 +64,8 @@ Its bundled `/schedule` skill lists the account's cloud environments (with their
 Claude Code checks only the repository of the current folder, so for another repository the first launch is the access check (below), and the summary says so.
 
 The permission mode is recorded in the profile, so setup does not ask it again.
+When unblock all has nothing it can turn on for the account, setup does not ask the question: the profile records `unblock-all` only when all three parts of it are on, and `as-is` otherwise.
+Step 6 then says the mode was set without a question, since there was nothing to choose, and why unblock all has nothing to turn on.
 kharos never changes the repository's own files: unblock all and a saved environment work on a side branch of each launch, and a declaration reaches the repository only through the pull request that `kharos env share` opens after it showed you the files and you said yes.
 A profile that an earlier kharos wrote with a mode that is gone (`standard`, `hook`, `standard+hook`, `auto-preflight` or `unblock`) still loads, and reads as `as-is`; the configuration switches that answer led to stay as they are.
 `--permissions default` is accepted as `as-is`, and `auto-unblock` as `unblock-all`.
@@ -66,6 +73,32 @@ A profile that an earlier kharos wrote with a mode that is gone (`standard`, `ho
 `kharos setup` takes `--repo`, `--profile`, `--revision`, `--from-schedule`, `--environment`, `--confirmed`, `--session-setup`, `--env-draft off` (no to the draft), `--permissions` (with `--unblock-expect <token>` for `unblock-all`, and `--no-org-settings` when that token is the one for the statement that the account has no organization settings), `--max-open`, `--adopt` and `--no-remote-tool`; `/kharos:setup` passes them for you.
 The other fields of a profile (`model`, `allowed_tools`, `connectors`) are edited in the configuration file, and `/kharos:run` takes `--model` for one launch.
 A profile's `deadline_min`, and `watch.unmarked_end_min` and `watch.quiet_end_min`, are no longer read: a configuration that sets them still loads, and `/kharos:doctor` says they are ignored.
+
+### The permission question
+
+The permission question is one AskUserQuestion question, single-select, drawn as a list with no preview: every answer shows its label with a description under it, all at once, and the pick answers it, with no tabs and no Submit step.
+Its descriptions say the consequence of each answer in plain words, so you can compare them on one screen:
+
+- "Unblock all": cloud sessions never stop at a permission prompt, since every prompt is allowed, for any tool, with nobody asked; and every Claude Code session of this account on this computer starts in auto mode, not only kharos launches.
+  With a copy of the organization's settings it says how many of its ask rules unblock all answers, how many deny rules stay, and that kharos asks again when the organization changes its rules.
+  When the organization rules out part of it, it says it does only part of it, and why.
+  It ends with the undo, `/kharos:permissions off`.
+- "Keep prompts": nothing changes.
+- "No organization settings", only on a plan that does not settle it: see [below](#the-statement-of-no-organization-settings).
+- "See the details first": not an answer. It shows every part of unblock all, where each stands, what it frees and what it writes (the diff of the account's settings included), then asks the same question again.
+
+The question, with its descriptions and its frame, fits a terminal of 100 columns by 30 rows, every row counted, and its own text with the descriptions takes at most 20 rows of 93 columns.
+The open sessions question, and every other, goes in a call of its own: a second question in the same call brings back the tabs and the Submit step.
+`/kharos:permissions` asks the same question, and `/kharos:permissions off` asks "Turn unblock all off for this Claude account?" with "Yes, turn it off", "Keep it on" and "See the details first".
+Each answer that turns something on or off runs the command with the token of that exact change, as before; the token never shows in the question.
+
+### The statement of no organization settings
+
+With no copy of the organization's settings on this machine, kharos cannot tell an account that has none from one whose settings Claude Code has not downloaded yet ([permissions.md](permissions.md#no-copy-of-the-organizations-settings)).
+On a Pro or Max plan the plan settles it: Claude Code's server-managed settings exist only on Team and Enterprise plans.
+So there "Unblock all" makes the statement that this account has no organization settings, says so as a fact about the plan ("Picking it also says no company manages this account, which matches its Max plan."), and runs the same command, with the same token, as the statement always did.
+On a Team or Enterprise plan, on Ultra until it is known to be a plan of one person, and when kharos cannot read the plan, the statement stays an answer of its own, "No organization settings", after the others and never recommended, since it is your word and kharos cannot check it.
+Either way a copy that appears later stops the preset until you confirm again.
 
 ## Commit identity
 
@@ -143,7 +176,8 @@ At its end, `/kharos:setup` looks for the accounts of the machine and offers to 
 6. An account that is declared already, under any of its folders, is shown as declared and not offered again.
 7. While a declared folder cannot be checked (its `claude auth status` gives no answer, or it no longer holds a configuration), nothing new is offered, since an account that looks new may be that one; the output says which and how to check it, or `kharos accounts remove <name>`. A declared folder that answers that it is logged out holds nothing back.
 
-Nothing is written until you confirm: setup asks which accounts to declare, under which names, with each new account labeled recommended and "None of these" last; the question says what declaring does (kharos can launch on it when you name it, and never picks an account for you) and costs (each launch on it spends that account's plan usage, and only you know whether it is yours to use), and then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
+Nothing is written until you confirm: for one new account setup asks "Declare it" (recommended) or "Don't declare it"; for several, "Declare all" (recommended), "Declare none" or "Choose one by one", which asks about each in turn, and a name or folder can be changed by typing `<name>=<folder>` in Other.
+The answer that declares says what declaring does (kharos can launch on it when you name it, and never picks an account for you) and costs (each launch on it spends that account's plan usage), and the question says only you know whether it is yours to use; setup then runs `kharos accounts detect --declare` with one `<name>=<folder>` argument per account, only those; the output prints them shell-quoted, so a folder name with spaces, commas or shell characters works as it is.
 `/kharos:setup`, `/kharos:accounts` and their short forms pre-approve only the listing (`kharos accounts` and `kharos accounts detect`): outside auto mode, Claude Code also asks for your permission before it declares, removes or pins an account.
 Each folder named must be one the detection found logged into a new claude.ai account; a name or a folder that is declared already refuses the whole list, so a declaration is never replaced.
 An account logged in under no folder of your home directory, or a folder elsewhere, is not found: declare it with its folder, `kharos accounts add <name> <folder>`, which works as before.
@@ -256,18 +290,15 @@ It offers this for a launch branch whose name has only letters, digits, `_`, `.`
 Nothing goes to the repository, so your GitHub login does not need to push to it.
 It asks two questions, and no more:
 
-1. Whether to draft it (the offer), with yes first, as the recommended answer. On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts the declaration there, with a setup script when the repository has none.
+1. Whether to draft it (the offer), with "Draft it" first, as the recommended answer, then "Don't draft it". On yes, kharos copies that branch with your `gh` (`gh repo clone owner/repo`, one commit, no history) into a folder of its own for that repository and branch, under `~/.local/state/kharos/drafts/` by default, and the env-draft reading, the same instructions `/kharos:env-draft` follows, drafts the declaration there, with a setup script when the repository has none.
    Your checkout, its index, its branches and its stash are never touched, and nothing is run: `kharos env-check` only parses the script.
-2. Whether to keep it on this machine: one question, answered with the arrow keys and no typed answer, with "Yes, save it" first, as the recommended answer, then "Show the script whole first" (when there is a script), then "No".
-   Its own text is the question and a fixed line that says what each session of the repository does as it starts: it runs the script, or it cannot here and why, or there is no script.
-   The preview of each option holds the summary of the environment: the network level and its hosts, the names of the variables, and the script, by path, number of lines and where it comes from; a list too long for its rows is cut and says how many it leaves out, and the message before the question holds the declaration whole.
+2. Whether to keep it on this machine: one question, with "Save" first, as the recommended answer, then "Don't save", then "See the files first".
+   Its own text is the question, the summary of the environment (the network level and its hosts, the names of the variables, and the script, by path, number of lines and where it comes from; a long list is cut and says how many it leaves out), and a fixed line that says what each session of the repository does as it starts: it runs the script, or it cannot here and why, or there is no script.
+   "Save" says where it is kept and what each launch then does; "See the files first" shows the declaration and the script whole, with what the reading could not determine, then asks again.
    The question fits a terminal of 100 columns by 30 rows.
-   The repository's own script is only summarized; "Show the script whole first" shows it whole, then asks again.
-   A script kharos drafted, which the repository does not have, is shown whole before the yes; when the reading changed the repository's own script, that one stays as it is, and the drafted version goes to `.kharos/setup.sh` (or `.kharos/setup-2.sh` and on, the first the repository does not have), which the declaration then names, so a launch never writes over a file of the repository: `kharos env-draft show` pages it with the declaration, then what the reading could not determine and the result of `kharos env-check`, over the options of up to three questions before the last one, in the same call, one page per option.
-   Pages are filled in order, small files sharing one under their names; a page is at most 12 rows of 60 columns, every row counted (each file's name, its fences, and a line that wraps), under a question whose own text takes at most 2 rows, a budget for a terminal of 100 columns by 30 rows or larger, so a declaration with a script of about 15 lines takes one question of pages.
-   On a smaller terminal a page is cut and says how many lines it hides, and the question's own text says what to do then: pick "Show the script whole first"; the same text, with the folder of the files, is also written before the questions.
-   Files that take more than 12 pages (a script of about 90 lines or more), or a line longer than a page, come whole in the last message of a turn first, and the question comes after your answer, which then needs you to type something.
-   Only a pick of yes is a yes: a page, Other, a note, a change you ask for, a dismissed question, or an answer the question gave by itself when it timed out is not one, and a change is made, shown again and asked again.
+   The repository's own script is only summarized until you pick "See the files first".
+   A script kharos drafted, which the repository does not have, is new code that runs in every session, so it is shown whole, with the declaration, in the message right before the question, and the question says it is new code kharos drafted; when the reading changed the repository's own script, that one stays as it is, and the drafted version goes to `.kharos/setup.sh` (or `.kharos/setup-2.sh` and on, the first the repository does not have), which the declaration then names, so a launch never writes over a file of the repository.
+   Only a pick of "Save" is a yes: Other, a note, a change you ask for, a dismissed question, or an answer the question gave by itself when it timed out is not one, and a change is made, shown again and asked again.
    A drafted script keeps its executable bit; a declared setup script that is a link, not a regular file, gets no question until it is made one.
    On that one yes, kharos saves the environment on this machine ([below](#the-environment-kept-on-this-machine)), turns the in-session setup on in the profiles of the repository, and deletes the copy.
 
@@ -297,7 +328,7 @@ A script kharos drafted is not written over a file the launch branch has at that
 |---|---|---|
 | a `.kharos/environment.json` | the branch's, and its script runs in the session with `session_setup` on in the profile, as before | `/kharos:doctor` says the saved one is ignored, and offers to delete it (`kharos env delete <owner/repo>`) |
 | none, and a saved environment | the saved one, on the side branch, for a profile with `session_setup` on (your yes records it) | `/kharos:list` marks the session `(local environment)` |
-| none, and a saved environment whose repository script changed since you saved it | the saved one, with the script as it is now | the launch and `/kharos:doctor` say it changed, and offer `kharos env review <owner/repo> --revision <branch>`, which shows it whole and, on your yes, records that version |
+| none, and a saved environment whose repository script changed since you saved it | the saved one, with the script as it is now | the launch and `/kharos:doctor` say it changed, and offer `kharos env review <owner/repo> --revision <branch>`, which asks "Keep it", "Don't keep it" or "See the script first" and, on "Keep it", records that version |
 | none, and nothing saved | nothing, as before | setup offers to draft it |
 
 It works from the first launch, with no pull request to wait for.
@@ -308,7 +339,8 @@ Another machine does not have it, as with profiles and accounts, until someone s
 ### Sharing it with the team
 
 Sharing is a separate step, only when you want it: `kharos env share <owner/repo>`, or a request in plain words to Claude, which runs it and asks you its question.
-It shows the files whole, the declaration and a script kharos drafted (a script of the repository is on the branch already), paged over the previews, then asks whether to open a pull request with them: "Yes, open the pull request" first, as the recommended answer, then "Show the files whole first", then "No".
+It asks whether to open a pull request with the files, the declaration and a script kharos drafted (a script of the repository is on the branch already): "Open it" first, as the recommended answer, then "Don't open it", then "See the files first", which shows them whole and asks again.
+A script kharos drafted is new code, so it is shown whole before the question, which says so.
 On that one yes, with its token, kharos makes a new branch `kharos/environment-<id>`, one commit on top of the launch branch with those files only, through GitHub's Git data API with your `gh`, and opens a pull request from it into the launch branch: the one your profiles of the repository launch from when they agree, otherwise the default branch, or the one `--revision` names.
 It never commits on or pushes to your current branch, the default branch or the launch branch, and never overwrites a branch that exists: when a branch of an earlier pull request has that name, the new one is `kharos/environment-<id>-2`, and so on.
 It shares nothing when the branch has a declaration already, when a repository script the saved environment names is not on it, or when a file is at the path of a script kharos drafted.
@@ -389,12 +421,12 @@ The last line says whether a launch is ready, and when Claude's access to a repo
 | `profile <name>` | the profile was set up on another Claude account (information, or a failure when named with `--profile`) | `/kharos:setup` on this account |
 | `commits` | (information) how cloud commits are authored | see [Commit identity](#commit-identity) |
 | `launch approval` | whether this account starts its sessions in auto mode, so launches need no approval prompt; a warning when the settings ask for auto mode and the organization turns it off | `/kharos:permissions`; `/kharos:permissions off` takes back the auto mode unblock all set; see [Launch approval](#launch-approval) |
-| `permissions` | the repository's `.claude/settings.json` on the launch branch has `ask` rules, no narrow allow rule for Bash, broad allow rules that auto mode drops, or `defaultMode` `bypassPermissions` or `dontAsk`, which cloud sessions ignore (warning: a session would likely stop at a prompt nobody sees; information only when you chose to leave the rules as they are, or your GitHub login cannot change the repository's settings) | change `.claude/settings.json` on the launch branch, or let unblock all answer the prompts at each launch (`/kharos:permissions`); see [permissions.md](permissions.md) |
+| `permissions` | the repository's `.claude/settings.json` on the launch branch has `ask` rules, no narrow allow rule for Bash, broad allow rules that auto mode drops, or `defaultMode` `bypassPermissions` or `dontAsk`, which cloud sessions ignore (warning: a session would likely stop at a prompt nobody sees; information only when the profile leaves the rules as they are, or your GitHub login cannot change the repository's settings) | change `.claude/settings.json` on the launch branch, or let unblock all answer the prompts at each launch (`/kharos:permissions`); see [permissions.md](permissions.md) |
 | `managed policy` | (information) the local copy of the organization's managed settings: how many ask and deny rules, and whether bypass mode is disabled; with no copy, that there is none, or that you stated this account has no organization settings | with no copy, see [No copy of the organization's settings](permissions.md#no-copy-of-the-organizations-settings) |
 | `managed ask rules` | organization ask rules that would stop the profile's cloud sessions at a prompt, which no repository rule outranks (warning) | ask the organization's administrator to narrow them, or let unblock all answer them (`/kharos:permissions`) when the organization has not disabled bypass mode; see [permissions.md](permissions.md) |
 | `managed hooks only` | the managed settings set `allowManagedHooksOnly`, so no repository hook runs and the permission hook never answers a prompt (warning) | ask the organization's administrator to narrow the rules instead |
 | `unblock all` | one line for everything unblock all frees: on (warning), partly on with what is missing and why (warning), or off | `/kharos:permissions` turns on the rest, unless every part available here is on already; `/kharos:permissions off` takes back what unblock all turned on |
-| `permission hook` | `permission_hook` is on (warning); per profile, what the branch's hook answers (broad rules marked), a missing or changed script or rules file, a hook on the branch while the setting is off, or mirrored organization ask rules while the organization disables bypass mode (warning) | `/kharos:permissions off` when unblock all turned it on, otherwise `permission_hook: false` in the configuration; a hook on the branch itself is changed or removed in its files there |
+| `permission hook` | `permission_hook` is on (warning); per profile, what the branch's hook answers (broad rules marked), prefix rules it ignores because they allow any command and no one confirmed them, a missing or changed script or rules file, a hook on the branch while the setting is off, or mirrored organization ask rules while the organization disables bypass mode (warning) | `/kharos:permissions off` when unblock all turned it on, otherwise `permission_hook: false` in the configuration; a hook on the branch itself is changed or removed in its files there |
 | `config` | the configuration still sets `deadline_min`, `watch.unmarked_end_min` or `watch.quiet_end_min`, which kharos no longer reads (warning) | remove them from the file |
 | `limits` | (information) running sessions against `watch.max_open`, and fires in the last hour | wait, or close finished sessions |
 

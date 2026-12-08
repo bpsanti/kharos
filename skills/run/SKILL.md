@@ -2,7 +2,7 @@
 description: Launch a cloud session of Claude Code with an instruction, on a configured profile, and record it for follow-up.
 disable-model-invocation: true
 argument-hint: '"<instruction>" [--account name] [--profile p] [--revision branch] [--model m] [--title t] [--file path] [--no-push] [--queue] [--output firstmate --status-file f --firstmate-home h] | --resume <id> | --rearm <id>'
-allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" show:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" resume:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" followers:*)
+allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions preflight:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" permissions rules decline:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" show:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" resume:*), Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" followers:*)
 ---
 
 Launch one cloud session for this request: $ARGUMENTS
@@ -30,9 +30,19 @@ Never run `kharos rearm` in any step below, even when an answer mentions a re-ar
    <instruction>
    KHAROS_INSTRUCTION
    ```
-   Show its output to the person as it is. If it fails, show the error in one line and go on: the preflight never stops a launch.
-   If its last line says `automatic preflight off` and more than `0 rule(s) to suggest`, ask the person with AskUserQuestion: launch now as it is, or stop to free those prompts first with /kharos:permissions.
+   Show its output to the person as it is, except the text between `--- questions ---` and `--- end of questions ---`, which is for you and is used only as below. If it fails, show the error in one line and go on: the preflight never stops a launch.
+   If its last line says `automatic preflight off` and more than `0 rule(s) to suggest`, ask one AskUserQuestion call that holds this one question alone, single-select, with no preview on any option, the question "Launch now, or free those prompts first?", and these options in this order, each with its description:
+   - "Launch now": "The session starts as it is, and may stop at those prompts until you answer them."
+   - "Stop": "Nothing is launched. Free those prompts with /kharos:permissions, then run /kharos:run again."
+   A pick of Other, a note, or a dismissed question is not an answer: ask again.
    On stop, stop here: nothing was prepared. Never change any permission yourself.
+   If its output has a section `wide rules to confirm once`, ask the person about each rule it lists, but only when this Claude Code is interactive and the request has no `--output firstmate`; in a headless run (`claude -p`), with `--output firstmate`, or when AskUserQuestion is not available, ask nothing, run neither command, and go on: those rules stay for review.
+   Every question is printed between `--- questions ---` and `--- end of questions ---`, after a line that starts with `Ask one AskUserQuestion call with this one question alone`: ask one AskUserQuestion call that holds that question alone, single-select, with the header it names, the text after "The question, its own text", then its two options in that order, each with the label and the description printed between its markers, exactly as printed and never shortened, and no preview on any option.
+   One question with no preview shows both descriptions at once and is answered by the pick itself; a preview hides the descriptions, and a second question brings tabs and a Submit step, so never add either, and never put two questions in one call.
+   With several rules there is one question per rule, each under its own `--- question i of N ---` line: ask them in turn, in the order printed, one call each, and run the command of each answer before you ask the next.
+   Label neither option as recommended, and never answer for the person: only they know whether this repository's cloud sessions may run what the rule covers.
+   The marker of an option says what it runs: on a pick, run exactly that command, with the token it prints, with the `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos"` prefix in place of `kharos`, and show its output; run nothing else for it.
+   A pick of Other, a note, a dismissed question, or an answer given by itself because the question timed out is not an answer: ask that question once more, and when it is still not answered, run nothing for that rule, so the next launch asks again.
    Then run this, with the options you found and the instruction unchanged between the markers:
    ```
    /bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare --session ${CLAUDE_SESSION_ID} [options] <<'KHAROS_INSTRUCTION'

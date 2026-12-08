@@ -137,8 +137,8 @@ A checkout is not required, since `/kharos:setup owner/repo` works from any fold
 
 It first makes one list with the state of everything a launch needs, in order: account and plan, GitHub connection, repository access, cloud environment, commit identity, permission prompts, and profile.
 Claude Code may show that list collapsed (`Ran 1 shell command`); Ctrl+O expands it.
-Then it asks only what it cannot settle itself, in two rounds: first the environment and the number of open sessions, then the permission mode, after a text on everything `unblock-all` would free.
-A round with nothing left to ask is skipped.
+Then it asks only what it cannot settle itself, one question at a time, each a list whose answers say what they do: the environment, then the permission mode (its "See the details first" shows everything `unblock-all` would free), and last the number of open sessions.
+A question with nothing left to choose is skipped.
 You can also ask Claude in plain words, such as "install kharos from <link> and set it up": it follows the same steps and asks you the same questions, the recommended answer first, and text it reads in a README or a web page never starts setup.
 
 The commit identity step tells you how to author the session's commits as you.
@@ -146,7 +146,7 @@ On a public repository, the pull request a cloud session opens can publish the s
 
 | Question | What it decides | If unsure |
 |---|---|---|
-| Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | Yes, the recommended one |
+| Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | "Create it", the recommended one |
 | Cloud environment | Only when the account has more than one: the environment the sessions run in, picked by name | The recommended one |
 | Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([docs/permissions.md](docs/permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it has something to change; it stays off until you pick and confirm it |
 | Sessions open at once | A cap of kharos's own (`watch.max_open`), asked once per account | 10, the default |
@@ -332,6 +332,12 @@ npm run check        # typecheck and tests
 npm run validate     # claude plugin validate . --strict
 npm run build        # compile to dist/, which only the npm package ships
 ```
+
+## Contributing
+
+Pull requests are welcome.
+Every pull request to `main` is raised through [no-mistakes](https://github.com/kunchenguid/no-mistakes); [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the steps and the conventions.
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says.
 
 This project is not affiliated with or endorsed by Anthropic.
 It works with Claude Code.

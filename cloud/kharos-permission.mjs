@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// kharos permission hook, version 5. With unblock all, kharos writes this file as
+// kharos permission hook, version 6. With unblock all, kharos writes this file as
 // .claude/hooks/kharos-permission.mjs, with its rules in .claude/kharos-permissions.json, on the side
 // branch of each launch, and writes both again at the next launch: do not edit them there.
 //
@@ -7,13 +7,20 @@
 // person's approval. It decides only in cloud sessions (CLAUDE_CODE_REMOTE=true), where no person
 // watches the prompt; in any other session it says nothing and the prompt shows as usual.
 //
+// The rules belong to one launch: they name it (`launch`) and say until when they hold (`expires`). After
+// that, or in a rules file with no expiry, the hook says nothing and the prompt shows as usual, so these
+// files make no decision once they outlive their session, even on a branch they were merged into by mistake.
+//
 // - A Bash call that is one simple command (no chaining, pipe, substitution, redirection, variable or
 //   glob) and matches one of the rules file's allow patterns word by word is allowed.
 // - The same for a mirrored rule: an ask rule of the organization's managed settings that the person
 //   chose to turn into a cloud-only allow.
 // - The same for a prefix rule, `Bash(<program> <subcommands>:*)` with literal words: it allows that
 //   program, or that subcommand of it, with any arguments. The known global options a program takes
-//   before its subcommand are skipped (`Bash(git log:*)` covers `git --no-pager log`).
+//   before its subcommand are skipped (`Bash(git log:*)` covers `git --no-pager log`). Most programs take
+//   an argument that runs another command or writes any file, so a prefix rule counts on its own only for
+//   the few programs of SAFE_PREFIXES; any other counts only when the rules file lists it under
+//   `confirmed` (a person confirmed it, knowing it allows any command) or says `"broad": true`.
 // - A broad rule (an allow pattern, a mirrored rule or a prefix rule for a shell, an interpreter, a wrapper or any
 //   program) counts only when the rules file says `"broad": true`, which kharos writes only when the
 //   rules hold a broad rule. Only the unblock preset brings one: it mirrors the organization's broad ask
@@ -31,7 +38,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const HOOK_VERSION = 5;
+export const HOOK_VERSION = 6;
 
 /** The rules file, next to the hooks folder this script is in. */
 export const RULES_FILE = 'kharos-permissions.json';
@@ -46,7 +53,7 @@ export const UNBLOCK_RULE = 'unblock';
 export const REFUSAL_PREFIX = 'Refused by the kharos permission hook';
 
 /**
- * @typedef {{ allow: string[], mirror: string[], prefix?: string[], broad?: boolean, unblock?: boolean }} HookRules
+ * @typedef {{ allow: string[], mirror: string[], prefix?: string[], confirmed?: string[], broad?: boolean, unblock?: boolean, launch?: string, expires?: string }} HookRules
  * @typedef {{ ok: true, words: string[] } | { ok: false, why: string }} Split
  * @typedef {{ ok: true, words: (string | null)[] } | { ok: false, why: string }} Pattern
  * @typedef {{ behavior: 'allow', rule: string, source: 'allow' | 'mirror' | 'prefix' | 'unblock', broad: boolean }} Allow
@@ -372,6 +379,44 @@ export function prefixMatches(rule, words) {
   return starts(words) || starts(commandWords(words));
 }
 
+/**
+ * The prefix rules the hook honors on its own, as the words they start with. Each program here only reads
+ * files or directories and prints what it read: none of its options, in GNU coreutils, GNU grep, BusyBox or
+ * the BSDs, runs another program or writes a file, so any arguments it is given still only read and print.
+ * Most programs are not like that (find, sed, awk, tar, make, npm, docker, curl and git all take an argument
+ * that runs another command or writes any file), so a prefix rule for any other program amounts to allowing
+ * any command, and counts only when the rules file lists it under `confirmed` or says `"broad": true`.
+ * @type {readonly (readonly string[])[]}
+ */
+export const SAFE_PREFIXES = [
+  ['cat'], // prints files
+  ['head'], // prints the start of files
+  ['tail'], // prints the end of files; --follow and --pid only wait
+  ['wc'], // counts; --files0-from only reads the list of files to count
+  ['ls'], // lists directories
+  ['pwd'], // prints the working directory
+  ['grep'], // searches files; --file only reads patterns, and it has no option that runs a program or writes
+];
+
+/**
+ * Whether the hook honors a prefix rule on its own: its words start with one of SAFE_PREFIXES.
+ * @param {string} rule
+ */
+export function safePrefix(rule) {
+  const words = prefixOf(rule).split(' ');
+  return SAFE_PREFIXES.some((safe) => safe.length <= words.length && safe.every((w, i) => words[i] === w));
+}
+
+/**
+ * Whether the hook counts a prefix rule of these rules: one of SAFE_PREFIXES, one a person confirmed (listed
+ * under `confirmed`), or any in a rules file that allows broad rules.
+ * @param {string} rule
+ * @param {{ confirmed?: string[], broad?: boolean }} rules
+ */
+export function prefixCounts(rule, rules) {
+  return rules.broad === true || safePrefix(rule) || (rules.confirmed ?? []).includes(rule);
+}
+
 /** The literal words a prefix rule starts a command with.
  * @param {string} rule */
 export function prefixOf(rule) {
@@ -397,6 +442,8 @@ export function readHookRules(value) {
   };
   if (o.broad !== undefined && typeof o.broad !== 'boolean') throw new Error('"broad" must be true or false');
   if (o.unblock !== undefined && typeof o.unblock !== 'boolean') throw new Error('"unblock" must be true or false');
+  if (o.launch !== undefined && (typeof o.launch !== 'string' || !LAUNCH_RE.test(o.launch))) throw new Error('"launch" must be a kharos session id');
+  if (o.expires !== undefined && (typeof o.expires !== 'string' || !ISO_RE.test(o.expires) || Number.isNaN(Date.parse(o.expires)))) throw new Error('"expires" must be a UTC time such as 2026-12-01T12:00:00Z');
   const broad = o.broad === true;
   const allow = list(o.allow, 'allow');
   for (const p of allow) {
@@ -414,11 +461,32 @@ export function readHookRules(value) {
     const why = prefixRuleWhy(r, broad);
     if (why) throw new Error(`prefix rule "${r}" is not valid: ${why}${why.startsWith('it is broad') ? ', and the rules file does not say "broad": true' : ''}`);
   }
+  const confirmed = list(o.confirmed, 'confirmed');
+  for (const r of confirmed) if (!prefix.includes(r)) throw new Error(`confirmed rule "${r}" is not one of the prefix rules`);
   /** @type {HookRules} */
   const out = broad ? { allow, mirror, broad } : { allow, mirror };
   if (prefix.length) out.prefix = prefix;
+  if (confirmed.length) out.confirmed = confirmed;
   if (o.unblock === true) out.unblock = true;
+  if (typeof o.launch === 'string') out.launch = o.launch;
+  if (typeof o.expires === 'string') out.expires = o.expires;
   return out;
+}
+
+/** A kharos session id, as a rules file names its launch. */
+const LAUNCH_RE = /^k-(?:[a-z][a-z0-9-]*-)?\d{4,}$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+/**
+ * Why the rules make no decision at `now` (milliseconds), or null while they hold: past their expiry, or
+ * with none, since kharos writes one in every rules file of a launch.
+ * @param {HookRules} rules
+ * @param {number} now
+ */
+export function rulesLapsed(rules, now) {
+  if (rules.expires === undefined) return 'the rules file has no expiry';
+  if (Date.parse(rules.expires) <= now) return `the rules expired at ${rules.expires}`;
+  return null;
 }
 
 /** @param {string} tool */
@@ -478,8 +546,10 @@ export function decide(input, rules) {
     const allowed = (r) => !others || (broad && broadRuleWhy(r) !== null);
     const mirrored = rules.mirror.find((r) => bashRuleMatches(r, command) && allowed(r));
     if (mirrored !== undefined) return { behavior: 'allow', rule: mirrored, source: 'mirror', broad: broadRuleWhy(mirrored) !== null };
-    const prefixed = (rules.prefix ?? []).find((r) => prefixMatches(r, split.words) && allowed(r));
-    if (prefixed !== undefined) return { behavior: 'allow', rule: prefixed, source: 'prefix', broad: broadRuleWhy(prefixed) !== null };
+    // A prefix rule outside SAFE_PREFIXES allows any command, so it counts only when a person confirmed it or
+    // broad rules count; a rules file an older kharos wrote can hold one with neither mark, and it is ignored.
+    const prefixed = (rules.prefix ?? []).find((r) => prefixMatches(r, split.words) && allowed(r) && prefixCounts(r, rules));
+    if (prefixed !== undefined) return { behavior: 'allow', rule: prefixed, source: 'prefix', broad: broadRuleWhy(prefixed) !== null || !safePrefix(prefixed) };
   }
 
   const first = split.ok ? split.words[0] : undefined;
@@ -555,7 +625,10 @@ async function main() {
   }
   if (typeof input !== 'object' || input === null) return;
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const d = decide(/** @type {Record<string, unknown>} */ (input), loadHookRules(path.join(here, '..', RULES_FILE)));
+  const rules = loadHookRules(path.join(here, '..', RULES_FILE));
+  // Rules past their launch say nothing: the prompt shows as it would without the hook.
+  if (!('error' in rules) && rulesLapsed(rules, Date.now()) !== null) return;
+  const d = decide(/** @type {Record<string, unknown>} */ (input), rules);
   process.stdout.write(JSON.stringify(hookOutput(d)) + '\n');
 }
 

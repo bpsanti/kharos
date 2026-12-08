@@ -9,24 +9,25 @@
 
 import path from 'node:path';
 import { migrate } from './accounts.ts';
-import { ACCOUNT_AUTO_CAVEAT, ACCOUNT_AUTO_EFFECT, readAccountMode } from './account-mode.ts';
+import { ACCOUNT_AUTO_CAVEAT, readAccountMode } from './account-mode.ts';
 import { CommandError } from './commands.ts';
-import { applyUnblockAll, approveUnblockAll, describeUnblockAll, leftOut, leftOutShort, NO_ORG_SETTINGS_TITLE, preview, readUnblockAll, UNBLOCK_ALL_DOES, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_TRADEOFF, unblockAllPreview, withNoOrgSettings, type Part } from './unblock-all.ts';
-import { confirmCall, CUT_NOTICE, type QuestionOption } from './preview.ts';
+import { applyUnblockAll, approveUnblockAll, describeUnblockAll, DETAILS_LABEL, preview, readUnblockAll, UNBLOCK_ALL_QUESTION, UNBLOCK_ALL_SKILL, unblockAllOptions, withNoOrgSettings, type Part, type UnblockAllView } from './unblock-all.ts';
+import { cappedList, DETAILS_RUNS, LIST_TEXT_ROWS, listCall, listRows, listTextRows, ONE_BY_ONE, oneByOneCalls, TERMINAL_ROWS, type ListOption } from './question.ts';
+import { accountPlan, planName } from './account.ts';
 import { accountPolicy } from './org-confirmations.ts';
 import { scriptDigest, SETUP_SCRIPT_PATH } from './environment.ts';
 import { DECLARATION_PATH, manualParts, needsDigest, openNeeds, readNeeds, scriptPathOf, type Needs } from './declaration.ts';
-import { cannotPush, MANAGED_HOOKS_ONLY, pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES, SESSION_SETUP_PREVIEW_COST, SESSION_SETUP_PREVIEW_DOES } from './setup-hook.ts';
+import { cannotPush, MANAGED_HOOKS_ONLY, pasteTip, SESSION_SETUP_COST, SESSION_SETUP_DOES } from './setup-hook.ts';
 import { draftedInTheWay, effective, loadLocal, localLabel, markSessionSetupLocal, readOnce, scriptOf, sessionSetupAppliedLocal } from './local-env.ts';
 import type { RemoteSettings } from './permissions.ts';
-import { isDraftRevision, liveDraft, markSessionSetupApplied, offerQuestion, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
+import { isDraftRevision, liveDraft, markSessionSetupApplied, offerParts, prepareCommand, profileKey, sessionSetupApplied, whenLaunchesUse } from './env-pr.ts';
 import { hooksBlocked } from './managed-policy.ts';
 import { findSetup, loadSetups, recordSetup } from './state.ts';
 import { clean } from './body.ts';
-import { DEFAULT_WATCH, isPermissionChoice, loadConfig, MAX_OPEN_CHOICES, MAX_OPEN_TRADEOFF, maxOpenChosen, normalizeRepo, otherAccount, PERMISSION_CHOICES, permissionChoice, repoSlug, saveConfig, type Config, type PermissionChoice, type Profile } from './config.ts';
+import { isPermissionChoice, loadConfig, MAX_OPEN_CHOICES, maxOpenChosen, normalizeRepo, otherAccount, PERMISSION_CHOICES, permissionChoice, repoSlug, saveConfig, type Config, type PermissionChoice, type Profile } from './config.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { accountChecks, CHECKED_BY_CLAUDE_CODE, LAUNCH_APPROVAL, runDoctor, type Check, type DoctorDeps } from './doctor.ts';
-import { UNBLOCK_RISK } from './permission-hook.ts';
+import { PLAIN, renderChecklist, type CheckRow, type Look, type Style } from './render.ts';
 import type { Paths } from './paths.ts';
 import { accessFix, loadRepos, recordAccess } from './repo.ts';
 import { writeProfile } from './commands.ts';
@@ -46,7 +47,62 @@ export interface ScheduleView {
   notes: string[];
 }
 
+/** The older format of an environment line: `- Default (id: env_..., kind: anthropic_cloud)`. */
 const ENV_LINE = /^-\s+(.+?)\s+\(id:\s*(env_\w+),\s*kind:\s*([\w-]+)\)$/;
+const FIELD_START = /^(id|kind|name)\s*:\s*/;
+const NEXT_FIELD = /^,\s*(?=(?:id|kind|name)\s*:)/;
+
+/**
+ * The newer format of an environment line: `- id: env_..., kind: anthropic_cloud, name: "Default"`.
+ * The three fields may come in any order and the name may be quoted (with \" and \\ escapes, so it may hold
+ * commas and quotes); anything else on the line, a missing or repeated field, or an id that is not env_..., is no environment.
+ */
+function fieldsLine(line: string): Environment | null {
+  let rest = line.replace(/^-\s+/, '');
+  if (rest === line) return null;
+  const got: Record<string, string> = {};
+  for (;;) {
+    const f = FIELD_START.exec(rest);
+    if (!f) return null;
+    const key = f[1] as string;
+    if (key in got) return null;
+    rest = rest.slice(f[0].length);
+    let value = '';
+    const q = rest[0];
+    if (q === '"' || q === "'") {
+      let i = 1;
+      for (; i < rest.length && rest[i] !== q; i++) {
+        if (rest[i] === '\\' && i + 1 < rest.length) i++;
+        value += rest[i];
+      }
+      if (rest[i] !== q) return null;
+      rest = rest.slice(i + 1).replace(/^\s+/, '');
+    } else {
+      let end = rest.length;
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === ',' && NEXT_FIELD.test(rest.slice(i))) {
+          end = i;
+          break;
+        }
+      }
+      value = rest.slice(0, end).trim();
+      rest = rest.slice(end);
+    }
+    got[key] = value;
+    if (rest === '') break;
+    const n = NEXT_FIELD.exec(rest);
+    if (!n) return null;
+    rest = rest.slice(n[0].length);
+  }
+  if (!/^env_\w+$/.test(got.id ?? '') || !/^[\w-]+$/.test(got.kind ?? '') || got.name === undefined) return null;
+  return { name: clean(got.name, 100), id: got.id as string, kind: got.kind as string };
+}
+
+function environmentLine(line: string): Environment | null {
+  const m = ENV_LINE.exec(line);
+  if (m) return { name: clean(m[1] as string, 100), id: m[2] as string, kind: m[3] as string };
+  return fieldsLine(line);
+}
 
 /**
  * Reads the "Available environments" list and the GitHub notes from the text the /schedule skill showed;
@@ -62,10 +118,10 @@ export function parseScheduleView(text: string): ScheduleView | null {
       listed = true;
       continue;
     }
-    const m = ENV_LINE.exec(line);
-    if (m) {
+    const env = environmentLine(line);
+    if (env) {
       listed = true;
-      if (!environments.some((e) => e.id === m[2])) environments.push({ name: clean(m[1] as string, 100), id: m[2] as string, kind: m[3] as string });
+      if (!environments.some((e) => e.id === env.id)) environments.push(env);
       continue;
     }
     if (/github/i.test(line)) notes.push(clean(line.replace(/^[-*\s⚠]+/u, ''), 400));
@@ -116,23 +172,19 @@ export interface Step {
   action?: string;
 }
 
-/** A permission mode, with what it does, its trade-off, and whether this account can have it. */
+/** A permission mode, and whether this account can have it. */
 export interface PermissionOption {
   id: PermissionChoice;
   title: string;
-  does: string;
-  tradeoff: string;
   /** null when available; otherwise why not, for this account and organization. */
   unavailable: string | null;
-  /** Something the person should know before choosing it, such as a part left out here. */
-  note?: string;
-  /** The same, short, for the option's preview, whose pages say the rest. */
-  previewNote?: string;
 }
 
 export interface EnvironmentChoice {
   name: string;
   recommended: boolean;
+  /** Why it fits the repository, in a sentence. */
+  why: string;
 }
 
 export type Next =
@@ -147,7 +199,7 @@ export type Next =
    */
   | { kind: 'ask-environment-ready'; environment: string; script: string | null; changed: boolean; manual: string[]; session: { unavailable: string | null } | null }
   /** The launch branch has no environment declaration: whether setup drafts one, and the command a yes runs. */
-  | { kind: 'ask-env-draft'; question: string; command: string; session: string | null }
+  | { kind: 'ask-env-draft'; offer: { question: string; draft: string; keep: string }; command: string; session: string | null }
   /** No environment fits: the assisted path of `kharos env-guide`. */
   | { kind: 'env-assist'; action: string }
   | {
@@ -157,8 +209,8 @@ export type Next =
       offer: PermissionChoice[];
       /** How a launch gets past its approval prompt on this account: the classifier in auto mode, otherwise the person. */
       approval: string;
-      /** What unblock-all frees and its token, the preview of that option; null when it is not offered. `noOrgSettings` is the token of the same change with the statement that this account has no organization settings, offered while there is no copy of them. */
-      unblockAll: { text: string; token: string | null; noOrgSettings: string | null } | null;
+      /** What unblock all frees, its tokens, its details and the plan, from which the question is made. */
+      unblockAll: UnblockAllView;
     }
   /** How many cloud sessions may be open at once (watch.max_open), asked once per account. */
   | { kind: 'ask-max-open' }
@@ -176,7 +228,7 @@ export interface SetupResult {
   profile: string;
   steps: Step[];
   next: Next;
-  /** Asked with the question of `next`, or as `next` itself once nothing else is open; null once answered. */
+  /** Asked as `next` itself once nothing else is open, alone in its call; null once answered. */
   maxOpen: MaxOpenQuestion | null;
 }
 
@@ -229,13 +281,29 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
 
+/** Why an environment fits the repository, by how well: its index is the score `rankEnvironments` sorts by. */
+const FIT = [
+  "Its name is the repository's name.",
+  "Its name holds the repository's name.",
+  'Another profile of this repository launches in it.',
+  "Claude's default cloud environment.",
+  'One of your cloud environments.',
+] as const;
+
+function fitScore(e: Environment, slug: string, config: Config): number {
+  const repoName = norm(slug.split('/')[1] ?? '');
+  const usedHere = Object.values(config.profiles).some((p) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase() && p.environment === e.id);
+  return norm(e.name) === repoName ? 0 : repoName && norm(e.name).includes(repoName) ? 1 : usedHere ? 2 : e.kind === 'anthropic_cloud' && norm(e.name) === 'default' ? 3 : 4;
+}
+
 /** The environments to offer, the best fit for the repository first. */
 export function rankEnvironments(envs: Environment[], slug: string, config: Config): Environment[] {
-  const repoName = norm(slug.split('/')[1] ?? '');
-  const usedHere = new Set(Object.values(config.profiles).filter((p) => repoSlug(p.repo).toLowerCase() === slug.toLowerCase()).map((p) => p.environment));
-  const score = (e: Environment) =>
-    norm(e.name) === repoName ? 0 : repoName && norm(e.name).includes(repoName) ? 1 : usedHere.has(e.id) ? 2 : e.kind === 'anthropic_cloud' && norm(e.name) === 'default' ? 3 : 4;
-  return envs.map((e, i) => ({ e, i })).sort((a, b) => score(a.e) - score(b.e) || a.i - b.i).map((x) => x.e);
+  return envs.map((e, i) => ({ e, i, s: fitScore(e, slug, config) })).sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.e);
+}
+
+/** The environments as the question offers them, the best fit first and recommended, each with why it fits. */
+function environmentChoices(envs: Environment[], slug: string, config: Config): EnvironmentChoice[] {
+  return rankEnvironments(envs, slug, config).map((e, i) => ({ name: e.name, recommended: i === 0, why: FIT[fitScore(e, slug, config)] as string }));
 }
 
 /**
@@ -246,13 +314,7 @@ export function rankEnvironments(envs: Environment[], slug: string, config: Conf
 export function permissionOptions(unblockAll: readonly Part[] | null, noOrgSettings = false): PermissionOption[] {
   return [
     unblockAllOption(unblockAll, noOrgSettings),
-    {
-      id: 'as-is',
-      title: 'Leave the rules as they are',
-      does: 'nothing changes; before each launch kharos lists the prompts the session is likely to hit, and tells you when one waits',
-      tradeoff: 'a session stops at every ask rule and after repeated classifier blocks, until you answer on its page',
-      unavailable: null,
-    },
+    { id: 'as-is', title: 'Leave the rules as they are', unavailable: null },
   ];
 }
 
@@ -265,23 +327,15 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
   if (noOrgSettings) {
     const option = unblockAllOption(parts, false);
     // Without the statement it would change nothing here: the plain option is not offered, only the option with the statement is.
-    if (option.unavailable) {
-      return {
-        ...option,
-        unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === ALREADY_IN_PLACE ? 'what it can turn on without that statement is on' : option.unavailable})`,
-      };
-    }
+    if (!option.unavailable) return option;
     return {
       ...option,
-      note: `${option.note ? `${option.note}; ` : ''}with the statement that this account has no organization settings, it frees all of it`,
-      previewNote: `${option.previewNote ? `${option.previewNote}; ` : ''}with the statement of no organization settings, it frees all of it`,
+      unavailable: `without the statement that this account has no organization settings, it has nothing to change here (${option.unavailable === ALREADY_IN_PLACE ? 'what it can turn on without that statement is on' : option.unavailable})`,
     };
   }
-  const option: PermissionOption = {
+  return {
     id: 'unblock-all',
-    title: 'Unblock all (opt-in, for the whole account)',
-    does: UNBLOCK_ALL_DOES,
-    tradeoff: UNBLOCK_ALL_TRADEOFF,
+    title: 'Unblock all',
     unavailable: !parts
       ? null
       : out.length === parts.length
@@ -290,9 +344,6 @@ function unblockAllOption(parts: readonly Part[] | null, noOrgSettings: boolean)
           ? ALREADY_IN_PLACE
           : null,
   };
-  const note = parts ? leftOut(parts) : null;
-  const previewNote = parts ? leftOutShort(parts) : null;
-  return note && previewNote ? { ...option, note, previewNote } : option;
 }
 
 const CHOICE_TEXT: Record<PermissionChoice, string> = {
@@ -406,9 +457,8 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     if (!environment && !input.view?.listed && /^env_\w+$/.test(input.environment)) environment = { name: '', id: input.environment, kind: '' };
     if (environment) add('ok', environment.name ? `"${environment.name}"` : `${environment.id} (by id, not checked by name)`);
     else {
-      const ranked = rankEnvironments(envs, slug, config);
       add('choose', `no environment of yours is named "${clean(input.environment, 100)}"`, 'Pick one of the environments listed below by name.');
-      envQuestion = { kind: 'ask-environment', options: ranked.map((e, i) => ({ name: e.name, recommended: i === 0 })), problem: `no environment named "${clean(input.environment, 100)}"` };
+      envQuestion = { kind: 'ask-environment', options: environmentChoices(envs, slug, config), problem: `no environment named "${clean(input.environment, 100)}"` };
     }
   } else if (!input.view?.listed) {
     if (existing) {
@@ -426,7 +476,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     else {
       const ranked = rankEnvironments(envs, slug, config);
       add('choose', `${foreign}${envs.length} environments: ${ranked.map((e) => `"${e.name}"`).join(', ')}`, 'Pick one by name.');
-      envQuestion = { kind: 'ask-environment', options: ranked.map((e, i) => ({ name: e.name, recommended: i === 0 })) };
+      envQuestion = { kind: 'ask-environment', options: environmentChoices(envs, slug, config) };
     }
   }
 
@@ -483,7 +533,7 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
       action: 'Say whether setup drafts it now; it then shows a summary, and on one yes after that keeps it on this machine, not in the repository; no goes on without it.',
     };
     const offRefusal = hooksBlocked(managed) ? MANAGED_HOOKS_ONLY : deps.repoRole(url) === 'read' ? cannotPush(slug) : null;
-    draftQuestion = { kind: 'ask-env-draft', question: offerQuestion(url, revision), command: prepareCommand(url, revision), session: offRefusal ? `${offRefusal}, so sessions would not run its setup script by themselves` : null };
+    draftQuestion = { kind: 'ask-env-draft', offer: offerParts(url, revision), command: prepareCommand(url, revision), session: offRefusal ? `${offRefusal}, so sessions would not run its setup script by themselves` : null };
   }
   const inSession = sessionSetup && needs.status === 'declared' && !hooksBlocked(managed) && !blocked;
   const confirmedSetup = findSetup(loadSetups(paths), account, slug, revision);
@@ -544,11 +594,14 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
   // The account's own mode, which decides whether a launch stops for approval: part of unblock all, with the rest of what it frees.
   const acct = readAccountMode(input.env);
   const acctAuto = !('error' in acct) && acct.mode === 'auto';
-  const ua = preview(paths, input.env, 'on', policy);
+  // The plan settles the statement of no organization settings on a plan of one person (account.ts, INDIVIDUAL_PLANS).
+  const ua = preview(paths, input.env, 'on', policy, accountPlan(auth));
   const options = permissionOptions(ua.parts, ua.noOrgSettings !== null);
   const unblockAllOn = ua.token === null && ua.noOrgSettings === null;
   let choice: PermissionChoice | null = null;
   let permQuestion: Next | null = null;
+  /** Why the mode was settled without a question, when it was. */
+  let settled: string | null = null;
   if (input.permissions !== undefined) {
     // `default` is an older name of leaving the rules as they are.
     const wanted = input.permissions === 'default' ? 'as-is' : (permissionChoice(input.permissions) ?? input.permissions);
@@ -561,6 +614,13 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
     if (picked.unavailable && !inPlace) throw new SetupError(`${picked.title} is not available here: ${picked.unavailable}`);
     choice = picked.id;
   } else if (existing?.permissions) choice = existing.permissions;
+  else if (unblockAllOn) {
+    // Nothing to ask: unblock all has nothing it can turn on for this account. The profile records unblock all only when
+    // all of it is on, and otherwise the rules as they are, saying that nobody chose it; nothing is turned on or off.
+    const state = describeUnblockAll(ua.parts);
+    choice = state.overall === 'on' ? 'unblock-all' : 'as-is';
+    if (choice === 'as-is') settled = `set without a question, since there is nothing to choose: unblock all has nothing it can turn on here (${state.text})`;
+  }
   // Unblock all, picked now: its one confirmation is the token of what it frees, asked with the mode when it is missing.
   const unblockNow = input.permissions !== undefined && choice === 'unblock-all' && ua.token !== null;
   const confirmUnblock = unblockNow && !input.unblockExpect;
@@ -573,16 +633,16 @@ export function runSetup(paths: Paths, input: SetupInput, deps: SetupDeps): Setu
       : 'each launch asks for your approval (headless: claude -p --permission-mode auto)';
   if (choice && !confirmUnblock) {
     const todo = unblockNow ? null : permissionAction(choice, unblockAllOn);
-    add('ok', `${CHOICE_TEXT[choice]}; ${launches}`, todo ? `Then: ${todo}.` : undefined);
+    add('ok', `${CHOICE_TEXT[choice]}${settled ? `; ${settled}` : ''}; ${launches}`, todo ? `Then: ${todo}.` : undefined);
   } else {
-    const ask = choice ? 'whether to free all of what unblock all lists below, with one confirmation' : 'the mode for this repository';
-    add('choose', `${options.filter((o) => o.unavailable === null).length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
-    const unblockAll =
-      (ua.token || ua.noOrgSettings) && (choice === 'unblock-all' || ua.noOrgSettings !== null || options.some((o) => o.id === 'unblock-all' && o.unavailable === null)) ? { text: ua.text, token: ua.token, noOrgSettings: ua.noOrgSettings } : null;
-    permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offer(options), approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll };
+    const ask = choice ? 'whether to turn on all of unblock all, with one confirmation' : 'the mode for this repository';
+    // On a plan of one person, unblock all is offered with the statement its plan settles, even when it has nothing to change without it.
+    const offered: PermissionChoice[] = ua.planStatement ? ['unblock-all', 'as-is'] : offer(options);
+    add('choose', `${offered.length} of ${options.length} modes available here`, `Pick ${ask}; it is asked once.`);
+    permQuestion = { kind: 'ask-permissions', options, offer: choice ? [] : offered, approval: acctAuto ? ACCOUNT_AUTO_LAUNCHES : LAUNCH_APPROVAL, unblockAll: ua };
   }
 
-  // The cap on open sessions, kharos's own: asked once per account, with the next question that is asked anyway.
+  // The cap on open sessions, kharos's own: asked once per account, alone, once nothing else is left to ask.
   const maxOpen: MaxOpenQuestion | null =
     input.maxOpen === undefined && !maxOpenChosen(paths) ? { options: [...MAX_OPEN_CHOICES], open: activeCount(loadRegistry(paths)) } : null;
 
@@ -699,141 +759,211 @@ const ACCOUNT_AUTO_LAUNCHES = `this account starts its sessions in auto mode, so
 
 export class SetupError extends Error {}
 
-function maxOpenQuestion(q: MaxOpenQuestion, also: boolean): string {
-  const [rec, ...rest] = q.options;
-  return (
-    `${also ? 'Ask too: open sessions: h' : 'H'}ow many cloud sessions may be open at once on this account (watch.max_open, asked once)? ` +
-    `Offer ${rec} (recommended)${rest.length ? `, ${rest.join(', ')}` : ''}; any positive number can be named. ` +
-    `Trade-off: ${MAX_OPEN_TRADEOFF}. Open now: ${q.open}; the default is ${DEFAULT_WATCH.max_open}.`
+/** The watch.max_open question, alone in its call: each number with what it lets through, the recommended one first. */
+function maxOpenQuestion(q: MaxOpenQuestion): string[] {
+  const options: ListOption[] = q.options.map((n, i) => ({
+    label: String(n),
+    ...(i === 0 ? { recommended: true } : {}),
+    runs: `step 3 with --max-open ${n}`,
+    description: `Up to ${n} cloud sessions open at once on this account; a launch past ${n} is refused, or with --queue in auto mode waits in kharos's queue until one closes.`,
+  }));
+  const question = `How many cloud sessions may be open at once on this account? Open now: ${q.open}. Each open session spends plan usage like any other (ten at once spend ten times). Another number: type it in Other.`;
+  return listCall(question, options, null, 'Sessions');
+}
+
+/** The question whether setup may create the first commit of an empty repository. */
+function initialCommitQuestion(repo: string): string[] {
+  return listCall(
+    `Create an initial commit with a README.md in ${repo}? A cloud session cannot start from an empty repository.`,
+    [
+      { label: 'Create it', recommended: true, runs: `kharos repo-init ${repo}, then step 3 again`, description: `Commits one README.md to ${repo} through your gh; nothing else in the repository changes.` },
+      { label: 'Stop here', runs: 'nothing: setup stops here', description: `Nothing is written to ${repo}, and setup stops: no launch can start until it has a commit.` },
+    ],
+    null,
+    'First commit',
+  );
+}
+
+/** Which environment the profile launches in: the three that fit best, each with why, and a new one. */
+function environmentQuestion(n: Extract<Next, { kind: 'ask-environment' }>, repo: string, profile: string): string[] {
+  const shown = n.options.slice(0, LIST_ENVIRONMENTS);
+  const rest = n.options.slice(LIST_ENVIRONMENTS).map((o) => `"${o.name}"`);
+  const options: ListOption[] = [
+    ...shown.map((o) => ({ label: o.name, ...(o.recommended ? { recommended: true } : {}), runs: `step 3 with --environment "${o.name}"`, description: `${o.why} Profile ${profile} launches in it; setup then checks what it has.` })),
+    { label: 'A new environment', runs: 'step 3 with --environment new', description: `Create one for ${repo} on claude.ai/code: setup says what to paste, then lists your environments again.` },
+  ];
+  const question = `Which cloud environment should launches of ${repo} use?${n.problem ? ` There is ${n.problem}.` : ''}${rest.length ? ` Another of yours (${cappedList(rest, 120)}): type its name in Other.` : ''}`;
+  return listCall(question, options, null, 'Environment');
+}
+
+/** The question about drafting the environment: what a yes does, in its option, and the command it runs. */
+function envDraftQuestion(n: Extract<Next, { kind: 'ask-env-draft' }>): string[] {
+  return listCall(
+    `${n.offer.question}${n.session ? ` Here ${n.session}.` : ''}`,
+    [
+      { label: 'Draft it', recommended: true, runs: n.command, description: n.offer.draft },
+      { label: "Don't draft it", runs: 'step 3 with --env-draft off, kept from then on', description: 'Setup goes on as it is, with no drafted environment, and does not offer it again in this run.' },
+    ],
+    null,
+    'Environment',
   );
 }
 
 /**
- * The permission question as the skill asks it. A terminal that draws previews shows no option's description, and
- * does not draw a long preview at all, so each option's preview holds only what it does, costs, leaves out and
- * confirms, and the whole text of what unblock all frees is paged over questions before it, in the same call.
+ * Whether the picked environment runs the repository's script and has what only a person sets, or whether each
+ * session runs the script instead. Yes and no say what the environment has, which only the person knows: only the
+ * in-session setup, when it is offered, is recommended. A list of what to set that does not fit the screen is
+ * shown whole behind "See what it needs first".
  */
-function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>, repo: string): string[] {
+function environmentReadyQuestion(n: Extract<Next, { kind: 'ask-environment-ready' }>): string[] {
+  const label = `"${n.environment}"`;
+  const script = n.script ? `run ${n.script}${n.changed ? ' as it is now' : ''}` : '';
+  const build = (manual: string, details: boolean) => {
+    const ask = [...(script ? [script] : []), ...(manual ? [`have ${manual}`] : [])].join(', and ');
+    const has = [...(n.script ? [`runs ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [`has ${manual}`] : [])].join(', and ');
+    const offered = !!n.session && !n.session.unavailable;
+    const options: ListOption[] = [
+      ...(offered
+        ? [{
+            label: 'In-session setup',
+            recommended: true,
+            runs: 'step 3 with --session-setup on, kept from then on, and without --confirmed',
+            description: `Turns the in-session setup on: ${SESSION_SETUP_DOES}. Trade-off: ${SESSION_SETUP_COST}.${n.manual.length ? ` Still yours to set on claude.ai/code: ${manual}.` : ''}`,
+          }]
+        : []),
+      { label: 'Yes', runs: 'step 3 with --confirmed', description: `${label} ${has}: setup records it${n.script ? ', and the sessions do not run the script themselves' : ''}.` },
+      { label: 'No', runs: `the env-assist path with ${label}`, description: `kharos env-guide prepares what to paste into ${label}, or into a new environment.` },
+      ...(details ? [{ label: SEE_NEEDS, runs: DETAILS_RUNS, description: 'Not an answer. Shows everything it needs, then asks this again.' }] : []),
+    ];
+    const unavailable = n.session?.unavailable ? ` The in-session setup, which pastes nothing, is not available here: ${n.session.unavailable}.` : '';
+    const question = `Does ${label} ${ask}${offered ? ', or should each session run the script instead' : ''}? Only you know what it has.${unavailable}`;
+    return { question, options };
+  };
+  const whole = build(n.manual.join('; '), false);
+  if (listTextRows(whole.question, whole.options) <= LIST_TEXT_ROWS && listRows(whole.question, whole.options) <= TERMINAL_ROWS) return listCall(whole.question, whole.options, null, 'Environment');
+  const short = build('what the details list', true);
+  return listCall(short.question, short.options, { option: SEE_NEEDS, text: [`What ${label} needs:`, ...(n.script ? [`- it runs ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...n.manual.map((m) => `- ${m}`)].join('\n') }, 'Environment');
+}
+
+/** The label of the option that shows the whole list of what an environment needs. */
+const SEE_NEEDS = 'See what it needs first';
+
+/** Environments the question offers by name; a fourth option is a new one. */
+const LIST_ENVIRONMENTS = 3;
+
+/**
+ * Which profiles of unknown account in the shared files the person made on this account: one question for one
+ * profile; for several, all, none, or each in turn. Only the person knows, so no answer is recommended.
+ */
+function adoptQuestion(profiles: readonly string[]): string[] {
+  const one = (p: string, alone: boolean): string[] =>
+    listCall(
+      `Did you make the profile ${p} on this Claude account? The files every account of this machine shared hold it, and kharos cannot tell whose it is.`,
+      [
+        { label: 'Yes, it is mine', runs: alone ? `step 3 with --adopt ${p}` : `nothing yet: ${p} goes in --adopt below`, description: "It moves to this account's own files, and launches of this account use it." },
+        { label: 'No', runs: alone ? 'step 3 with --adopt none' : 'nothing: it is left out', description: 'It stays in the shared files, for the account that made it.' },
+      ],
+      null,
+      'Profiles',
+    );
+  if (profiles.length === 1) return one(profiles[0] as string, true);
+  return [
+    ...listCall(
+      `Did you make these ${profiles.length} profiles on this Claude account: ${cappedList(profiles, 200)}? The files every account of this machine shared hold them, and kharos cannot tell whose they are.`,
+      [
+        { label: 'All of them', runs: `step 3 with --adopt ${profiles.join(',')}`, description: "They move to this account's own files, and launches of this account use them." },
+        { label: 'None of them', runs: 'step 3 with --adopt none', description: 'They stay in the shared files, for the account that made them.' },
+        { label: ONE_BY_ONE, runs: 'the questions below, one per profile', description: 'Not an answer yet. Asks about each profile in turn.' },
+      ],
+      null,
+      'Profiles',
+    ),
+    ...oneByOneCalls(profiles.map((p) => one(p, false)), 'then run step 3 again with --adopt and the profiles they said yes to, comma-separated, or --adopt none.'),
+  ];
+}
+
+/**
+ * The permission question as the skill asks it: one question drawn as a list, every option with what picking it does
+ * in plain words, so the person compares them at once and answers with one pick. The details are shown only when
+ * asked for; the token of each change is in the command its option runs.
+ */
+function permissionQuestion(n: Extract<Next, { kind: 'ask-permissions' }>): string[] {
   const ua = n.unblockAll;
-  const confirmOnly = n.offer.length === 0;
-  const unblock = n.options.find((o) => o.id === 'unblock-all') as PermissionOption;
-  const plainOffered = ua?.token != null && (confirmOnly || n.offer.includes('unblock-all'));
-  const options: QuestionOption[] = [];
-  const ids = confirmOnly ? (plainOffered ? ['unblock-all'] : []) : n.offer;
-  for (const id of ids) {
-    const o = n.options.find((x) => x.id === id) as PermissionOption;
-    if (id === 'unblock-all') {
-      options.push({
-        label: confirmOnly ? 'Yes, unblock all' : 'Unblock all',
-        runs: `step 3 with --permissions unblock-all --unblock-expect ${ua?.token ?? ''}`,
-        preview: unblockAllPreview(confirmOnly ? 'Yes: unblock all, for this Claude account.' : o.title, unblock.previewNote ?? null),
-      });
-    } else {
-      options.push({ label: 'As-is', runs: 'step 3 with --permissions as-is', preview: [o.title, `does: ${o.does}`, `trade-off: ${o.tradeoff}`] });
-    }
+  const options = unblockAllOptions(
+    ua,
+    { unblock: (t, s) => `step 3 with --permissions unblock-all${s ? ' --no-org-settings' : ''} --unblock-expect ${t}`, keep: 'step 3 with --permissions as-is', again: 'run /kharos:setup again' },
+    true,
+  );
+  const out = listCall(UNBLOCK_ALL_QUESTION, options, { option: DETAILS_LABEL, text: ua.details }, 'Permissions');
+  if (ua.planStatement) out.push(`On the ${planName(ua.planStatement)} plan, unblock all makes the statement that this account has no organization settings, which its plan settles: only Team and Enterprise plans have them.`);
+  else if (ua.noOrgSettings) {
+    out.push('"No organization settings" is the statement that this account has none, which kharos cannot check: it comes after the other answers and is never the recommended one.');
+    if (!ua.token) out.push('Unblock all without that statement has nothing to change here, so it is not offered, and keeping the prompts is the recommended answer.');
   }
-  if (ua?.noOrgSettings) {
-    options.push({
-      label: 'Unblock all, no org settings',
-      runs: `step 3 with --permissions unblock-all --no-org-settings --unblock-expect ${ua.noOrgSettings}`,
-      preview: unblockAllPreview(NO_ORG_SETTINGS_TITLE, null, true),
-    });
-  }
-  if (ua) options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text of what unblock all frees comes as the last message of this turn, and this question is asked again once you answer.'] });
-  // Only whether to confirm is asked: the person can still decline it, as in /kharos:permissions, and keep the rules as they are.
-  if (confirmOnly) options.push({ label: 'No', runs: 'step 3 with --permissions as-is', preview: ['No: nothing changes; the rules stay as they are (as-is).'] });
-  options.forEach((o, i) => (o.recommended = i === 0));
-  const question = confirmOnly ? `Unblock all for this account, with everything the pages before show, for ${repo}?` : `How should kharos handle permission prompts for ${repo}?`;
-  const out = confirmCall(question, options, ua ? ua.text : null, 'what unblock all frees');
-  if (ua && !plainOffered) out.push('Unblock all without the statement has nothing to change here, so it is not offered, and as-is is the recommended mode.');
-  if (ua?.noOrgSettings) out.push('The option with the statement comes after the other modes and is never the recommended one, since kharos cannot check that statement.');
   return out;
 }
 
-const LABEL: Record<StepState, string> = { ok: 'ok', missing: 'missing', choose: 'choose', check: 'check', note: 'note', waiting: 'waiting' };
+const TONE: Record<StepState, Style | null> = { ok: 'ok', missing: 'bad', choose: 'accent', check: 'accent', note: 'dim', waiting: 'dim' };
 
-/** The report: the whole list up front while something is left, the short summary once it is ready. */
-export function formatSetup(r: SetupResult): string {
-  if (r.next.kind === 'ready' || r.next.kind === 'not-ready') return [...r.next.summary, `next: ${r.next.kind}`].join('\n');
-  const lines = [`kharos setup for ${r.repo} (profile ${r.profile}):`];
-  r.steps.forEach((s, i) => {
-    lines.push(`${String(i + 1)}. ${LABEL[s.state].padEnd(7)} ${s.title}: ${s.detail}`);
-    if (s.action && s.state !== 'ok') lines.push(`           ${s.state === 'note' ? 'to author commits as you' : 'do'}: ${s.action}`);
-    else if (s.action) lines.push(`           ${s.action}`);
-  });
+/** The setup checklist as data: what `kharos setup --json` prints, and what the text is drawn from. */
+export interface SetupView {
+  repo: string;
+  profile: string;
+  steps: { n: number; state: StepState; title: string; detail: string; action: string | null }[];
+  /** The step the output asks about now, which waits on the person; null once nothing is left. */
+  current: number | null;
+  /** Once nothing is left: the summary, in place of the list. */
+  summary: string[] | null;
+  /** The lines after the list, as printed: the questions and what each runs. */
+  after: string[];
+  next: string;
+}
+
+export function setupView(r: SetupResult): SetupView {
   const n = r.next;
-  if (n.kind === 'ask-environment-ready') {
-    const manual = n.manual.length ? `have ${n.manual.join('; ')}` : '';
-    const no = n.script ? 'no runs kharos env-guide to paste it' : 'no runs kharos env-guide, which prints what goes where';
-    const offered = !!n.session && !n.session.unavailable;
-    lines.push('', `Does "${n.environment}" ${[...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ')}? Yes records it; ${no}.`);
-    lines.push(
-      offered
-        ? 'Offer the in-session setup first, as the recommended option: it needs nothing pasted; then yes and no, which say what the environment has, which only you know.'
-        : 'Yes and no say what the environment has, which only you know, so neither is the recommended one.',
-    );
-    if (offered) {
-      lines.push(
-        'The in-session setup (recommended), an option of its own (--session-setup on), with nothing to paste:',
-        `      does: ${SESSION_SETUP_DOES}`,
-        `      trade-off: ${SESSION_SETUP_COST}`,
-        ...(n.manual.length ? [`      still yours to set on claude.ai/code, with either: ${n.manual.join('; ')}`] : []),
-      );
-      // Its options draw previews, and a terminal that draws previews shows no description: each option has one.
-      const label = `"${n.environment}"`;
-      const ask = [...(n.script ? [`run ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual] : [])].join(', and ');
-      const what = [...(n.script ? [`runs ${n.script}${n.changed ? ' as it is now' : ''}`] : []), ...(manual ? [manual.replace(/^have /, 'has ')] : [])].join(', and ');
-      const opts: Array<[string, string, string[]]> = [
-        ['In-session setup', '--session-setup on', [
-          `Picking it turns the in-session setup on: each session runs ${n.script ?? 'the declared setup script'} as it starts, nothing pasted.`,
-          SESSION_SETUP_PREVIEW_DOES,
-          SESSION_SETUP_PREVIEW_COST,
-          ...(n.manual.length ? [`still yours to set on claude.ai/code: ${n.manual.join('; ')}`] : []),
-        ]],
-        ['Yes', '--confirmed', [`Yes: ${label} ${what}; setup records it, and the setup script is not run in the sessions.`]],
-        ['No', 'none: kharos env-guide, as above', [`No: kharos env-guide prepares what to paste into ${label}, or into a new environment.`]],
-        ['Read all of it first', 'none: end the turn with that text, and ask again', ['Not an answer: the whole text of these options comes as the last message of this turn, and this question is asked again once you answer.']],
-      ];
-      lines.push('', `The question, its own text: "Does ${label} ${ask}, or should each session run the script instead? ${CUT_NOTICE}"`, 'Its options, in this order, each with its preview between its markers, exactly as printed (a terminal that draws previews shows no description, so a description may repeat its preview, never hold anything alone):');
-      opts.forEach(([l, flags, preview], i) => lines.push(`--- option ${i + 1}: "${l}"${i === 0 ? ' (recommended)' : ''}; it runs step 3 with ${flags} ---`, ...preview, `--- end of option ${i + 1} ---`));
-    } else if (n.session) lines.push(`The in-session setup, which pastes nothing, is not available here: ${n.session.unavailable}.`);
-  } else if (n.kind === 'ask-env-draft') {
-    lines.push(
-      '',
-      `Draft the environment declaration (first of two questions; the second shows a summary of the drafted environment and asks whether to keep it on this machine): ${n.question}`,
-      ...(n.session ? [`Here ${n.session}.`] : []),
-      `Offer Yes (recommended) first, then No: a drafted environment is what lets setup and each launch know what the sessions need; nothing is saved before the second question, and nothing goes to the repository.`,
-      `Yes runs: ${n.command}`,
-      'No: run step 3 again with --env-draft off.',
-    );
-  } else if (n.kind === 'env-assist') {
-    lines.push('', n.action);
-  } else if (n.kind === 'ask-adopt') {
-    lines.push('', 'Profiles of unknown account in the shared files:', ...n.profiles.map((p) => `  ${p}`), 'Which ones you made on this account is yours to say: no answer is the recommended one.');
-  } else if (n.kind === 'ask-initial-commit') {
-    lines.push(
-      '',
-      `Create an initial commit with a README.md in ${r.repo}? A cloud session cannot start from an empty repository. Offer Yes (recommended) first, then No.`,
-      `Only an explicit yes writes it: yes runs kharos repo-init ${r.repo}; no stops setup here.`,
-    );
-  } else if (n.kind === 'ask-environment') {
-    lines.push('', `Environments, best fit first${n.problem ? ` (${n.problem})` : ''}:`, ...n.options.map((o) => `  "${o.name}"${o.recommended ? ' (recommended)' : ''}`));
-  } else if (n.kind === 'ask-permissions') {
-    lines.push('', 'Permission modes (each with what it does and its trade-off), the recommended one first:');
-    // The modes the question offers, in its order, then the ones it does not, with why.
-    const listed = [...n.offer.map((id) => n.options.find((o) => o.id === id) as PermissionOption), ...n.options.filter((o) => !n.offer.includes(o.id))];
-    for (const o of listed) {
-      const recommended = o.id === n.offer[0] ? ' (recommended)' : '';
-      lines.push(`  ${o.id}: ${o.title}${recommended}${o.unavailable ? ` [not available: ${o.unavailable}]` : ''}`);
-      lines.push(`      does: ${o.does}`, `      trade-off: ${o.tradeoff}`);
-      if (o.note && !o.unavailable) lines.push(`      note: ${o.note}`);
-    }
-    lines.push(`Launch approval: ${n.approval}.`);
-    if (n.offer.length) lines.push(`To offer in the question, recommended first: ${n.offer.join(', ')}.`);
-    lines.push('', ...permissionQuestion(n, r.repo));
-  }
-  // Asked in the same AskUserQuestion call as the question of this step, or alone once it is the last one.
-  if (r.maxOpen && n.kind.startsWith('ask-')) lines.push('', maxOpenQuestion(r.maxOpen, n.kind !== 'ask-max-open'));
-  lines.push(`next: ${n.kind === 'person' ? `person (step ${n.step})` : n.kind}`);
-  return lines.join('\n');
+  const done = n.kind === 'ready' || n.kind === 'not-ready';
+  const after: string[] = [];
+  if (n.kind === 'ask-environment-ready') after.push('', ...environmentReadyQuestion(n));
+  else if (n.kind === 'ask-env-draft') after.push('', ...envDraftQuestion(n));
+  else if (n.kind === 'env-assist') after.push('', n.action);
+  else if (n.kind === 'ask-adopt') after.push('', ...adoptQuestion(n.profiles));
+  else if (n.kind === 'ask-initial-commit') after.push('', ...initialCommitQuestion(r.repo));
+  else if (n.kind === 'ask-environment') after.push('', ...environmentQuestion(n, r.repo, r.profile));
+  else if (n.kind === 'ask-permissions') after.push('', `Launch approval: ${n.approval}.`, '', ...permissionQuestion(n));
+  else if (n.kind === 'ask-max-open' && r.maxOpen) after.push('', ...maxOpenQuestion(r.maxOpen));
+  const current = done ? -1 : n.kind === 'person' ? n.step - 1 : r.steps.findIndex((s) => s.state === 'missing' || s.state === 'choose');
+  return {
+    repo: r.repo,
+    profile: r.profile,
+    steps: r.steps.map((s, i) => ({
+      n: i + 1,
+      state: s.state,
+      title: s.title,
+      detail: s.detail,
+      action: !s.action ? null : s.state === 'ok' ? s.action : `${s.state === 'note' ? 'to author commits as you' : 'do'}: ${s.action}`,
+    })),
+    current: current >= 0 ? current + 1 : null,
+    summary: done ? n.summary : null,
+    after,
+    next: n.kind === 'person' ? `person (step ${n.step})` : n.kind,
+  };
+}
+
+/**
+ * The report: the whole list up front while something is left, the short summary once it is ready. Each step's
+ * text is wrapped under its own start and kept whole, since the model that runs setup reads it to go on; the
+ * questions after it are printed as they are.
+ */
+export function formatSetup(r: SetupResult, look: Look = PLAIN): string {
+  const v = setupView(r);
+  if (v.summary) return [...v.summary, `next: ${v.next}`].join('\n');
+  const rows: CheckRow[] = v.steps.map((s) => ({
+    mark: `${s.n}.`,
+    state: s.state,
+    tone: TONE[s.state],
+    text: `${s.title}: ${s.detail}`,
+    more: s.action ? [s.action] : [],
+    bar: s.n === v.current,
+  }));
+  return [`kharos setup for ${v.repo} (profile ${v.profile}):`, ...renderChecklist(rows, look), ...v.after, `next: ${v.next}`].join('\n');
 }

@@ -15,7 +15,7 @@ For a first session, follow the [quickstart](../README.md#quickstart).
 | `/kharos:run "<instruction>"` | `--account <name>`, `--profile <name>`, `--revision <branch>`, `--model <model>`, `--title <title>`, `--file <path>`, `--no-push`, `--queue`, `--output firstmate`, `--status-file <file>`, `--firstmate-home <home>`, `--firstmate-mode <mode>` | Launches one cloud session, records it, and starts its follower. `--account` names the declared account it goes to ([setup.md](setup.md#several-accounts-on-one-machine)); `--file` reads the instruction from a file; `--revision` starts it on another branch or tag than the profile's; `--no-push` leaves out the request to push work in progress; `--queue` waits for a slot instead of being refused when every one is taken; the last four are the firstmate adapter ([outputs.md](outputs.md#the-firstmate-adapter)) |
 | `/kharos:run --resume <id>` | | Finishes a launch that stopped midway, without firing twice ([launch.md](launch.md#when-an-answer-is-lost)) |
 | `/kharos:run --rearm <id>` | | Lets a fire that never produced a session be fired again, within 10 minutes of an empty `list_runs` |
-| `/kharos:list` | `--all` | Lists the open sessions, the ones waiting on you first, with their followers and the slots in use; `--all` adds closed and refused ones. With several accounts declared, it lists those of each one under its weekly usage |
+| `/kharos:list` | `--all` | Lists the open sessions, the ones waiting on you first with the question each asks, then those at work, then those that ended, with one line for the slots in use and the live followers and, under it, only what is wrong (a follower that stopped, the queue, events not delivered); `--all` adds closed and refused ones. With several accounts declared, it lists those of each one under its weekly usage |
 | `/kharos:log <id> [lines]` | | Shows the last lines of a session's log |
 | `/kharos:send <id> "<text>"` | | Sends a message into the session; the reply shows on the next read. A session that stopped or ended runs again, but one that waits on a permission prompt does not: answer that on its page. It holds a slot while it runs, without a check of `watch.max_open` |
 | `/kharos:result <id>` | | Shows the end mark, pull request and branch, the final report kharos collected, and how to bring the work here |
@@ -33,7 +33,7 @@ The plugin runs `kharos` by itself; from a shell of your own, install it with `n
 A command refuses any flag it does not take.
 
 `kharos env` lists the cloud environments `/kharos:setup` saved on this machine, and `kharos env show <owner/repo>` prints one.
-`kharos env share <owner/repo>` shows its files and, on your yes with its token, opens a pull request with them ([setup.md](setup.md#sharing-it-with-the-team)); `kharos env review <owner/repo> [--revision <branch>]` shows the repository's script it names when that changed on that branch, and on your yes records the new version; `kharos env delete <owner/repo>` deletes it ([setup.md](setup.md#the-environment-kept-on-this-machine)).
+`kharos env share <owner/repo>` asks whether to open a pull request with its files, shown whole on request (a script kharos drafted always), and on your yes with its token opens it ([setup.md](setup.md#sharing-it-with-the-team)); `kharos env review <owner/repo> [--revision <branch>]` asks whether to keep the repository's script it names when that changed on that branch, shown whole on request, and on your yes records the new version; `kharos env delete <owner/repo>` deletes it ([setup.md](setup.md#the-environment-kept-on-this-machine)).
 
 ## Updating
 
@@ -74,6 +74,7 @@ A profile's `session_setup`, which setup writes when you pick it, or when you sa
 | `~/.local/state/kharos/setups.json` | The cloud environments you confirmed, by account, repository and revision |
 | `~/.local/state/kharos/approvals.jsonl` | The permission hook's decisions, as kharos read them: time, session, tool, decision and matched rule, never the command |
 | `~/.local/state/kharos/preflight.jsonl` | What automatic preflight applied at each launch: session, side branch, commit, rules |
+| `~/.local/state/kharos/rule-decisions.json` | Your answer to each wide rule automatic preflight asked about, by repository: confirmed or declined, with the date ([permissions.md](permissions.md#wide-rules-you-confirm-once)) |
 | `~/.local/state/kharos/org-confirmations.json` | Your confirmation of the unblock preset, with the fingerprint of the managed settings it holds for |
 | `~/.local/state/kharos/release.json` | The latest kharos release, as the last daily read found it, and when its notice was last shown |
 | `~/.local/state/kharos/usage.json` | The account's usage percentages as last read, kept 5 minutes; only while accounts are declared |

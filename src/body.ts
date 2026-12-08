@@ -4,6 +4,7 @@
 
 import crypto from 'node:crypto';
 import type { Profile } from './config.ts';
+import { clip, stripAnsi } from './render.ts';
 
 export const DONE_MARK = 'KHAROS-DONE';
 export const QUESTION_MARK = 'KHAROS-QUESTION';
@@ -102,12 +103,12 @@ export function footer(extraLines: readonly string[] = [], push = true): string 
 
 /**
  * What a session that starts on a per-launch side branch must know: the branch is the base plus one
- * commit that only adds what kharos puts in the session, it goes away at close, and nothing pushed may carry it.
+ * commit that only adds what kharos puts in the session, it goes away at close, and no pull request may carry it.
  */
 export function sideBranchLines(branch: string, base: string, commit: string, adds = 'the kharos permission hook'): string[] {
   return [
     `- This session starts on branch ${branch}: ${base} plus one commit, ${commit}, that only adds ${adds} for this session. kharos deletes ${branch} when the session is closed, so never push to it.`,
-    `- Do the work on a branch of your own. Before you open a pull request, take that commit out of your branch: run \`git fetch origin ${base}\` and then \`git rebase --onto FETCH_HEAD ${commit}\`, push the branch again with --force-with-lease, and open the pull request against ${base}.`,
+    `- Do the work on a branch of your own. Before you open a pull request, take that commit out of your branch: run \`git fetch origin ${base}\` and then \`git rebase --onto FETCH_HEAD ${commit}\`, push the branch again with --force-with-lease, and open the pull request against ${base}. A kharos hook refuses a pull request, or a push into ${base}, that still carries that commit; a push of your own branch goes through.`,
   ];
 }
 
@@ -161,11 +162,15 @@ export function sha256(text: string): string {
   return crypto.createHash('sha256').update(text).digest('hex');
 }
 
-/** Removes control characters and cuts a remote string before it reaches an event or a person. */
+/**
+ * A remote string made safe to show on one line before it reaches an event or a person: escape sequences and
+ * control characters (bidirectional overrides included) are taken out, runs of space become one, and it is cut
+ * to `max` columns.
+ */
 export function clean(text: string, max: number): string {
   // eslint-disable-next-line no-control-regex
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim();
-  return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
+  const flat = stripAnsi(text).replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, ' ').replace(/\s+/g, ' ').trim();
+  return clip(flat, max);
 }
 
 /** Extracts the JSON object that follows a mark in a text, or null when there is none or it is cut. */

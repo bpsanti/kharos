@@ -14,6 +14,8 @@
 // one check to make; it also offers a second token, for the same change with the person's statement that this account
 // has no organization settings (--no-org-settings). With it the settings read as empty, with a fingerprint of their own,
 // so a copy that appears later stops the preset until the person confirms again. kharos never fetches them itself.
+// On a Pro or Max plan, which has no organization settings, the question offers unblock all with that statement,
+// as a fact the plan settles; on any other plan, or one that cannot be read, the statement stays an option of its own.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,8 +26,9 @@ import { ConfigError, loadConfig, saveConfig, type Config } from './config.ts';
 import { isObject, readState, writeJsonAtomic } from './fsutil.ts';
 import { declaredEmpty, hooksBlocked, mirrorRefusal, noCopyText, type ManagedPolicy } from './managed-policy.ts';
 import { confirmationState, describeConfirmation, forgetConfirmation, loadConfirmation, policyFingerprint, readAccountPolicy, saveConfirmation } from './org-confirmations.ts';
-import { UNBLOCK_RISK, unblockOpens } from './permission-hook.ts';
-import { confirmCall, type QuestionOption } from './preview.ts';
+import { unblockOpens } from './permission-hook.ts';
+import { DETAILS_RUNS, listCall, type ListOption } from './question.ts';
+import { individualPlan, planName, type IndividualPlan } from './account.ts';
 import { unifiedDiff } from './settings.ts';
 import type { Paths } from './paths.ts';
 
@@ -37,46 +40,13 @@ export const UNBLOCK_ALL_UNDO = 'kharos permissions unblock-all show off';
 /** The short command a person types in Claude Code. */
 export const UNBLOCK_ALL_SKILL = '/kharos:permissions';
 
-/** What unblock all does and costs, in one line each, in the list of permission modes setup prints. */
-export const UNBLOCK_ALL_DOES =
-  "one confirmation frees every prompt kharos can free: the unblock preset, confirmed for the organization's settings, goes on a side branch of each launch (no checkout changes), and this account's sessions start in auto mode, so launches need no approval prompt";
-export const UNBLOCK_ALL_TRADEOFF = `${UNBLOCK_RISK}, at every launch, while your confirmation matches the organization's settings; and ${ACCOUNT_AUTO_EFFECT}; \`${UNBLOCK_ALL_UNDO}\` takes back what it turned on`;
-/** What picking an option that turns unblock all on confirms. */
-export const UNBLOCK_ALL_CONFIRMS = 'Picking it confirms all that the pages before show, at once, auto mode for this account included.';
-/**
- * What unblock all does and costs, in the preview of an option that turns it on: short, so that the preview fits
- * under its question in a terminal of 100 by 30 (preview.ts), since the pages before it hold the whole text.
- */
-export const UNBLOCK_ALL_PREVIEW_DOES = 'does: frees every prompt kharos can free, so launches need no approval prompt';
-export const UNBLOCK_ALL_PREVIEW_TRADEOFF = `trade-off: ${UNBLOCK_RISK}, and every session of this account starts in auto mode`;
-/** The first line of the preview of the option with the statement that this account has no organization settings. */
-export const NO_ORG_SETTINGS_TITLE = 'Unblock all, with the statement of no organization settings';
-/** What picking that option states, and the check to make first. */
-export const NO_ORG_SETTINGS_STATEMENT = [
-  'Picking it also states that this account has no organization settings, which kharos cannot check: pick it only when you know it.',
-  'Check first: open an interactive Claude Code session with this account (it keeps a copy of those settings when there are any), then show this again.',
-];
-
-/** The parts unblock all leaves out here, with why, or null when it leaves none out. */
-export function leftOut(parts: readonly Part[]): string | null {
-  const out = parts.filter((p) => p.unavailable && !p.on);
-  return out.length && out.length < parts.length ? `here it leaves out: ${out.map((p) => `${p.title} (${p.unavailable})`).join('; ')}` : null;
-}
-
-/** The same in a preview: the parts by their short names, since the pages before it say why each is left out. */
-export function leftOutShort(parts: readonly Part[]): string | null {
-  const out = parts.filter((p) => p.unavailable && !p.on);
-  return out.length && out.length < parts.length ? `here it leaves out ${out.map((p) => SHORT[p.id]).join(' and ')}; the pages say why` : null;
-}
-
-/**
- * The preview of an option that turns unblock all on, under its first line: what picking it confirms, what it does
- * and costs, then the note, if any. The option with the statement that this account has no organization settings
- * says the statement and its check in place of what it does and costs, which the pages hold.
- */
-export function unblockAllPreview(head: string, note: string | null, statement = false): string[] {
-  return [head, UNBLOCK_ALL_CONFIRMS, ...(statement ? NO_ORG_SETTINGS_STATEMENT : [UNBLOCK_ALL_PREVIEW_DOES, UNBLOCK_ALL_PREVIEW_TRADEOFF]), ...(note ? [`note: ${note}`] : [])];
-}
+/** The label of the option that shows the details and asks again: it is not an answer. */
+export const DETAILS_LABEL = 'See the details first';
+export { DETAILS_RUNS };
+/** The question setup and /kharos:permissions ask to turn unblock all on. */
+export const UNBLOCK_ALL_QUESTION = 'How should cloud sessions handle permission prompts on this Claude account?';
+/** What unblock all does on this computer, said word for word in the description of unblock all wherever it holds. */
+export const ACCOUNT_AUTO_SENTENCE = 'every Claude Code session of this account on this computer starts in auto mode, not only kharos launches';
 
 export interface Part {
   id: PartId;
@@ -389,55 +359,145 @@ function offLines(p: Plan, paths: Paths): string[] {
   return lines;
 }
 
-/** What `on` (or `off`) would change, every part of it in plain words, and the token of that exact change. */
-export function showUnblockAll(paths: Paths, env: NodeJS.ProcessEnv, target: UnblockTarget, policy: ManagedPolicy = readAccountPolicy(paths, env)): string {
-  const p = preview(paths, env, target, policy);
-  const question = confirmQuestion(p, target);
-  return question.length ? [p.text, '', ...question].join('\n') : p.text;
+/** What `on` (or `off`) would change: the question that asks it, with every part in plain words in its details, and the command with the token of each change. */
+export function showUnblockAll(paths: Paths, env: NodeJS.ProcessEnv, target: UnblockTarget, policy: ManagedPolicy = readAccountPolicy(paths, env), planId: string | null = null): string {
+  const v = preview(paths, env, target, policy, planId);
+  const question = permissionsQuestion(v, target);
+  return question.length ? [...question, '', ...v.commands].join('\n') : [v.details, ...v.commands].join('\n');
+}
+
+/** Everything a question about unblock all needs: the details, the tokens, where each part stands, and the plan. */
+export interface UnblockAllView {
+  /** What "See the details first" shows: every part, where it stands, what it frees and what it writes. */
+  details: string;
+  /** The commands with the token of each change, which the person never needs to read. */
+  commands: string[];
+  /** The token of the change, or null when there is nothing to change. */
+  token: string | null;
+  /** The token of the same change with the statement that this account has no organization settings, offered while there is no copy of them. */
+  noOrgSettings: string | null;
+  parts: Part[];
+  policy: ManagedPolicy;
+  /** The parts this change turns on (or takes back). */
+  todo: PartId[];
+  /** Why the account part cannot be taken back here, for off. */
+  accountProblem: string | null;
+  /** The plan as `claude auth status` names it, or null when it cannot be read. */
+  plan: string | null;
+  /** The plan of one person this account is on, while the statement is offered: unblock all then makes the statement, which the plan settles. */
+  planStatement: IndividualPlan | null;
+}
+
+/** Why the unblock preset is left out, as the end of "Cloud sessions still stop at prompts, because ...". */
+function presetCause(policy: ManagedPolicy, again: string): string | null {
+  if (policy.status === 'absent') return `kharos has no copy of your organization's settings on this computer: open Claude Code once in a terminal with this account, then ${again}`;
+  if (policy.status === 'unreadable') return "the copy of your organization's settings on this computer cannot be read";
+  if (policy.bypassDisabled) return 'your organization does not let its ask rules be skipped';
+  if (policy.managedHooksOnly) return "your organization lets only its own hooks run, so kharos's hook never answers them";
+  return null;
+}
+
+function count(n: number, what: string): string {
+  return `${n} ${what}${n === 1 ? '' : 's'}`;
+}
+
+/** The organization's rules unblock all answers and leaves, after "with nobody asked". */
+function rulesText(policy: ManagedPolicy): string {
+  if (policy.status !== 'found' || policy.noCopy) return '';
+  const ask = policy.ask.length ? `, including the ${count(policy.ask.length, 'ask rule')} of your organization` : '';
+  const stay = policy.deny.length === 1 ? 'stays' : 'stay';
+  const deny = policy.deny.length ? ` (${policy.ask.length ? 'its' : "your organization's"} ${count(policy.deny.length, 'deny rule')} ${stay})` : '';
+  return `${ask}${deny}`;
+}
+
+/** What picking unblock all does, in plain words: in the cloud, on this computer, what the person says, and the undo. */
+function unblockDescription(v: UnblockAllView, statement: boolean, again: string): string {
+  const [confirm, , account] = v.parts as [Part, Part, Part];
+  const undo = `Undo: ${UNBLOCK_ALL_SKILL} off.`;
+  if (!statement && confirm.unavailable) {
+    return `Here it does only part of it: ${ACCOUNT_AUTO_SENTENCE}, so launches need no approval prompt. Cloud sessions still stop at prompts, because ${presetCause(v.policy, again) ?? confirm.unavailable}. ${undo}`;
+  }
+  const out = [`Cloud sessions never stop at a permission prompt: every prompt is allowed, for any tool, with nobody asked${statement ? '' : rulesText(v.policy)}.`];
+  if (account.unavailable) out.push(autoModeRefusal(v.policy) ? 'Your organization turns auto mode off, so sessions on this computer start as they do now.' : `Auto mode for this account is left out here: ${account.unavailable}.`);
+  else out.push(account.on ? `As now, ${ACCOUNT_AUTO_SENTENCE}.` : `Also, ${ACCOUNT_AUTO_SENTENCE}.`);
+  if (statement && v.planStatement) out.push(`Picking it also says no company manages this account, which matches its ${planName(v.planStatement)} plan.`);
+  else if (v.policy.status === 'found' && v.policy.noCopy) out.push('kharos asks again if organization settings appear on this computer.');
+  else if (v.policy.status === 'found') out.push('kharos asks again when your organization changes its rules.');
+  out.push(undo);
+  return out.join(' ');
+}
+
+/** The statement, as its own option, on a plan that does not settle it: the person's word, which kharos cannot check. */
+function statementDescription(v: UnblockAllView, afterUnblock: boolean): string {
+  const who = v.plan ? `this ${planName(v.plan)} account` : 'this account';
+  return afterUnblock
+    ? `Only when you know it. Does all of unblock all on your word that ${who} has no organization settings, which kharos cannot check. If such settings show up later, kharos stops and asks again.`
+    : `Only when you know it: on your word that ${who} has no organization settings, which kharos cannot check, cloud sessions never stop at a permission prompt: every prompt is allowed, for any tool, with nobody asked. If such settings show up later, kharos stops and asks again. Undo: ${UNBLOCK_ALL_SKILL} off.`;
+}
+
+function keepDescription(parts: readonly Part[]): string {
+  const [confirm, auto] = parts as [Part, Part, Part];
+  return confirm.on && auto.on && !confirm.unavailable && !auto.unavailable
+    ? 'Nothing changes: what is on now stays on.'
+    : 'Nothing changes. A cloud session waits at each permission prompt until you answer on its page, and kharos tells you when one waits.';
+}
+
+/** How an option of the question to turn unblock all on runs, for setup or for /kharos:permissions. */
+export interface UnblockAllRuns {
+  unblock: (token: string, statement: boolean) => string;
+  keep: string;
+  /** What the person runs again once the organization's settings are on this computer. */
+  again: string;
 }
 
 /**
- * The confirmation as /kharos:permissions asks it, for the skill to copy: each option's preview holds only what it
- * does, costs, leaves out and confirms, and the whole text above is paged over questions before it, in the same call.
+ * The options of the question to turn unblock all on, as a list: unblock all first, recommended, whenever it has a
+ * change of its own; on a plan of one person with no copy of the organization's settings it makes the statement that
+ * the account has none, which the plan settles. Otherwise the statement is an option of its own, after the others and
+ * never recommended, since kharos cannot check it. Keep prompts, then the details, which answer nothing. Empty when
+ * there is nothing to change. `recommendKeep` labels keep prompts recommended when unblock all is not offered.
  */
-export function confirmQuestion(p: { text: string; token: string | null; parts: Part[]; noOrgSettings: string | null }, target: UnblockTarget): string[] {
-  if (!p.token && !p.noOrgSettings) return [];
-  const options: QuestionOption[] = [];
+export function unblockAllOptions(v: UnblockAllView, runs: UnblockAllRuns, recommendKeep: boolean): ListOption[] {
+  if (!v.token && !v.noOrgSettings) return [];
+  const first = v.planStatement && v.noOrgSettings ? { token: v.noOrgSettings, statement: true } : v.token ? { token: v.token, statement: false } : null;
+  const options: ListOption[] = [];
+  if (first) options.push({ label: 'Unblock all', recommended: true, runs: runs.unblock(first.token, first.statement), description: unblockDescription(v, first.statement, runs.again) });
+  options.push({ label: 'Keep prompts', ...(!first && recommendKeep ? { recommended: true } : {}), runs: runs.keep, description: keepDescription(v.parts) });
+  if (v.noOrgSettings && !v.planStatement) options.push({ label: 'No organization settings', runs: runs.unblock(v.noOrgSettings, true), description: statementDescription(v, !!first) });
+  options.push({ label: DETAILS_LABEL, runs: DETAILS_RUNS, description: 'Not an answer. Shows every setting, rule and file behind unblock all, then asks this again.' });
+  return options;
+}
+
+/** What taking unblock all back changes, in plain words. */
+function offDescription(v: UnblockAllView): string {
+  const changes = [
+    ...(v.todo.includes('confirm') || v.todo.includes('auto') ? ['cloud sessions wait at each permission prompt again until you answer'] : []),
+    ...(v.todo.includes('account') ? ['each launch asks for your approval again'] : []),
+  ].join(', and ');
+  return [
+    ...(changes ? [`${changes.charAt(0).toUpperCase()}${changes.slice(1)}.`] : []),
+    'Your settings go back to what they were before unblock all.',
+    ...(v.accountProblem ? ['Auto mode for this account cannot be taken back here; the details say why.'] : []),
+  ].join(' ');
+}
+
+/** The question /kharos:permissions asks, as `show` prints it for the skill to copy; empty when there is nothing to change. */
+export function permissionsQuestion(v: UnblockAllView, target: UnblockTarget): string[] {
   if (target === 'off') {
-    options.push({
-      label: 'Yes, take it back',
-      runs: `kharos permissions unblock-all off --expect ${p.token}`,
-      preview: [
-        'Yes: take back what kharos permissions unblock-all on turned on, and leave what was set before it as it is.',
-        'Picking it confirms all of what the pages before show, at once.',
-        'Afterwards cloud sessions wait at permission prompts until a person answers them, and each launch asks for your approval again.',
-      ],
-    });
-  } else {
-    if (p.token) {
-      options.push({
-        label: 'Yes, unblock all',
-        recommended: true,
-        runs: `kharos permissions unblock-all on --expect ${p.token}`,
-        preview: unblockAllPreview('Yes: unblock all, for this Claude account.', leftOutShort(p.parts)),
-      });
-    }
-    if (p.noOrgSettings) {
-      options.push({
-        label: 'Yes, no org settings',
-        runs: `kharos permissions unblock-all on --no-org-settings --expect ${p.noOrgSettings}`,
-        preview: unblockAllPreview(NO_ORG_SETTINGS_TITLE, null, true),
-      });
-    }
+    if (!v.token) return [];
+    const options: ListOption[] = [
+      { label: 'Yes, turn it off', runs: `kharos permissions unblock-all off --expect ${v.token}`, description: offDescription(v) },
+      { label: 'Keep it on', runs: 'nothing: nothing changes', description: 'Nothing changes.' },
+      { label: DETAILS_LABEL, runs: DETAILS_RUNS, description: 'Not an answer. Shows each setting that goes back, then asks this again.' },
+    ];
+    return listCall('Turn unblock all off for this Claude account?', options, { option: DETAILS_LABEL, text: v.details }, 'Permissions');
   }
-  options.push({ label: 'Read all of it first', runs: 'nothing: end the turn with the whole text, and ask again', preview: ['Not an answer: the whole text above comes as the last message of this turn, and this question is asked again once you answer.'] });
-  options.push({ label: 'No', runs: 'nothing: nothing changes', preview: ['No: nothing changes.'] });
-  const question = target === 'off' ? 'Take back what unblock all turned on for this Claude account, as the pages before show?' : 'Unblock all for this Claude account, with everything the pages before show?';
-  return confirmCall(question, options.slice(0, 4), p.text, target === 'off' ? 'what taking it back changes' : 'what unblock all frees');
+  const options = unblockAllOptions(v, { unblock: (t, s) => `kharos permissions unblock-all on${s ? ' --no-org-settings' : ''} --expect ${t}`, keep: 'nothing: nothing changes', again: `run ${UNBLOCK_ALL_SKILL} again` }, false);
+  return options.length ? listCall(UNBLOCK_ALL_QUESTION, options, { option: DETAILS_LABEL, text: v.details }, 'Permissions') : [];
 }
 
 /** The same change with the statement that this account has no organization settings: offered only while there is no copy of them. */
-function noOrgSettingsLines(paths: Paths, env: NodeJS.ProcessEnv, policy: ManagedPolicy): { lines: string[]; token: string } | null {
+function noOrgSettings(paths: Paths, env: NodeJS.ProcessEnv, policy: ManagedPolicy, planStatement: IndividualPlan | null): { plan: Plan; lines: string[]; command: string } | null {
   if (policy.status !== 'absent') return null;
   const empty = declaredEmpty(policy.file);
   const p = plan(paths, env, 'on', empty);
@@ -450,36 +510,58 @@ function noOrgSettingsLines(paths: Paths, env: NodeJS.ProcessEnv, policy: Manage
     lines.push('With that statement, the unblock preset frees, in every cloud session kharos launches:', ...unblockOpens(empty).map((l) => `  ${l}`), '  at each launch kharos writes the preset to a side branch kharos/<id>, and /kharos:close deletes it');
   }
   if (p.todo.includes('account')) lines.push(`and this account's sessions start in auto mode, with the change to its settings shown above.`);
-  lines.push(
-    `change ${p.token}, with the statement "this account has no organization settings": nothing changes until the person confirms all of the above, that statement included; then run \`kharos permissions unblock-all on --no-org-settings --expect ${p.token}\`. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what it turns on, the statement included.`,
-  );
-  return { lines, token: p.token };
+  const settled = planStatement ? `, which its ${planName(planStatement)} plan settles` : '';
+  const command = `change ${p.token}, with the statement "this account has no organization settings"${settled}: nothing changes until the person confirms it, that statement included; then run \`kharos permissions unblock-all on --no-org-settings --expect ${p.token}\`. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what it turns on, the statement included.`;
+  return { plan: p, lines, command };
 }
 
-/** The text of `show`, with the token it names (null when there is nothing to change) and where each part stands; `noOrgSettings` is the token of the same change with the statement that this account has no organization settings, while there is no copy of them. */
-export function preview(
-  paths: Paths,
-  env: NodeJS.ProcessEnv,
-  target: UnblockTarget,
-  policy: ManagedPolicy = readAccountPolicy(paths, env),
-): { text: string; token: string | null; parts: Part[]; noOrgSettings: string | null } {
+/**
+ * What `show` says, with the token it names (null when there is nothing to change) and where each part stands;
+ * `noOrgSettings` is the token of the same change with the statement that this account has no organization settings,
+ * while there is no copy of them. On a plan of one person (`planId`, as `claude auth status` names it), the details
+ * are those of that change, since unblock all makes the statement there.
+ */
+export function preview(paths: Paths, env: NodeJS.ProcessEnv, target: UnblockTarget, policy: ManagedPolicy = readAccountPolicy(paths, env), planId: string | null = null): UnblockAllView {
   const p = plan(paths, env, target, policy);
-  const lines = target === 'on' ? onLines(p, paths) : offLines(p, paths);
-  const alt = target === 'on' ? noOrgSettingsLines(paths, env, policy) : null;
-  if (!p.token) {
-    if (target === 'off') lines.push('nothing to take back.');
-    else if (alt) lines.push('without that statement, nothing to change: every part that is available here is on already.');
-    else if (describeUnblockAll(p.state.parts).overall === 'on') lines.push(`nothing to change: all of it is on. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what \`kharos permissions unblock-all on\` turned on.`);
-    else lines.push(`nothing to change: every part that is available here is on already. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what \`kharos permissions unblock-all on\` turned on.`);
+  const individual = target === 'on' ? individualPlan(planId) : null;
+  const alt = target === 'on' ? noOrgSettings(paths, env, policy, individual) : null;
+  const planStatement = alt ? individual : null;
+  const commands: string[] = [];
+  let lines: string[];
+  if (alt && planStatement) {
+    lines = [
+      `This account is on the ${planName(planStatement)} plan, and only Team and Enterprise plans have organization settings, so unblock all here comes with the statement that this account has none.`,
+      ...onLines(alt.plan, paths),
+    ];
   } else {
-    lines.push(
-      target === 'on'
-        ? `change ${p.token}: nothing changes until the person confirms all of the above, once; then run \`kharos permissions unblock-all on --expect ${p.token}\`. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what it turns on.`
-        : `change ${p.token}: nothing changes until the person confirms it; then run \`kharos permissions unblock-all off --expect ${p.token}\`.`,
-    );
+    lines = target === 'on' ? onLines(p, paths) : offLines(p, paths);
+    if (!p.token) {
+      if (target === 'off') lines.push('nothing to take back.');
+      else if (alt) lines.push('without that statement, nothing to change: every part that is available here is on already.');
+      else if (describeUnblockAll(p.state.parts).overall === 'on') lines.push(`nothing to change: all of it is on. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what \`kharos permissions unblock-all on\` turned on.`);
+      else lines.push(`nothing to change: every part that is available here is on already. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what \`kharos permissions unblock-all on\` turned on.`);
+    } else {
+      commands.push(
+        target === 'on'
+          ? `change ${p.token}: nothing changes until the person confirms it; then run \`kharos permissions unblock-all on --expect ${p.token}\`. \`${UNBLOCK_ALL_UNDO}\` shows how to take back what it turns on.`
+          : `change ${p.token}: nothing changes until the person confirms it; then run \`kharos permissions unblock-all off --expect ${p.token}\`.`,
+      );
+    }
+    if (alt) lines.push(...alt.lines);
   }
-  if (alt) lines.push(...alt.lines);
-  return { text: lines.join('\n'), token: p.token, parts: p.state.parts, noOrgSettings: alt?.token ?? null };
+  if (alt) commands.push(alt.command);
+  return {
+    details: lines.join('\n'),
+    commands,
+    token: p.token,
+    noOrgSettings: alt?.plan.token ?? null,
+    parts: p.state.parts,
+    policy,
+    todo: p.todo,
+    accountProblem: p.accountProblem,
+    plan: planId,
+    planStatement,
+  };
 }
 
 /** The token a `show` printed, checked against everything as it is now; throws, having changed nothing, when it no longer matches. */

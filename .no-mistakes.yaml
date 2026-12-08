@@ -1,0 +1,14 @@
+# The pipeline every pull request to main goes through (see CONTRIBUTING.md).
+# Read from the default branch only: a pushed branch cannot change what runs.
+
+# The same commands as .github/workflows/ci.yml, so the gate and CI agree.
+commands:
+  prepare: "npm ci"
+  lint: "npm run typecheck"
+  test: "npm test"
+
+document:
+  instructions: |
+    A change a person can see needs an entry under "Unreleased" in CHANGELOG.md.
+    The README stays a short overview; detail belongs in the matching file of docs/.
+    In Markdown, put each full sentence on its own line.

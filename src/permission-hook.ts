@@ -4,14 +4,15 @@
 //   .claude/hooks/kharos-permission.mjs  the script, copied from cloud/kharos-permission.mjs of the plugin
 //   .claude/kharos-permissions.json  the rules: narrow allow patterns and prefix rules the preflight suggests;
 //                                    with the unblock preset, the organization's Bash ask rules mirrored and
-//                                    every other prompt allowed. Without it, every other prompt is denied
+//                                    every other prompt allowed. Without it, every other prompt is denied.
+//                                    They name the launch and expire with it (LAUNCH_HOOK_LIFETIME_MS)
 // A repository allow rule cannot outrank an ask rule, least of all a managed one, and a cloud session
 // has no bypass mode; a PermissionRequest hook answers the prompt on the person's behalf instead.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { bashRuleMatches, broadPatternWhy, broadRuleWhy, parsePattern, prefixOf, prefixRuleWhy, readHookRules, type HookRules } from '../cloud/kharos-permission.mjs';
-import { mirrorRefusal, planMirror, staleMirror, type ManagedPolicy, type MirrorPlan } from './managed-policy.ts';
+import { bashRuleMatches, broadPatternWhy, broadRuleWhy, parsePattern, prefixCounts, prefixOf, prefixRuleWhy, readHookRules, rulesLapsed, safePrefix, type HookRules } from '../cloud/kharos-permission.mjs';
+import { mirrorRefusal, planMirror, type ManagedPolicy, type MirrorPlan } from './managed-policy.ts';
 import { parseSettings, readRules, renderSettings, SETTINGS_PATH, SettingsError } from './settings.ts';
 
 export const HOOK_SCRIPT_PATH = '.claude/hooks/kharos-permission.mjs';
@@ -19,6 +20,18 @@ export const HOOK_RULES_PATH = '.claude/kharos-permissions.json';
 /** On a person's machine the entry exits at once, so only cloud sessions start Node.js for it. */
 export const HOOK_COMMAND = `[ "$CLAUDE_CODE_REMOTE" != true ] || node "$CLAUDE_PROJECT_DIR/${HOOK_SCRIPT_PATH}"`;
 const HOOK_TIMEOUT_S = 10;
+
+/**
+ * How long the hooks of a launch's side branch act: long enough for a launch that waits in the queue and a
+ * long session, short enough that a copy merged into a branch by mistake stops acting within days. A
+ * session older than that waits on its prompts, as one without the hook does.
+ */
+export const LAUNCH_HOOK_LIFETIME_MS = 3 * 24 * 3600_000;
+
+/** When the hooks of a launch prepared at `now` stop acting, as the files write it. */
+export function launchExpiry(now: number): string {
+  return new Date(now + LAUNCH_HOOK_LIFETIME_MS).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
 
 export class HookError extends Error {}
 
@@ -92,14 +105,34 @@ export function hookState(files: HookFiles): HookState {
   };
 }
 
+/** Whether a branch carries any of the hook's files: its settings entry, its script or its rules. */
+export function carriesHook(files: HookFiles): boolean {
+  if (files.script !== null || files.rules !== null) return true;
+  try {
+    return hasHookEntry(parseSettings(files.settings));
+  } catch (err) {
+    if (err instanceof SettingsError) return false;
+    throw err;
+  }
+}
+
+/**
+ * Whether the hook makes decisions with these rules at `at`: the script kharos ships says nothing once
+ * the rules expired or when they carry no expiry; an older script knows no expiry and decides anyway.
+ */
+export function rulesActive(rules: HookRules, at: number, script: HookState['script'] = 'current'): boolean {
+  return script !== 'current' || rulesLapsed(rules, at) === null;
+}
+
 /**
  * The rules the hook answers with on a branch, or null when the hook would not answer there: the
- * settings entry or the script is missing, or the rules file cannot be used.
+ * settings entry or the script is missing, the rules file cannot be used, or its rules no longer act at `now`.
  */
-export function hookSnapshot(files: HookFiles): HookRules | null {
+export function hookSnapshot(files: HookFiles, now: number): HookRules | null {
   try {
     const st = hookState(files);
     if (!st.installed || st.script === 'missing' || st.rules === null || 'error' in st.rules) return null;
+    if (!rulesActive(st.rules, now, st.script)) return null;
     return st.rules;
   } catch (err) {
     if (err instanceof SettingsError) return null;
@@ -116,6 +149,14 @@ export function isBroadPattern(pattern: string): boolean {
 /** The broad rules of a rules file: allow patterns, mirrored organization rules and prefix rules. */
 export function broadRules(r: HookRules): string[] {
   return [...r.allow.filter(isBroadPattern), ...r.mirror.filter((m) => broadRuleWhy(m) !== null), ...(r.prefix ?? []).filter((m) => broadRuleWhy(m) !== null)];
+}
+
+/**
+ * The prefix rules of a rules file that the hook ignores: those outside its short list (SAFE_PREFIXES) that no
+ * person confirmed, in a file that does not say `"broad": true`. An older kharos applied such rules on its own.
+ */
+export function ignoredPrefixes(r: HookRules): string[] {
+  return (r.prefix ?? []).filter((p) => !prefixCounts(p, r));
 }
 
 export const BROAD_RISK = "allow any command they cover in this repository's cloud sessions, with no person asked";
@@ -146,6 +187,8 @@ export interface HookChange {
   allow: string[];
   /** Prefix rules, `Bash(<program> <subcommands>:*)`, which allow any arguments. */
   prefix: string[];
+  /** The prefix rules of `prefix` off the hook's short list that the person confirmed; marked so in the rules file. */
+  confirmed?: string[];
   /** Turn the unblock preset on: it mirrors every organization Bash ask rule, broad ones included, and allows every other prompt. */
   unblock: boolean;
 }
@@ -158,6 +201,8 @@ export interface FileChange {
 
 export interface HookPlan {
   changes: FileChange[];
+  /** The rules file as the plan writes it, before a launch stamps it (`stampRules`); also when it does not change. */
+  rules: string;
   /** A short id of the change; null when the files hold it already. */
   token: string | null;
   /** Set when the change mirrors the organization's ask rules, which the unblock preset does. */
@@ -165,7 +210,28 @@ export interface HookPlan {
 }
 
 function renderRules(r: HookRules): string {
-  return JSON.stringify({ version: 1, ...(r.broad ? { broad: true } : {}), ...(r.unblock ? { unblock: true } : {}), allow: r.allow, ...(r.prefix?.length ? { prefix: r.prefix } : {}), mirror: r.mirror }, null, 2) + '\n';
+  return (
+    JSON.stringify(
+      {
+        version: 1,
+        ...(r.launch ? { launch: r.launch } : {}),
+        ...(r.expires ? { expires: r.expires } : {}),
+        ...(r.broad ? { broad: true } : {}),
+        ...(r.unblock ? { unblock: true } : {}),
+        allow: r.allow,
+        ...(r.prefix?.length ? { prefix: r.prefix } : {}),
+        ...(r.confirmed?.length ? { confirmed: r.confirmed } : {}),
+        mirror: r.mirror,
+      },
+      null,
+      2,
+    ) + '\n'
+  );
+}
+
+/** The rules file of a plan, for one launch: it names the launch and says until when its rules act. */
+export function stampRules(text: string, launch: string, expires: string): string {
+  return renderRules({ ...readHookRules(JSON.parse(text)), launch, expires });
 }
 
 /** A deny rule that would cover calls an allow pattern names: the hook could never approve them. */
@@ -206,25 +272,17 @@ export function prefixRefusal(rule: string, broad: boolean, policy: ManagedPolic
 /**
  * The change to the three files of a branch. Throws HookError for a change kharos refuses: an allow pattern
  * or prefix rule that is broad (unless the unblock preset allows everything anyway) or that a deny rule
- * covers, the unblock preset where the organization rules it out, or a hook the organization's settings
- * now bind (bypass mode disabled after rules were mirrored or the preset was put in).
+ * covers, or the unblock preset where the organization rules it out.
+ * The rules are this change's alone: a rules file the branch has already (one merged by mistake, say) is
+ * replaced, never added to, so no rule of it acts again with a new expiry.
  */
 export function planHook(files: HookFiles, change: HookChange, policy: ManagedPolicy): HookPlan {
   const settings = parseSettings(files.settings);
   const repoDeny = readRules(settings).deny;
-  const current = files.rules === null ? null : parseRulesText(files.rules);
-  if (current && 'error' in current) throw new HookError(`${HOOK_RULES_PATH}: ${current.error}; fix it on the branch, or remove the hook from it`);
-  const base: HookRules = current ?? { allow: [], mirror: [] };
-  const basePrefix = base.prefix ?? [];
   if (change.unblock) {
     const refusal = mirrorRefusal(policy);
     if (refusal) throw new HookError(`the unblock preset: ${refusal}`);
   }
-  if (base.unblock && policy.status === 'found' && policy.bypassDisabled) {
-    throw new HookError("refused: the hook here has the unblock preset, but the organization's managed settings now set disableBypassPermissionsMode, so its ask rules bind every session; take the preset out of the branch's .claude/kharos-permissions.json, or remove the hook from the branch");
-  }
-  const stale = staleMirror(policy, base.mirror);
-  if (stale) throw new HookError(`refused: ${stale}`);
   for (const p of change.allow) {
     const refusal = allowRefusal(p, change.unblock, policy, repoDeny);
     if (refusal) throw new HookError(refusal);
@@ -232,16 +290,22 @@ export function planHook(files: HookFiles, change: HookChange, policy: ManagedPo
   for (const p of change.prefix) {
     const refusal = prefixRefusal(p, change.unblock, policy, repoDeny);
     if (refusal) throw new HookError(refusal);
+    // Outside the hook's short list, a prefix rule amounts to allowing any command: only a person's confirmation, or the preset, allows that.
+    if (!change.unblock && !safePrefix(p) && !(change.confirmed ?? []).includes(p)) throw new HookError(`prefix rule "${p}" is refused: it allows ${prefixOf(p)} with any arguments, which amounts to allowing any command, and nobody confirmed it`);
   }
+  for (const p of change.confirmed ?? []) if (!change.prefix.includes(p)) throw new HookError(`confirmed rule "${p}" is not one of the prefix rules of the change`);
   const mirror = change.unblock ? planMirror(policy.status === 'found' ? policy.ask : [], true) : null;
-  const prefix = [...basePrefix, ...change.prefix.filter((p, i, a) => a.indexOf(p) === i && !basePrefix.includes(p))];
+  const unique = (p: string, i: number, a: string[]) => a.indexOf(p) === i;
+  const prefix = change.prefix.filter(unique);
+  const confirmed = (change.confirmed ?? []).filter(unique);
   const kept: HookRules = {
-    allow: [...base.allow, ...change.allow.filter((p, i, a) => a.indexOf(p) === i && !base.allow.includes(p))],
-    mirror: mirror ? mirror.converted : base.mirror,
+    allow: change.allow.filter(unique),
+    mirror: mirror ? mirror.converted : [],
     ...(prefix.length ? { prefix } : {}),
+    ...(confirmed.length ? { confirmed } : {}),
   };
   const withBroad: HookRules = broadRules(kept).length ? { ...kept, broad: true } : kept;
-  const rules: HookRules = change.unblock || base.unblock === true ? { ...withBroad, unblock: true } : withBroad;
+  const rules: HookRules = change.unblock ? { ...withBroad, unblock: true } : withBroad;
   const next = { settings: withHookEntry(settings), script: shippedScript(), rules: renderRules(rules) };
 
   const settingsAfter = JSON.stringify(next.settings) === JSON.stringify(settings) ? files.settings : renderSettings(next.settings, files.settings);
@@ -251,6 +315,6 @@ export function planHook(files: HookFiles, change: HookChange, policy: ManagedPo
     { path: HOOK_RULES_PATH, before: files.rules, after: next.rules },
   ].filter((c) => c.before !== c.after);
   const token = changes.length ? sha(JSON.stringify(changes.map((c) => [c.path, c.before, c.after]))) : null;
-  return { changes, token, mirror };
+  return { changes, token, mirror, rules: next.rules };
 }
 

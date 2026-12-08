@@ -2,7 +2,6 @@
 // the routine body is written to disk so the hook can hand it to RemoteTrigger `create` unchanged.
 
 import fs from 'node:fs';
-import type { HookRules } from '../cloud/kharos-permission.mjs';
 import { CLOUD_PLAN_NAMES, readAuthStatus } from './account.ts';
 import { autoModeRefusal } from './account-mode.ts';
 import { buildCreateBody, clean, gitBranch, MAX_INSTRUCTION_CHARS, sha256, sideBranchLines } from './body.ts';
@@ -14,14 +13,16 @@ import { sharedPaths, type Paths } from './paths.ts';
 import { activeCount, bodyPath, collectGarbage, formatId, queuedLaunches, slotHolders, updateRegistry, type LocalUse, type Session } from './registry.ts';
 import { buildEvent, enqueue } from './events.ts';
 import { hooksBlocked, mirrorRefusal, readManagedPolicy, type ManagedPolicy } from './managed-policy.ts';
-import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy } from './org-confirmations.ts';
+import { accountPolicy, confirmationState, describeConfirmation, loadConfirmation, readAccountPolicy, unblockApplies } from './org-confirmations.ts';
 import { DECLARATION_PATH, readNeeds, type Needs } from './declaration.ts';
 import { draftedInTheWay, loadLocal, localLabel, type LocalState } from './local-env.ts';
 import { planSetupHook, setupSpec, type SetupSpec } from './setup-hook.ts';
-import { HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, parseRulesText, planHook, type FileChange } from './permission-hook.ts';
+import { carriesHook, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, HookError, hookSnapshot, hookState, launchExpiry, parseRulesText, planHook, rulesActive, stampRules, type FileChange, type HookFiles } from './permission-hook.ts';
+import { assertGuardable, planGuard } from './guard.ts';
 import { SETTINGS_PATH, SettingsError } from './settings.ts';
 import { readRemoteHookFiles, type RemoteHookFiles } from './permissions.ts';
-import { applicable, buildPreflight, hookFilesOf, readHistory, selectFiles, snapshotAsk } from './preflight.ts';
+import { applicable, buildPreflight, confirmedPrefixes, hookFilesOf, readHistory, selectFiles, snapshotAsk } from './preflight.ts';
+import { loadRuleDecisions } from './rule-decisions.ts';
 import { loadRepos, readRemoteHeads, recentRepoRules, recordRepoRules, type RemoteHeads } from './repo.ts';
 
 export interface PrepareOptions {
@@ -147,7 +148,7 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   let hookRules = null;
   if (config.permission_hook && policy && !hooksBlocked(policy)) {
     const found = (opts.hookFiles ?? ((r, rev) => readRemoteHookFiles(r, rev, env)))(profile.repo, profile.revision);
-    hookRules = found.status === 'found' ? hookSnapshot(found.files) : null;
+    hookRules = found.status === 'found' ? hookSnapshot(found.files, opts.now) : null;
   }
   const forge = opts.forge ?? ghForge(realGh(env));
   // One read of the branch serves both, so what they write is one commit on top of one tip.
@@ -242,9 +243,21 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
   // The side branch is made outside the registry lock: it is a few calls to GitHub.
   const id = prepared.id;
   const branch = `kharos/${id}`;
-  const adds = [...(rules ? ['the kharos permission hook'] : []), ...(script ? [script.local ? 'the kharos in-session setup hook with the environment declaration kharos keeps for this repository' : 'the kharos in-session setup hook'] : [])].join(' and ');
+  const adds = listed([
+    ...(rules ? ['the kharos permission hook'] : []),
+    ...(script ? [script.local ? 'the kharos in-session setup hook with the environment declaration kharos keeps for this repository' : 'the kharos in-session setup hook'] : []),
+    'the kharos guard',
+  ]);
   const why = [...(rules ? ['Automatic permission preflight'] : []), ...(script ? ['In-session setup'] : [])].join(' and ');
   const files = new Map([...(rules?.files ?? []), ...(script?.files ?? [])].map((f) => [f.path, f]));
+  // What this launch writes belongs to it alone: the rules name it and expire with it, and so does the guard.
+  const expires = launchExpiry(opts.now);
+  const rulesFile = files.get(HOOK_RULES_PATH);
+  if (rulesFile) files.set(HOOK_RULES_PATH, { ...rulesFile, content: stampRules(rulesFile.content, id, expires) });
+  // The read the plans made; TypeScript cannot see the closure set it.
+  const read = snapped as Outcome<{ snapshot: RepoSnapshot }> | null;
+  const settingsSoFar = files.get(SETTINGS_PATH)?.content ?? (read?.ok ? (read.snapshot.files.get(SETTINGS_PATH) ?? null) : null);
+  for (const c of planGuard(settingsSoFar, { launch: id, base: profile.revision, baseCommit: base.commit, expires })) files.set(c.path, { path: c.path, content: c.after as string });
   const made = forge.createBranch(profile.repo, branch, base, [...files.values()], `chore: add ${adds} for cloud session ${id}\n\n${why}; kharos deletes this branch when the session is closed.`);
   return updateRegistry(paths, (reg) => {
     const s = reg.sessions[id] as Session;
@@ -268,14 +281,46 @@ export function prepare(paths: Paths, opts: PrepareOptions): Session {
     s.revision = branch;
     if (script) s.session_setup = { status: 'applied', branch, base: profile.revision, commit: made.commit, script: script.spec.script, deleted_at: null, ...(script.local ? { local: script.local } : {}) };
     if (!rules) return s;
-    s.permission_hook = rules.rules;
+    const stamped = parseRulesText(files.get(HOOK_RULES_PATH)?.content ?? '');
+    s.permission_hook = 'error' in stamped ? null : stamped;
     s.preflight = { status: 'applied', branch, base: profile.revision, commit: made.commit, applied: rules.patterns, mirrored: rules.mirrored, unblock: rules.unblock, note: rules.note, deleted_at: null };
     appendLine(paths.preflight, JSON.stringify({ at: new Date(opts.now).toISOString(), kharos: id, repo: profile.repo, base: profile.revision, branch, commit: made.commit, applied: rules.patterns, mirrored: rules.mirrored, unblock: rules.unblock }));
     return s;
   });
 }
 
-type AutoPlan = { patterns: string[]; mirrored: string[]; unblock: boolean; note: string | null; files: { path: string; content: string }[]; base: { commit: string; tree: string }; rules: HookRules | null } | { skipped: string };
+type AutoPlan = { patterns: string[]; mirrored: string[]; unblock: boolean; note: string | null; files: { path: string; content: string }[]; base: { commit: string; tree: string } } | { skipped: string };
+
+/** Items as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+function listed(items: string[]): string {
+  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
+/**
+ * What a person must hear when the launch branch itself carries the permission hook's files, which kharos
+ * only ever writes to a side branch: they reached it in a merged pull request, or by hand, and every cloud
+ * session on it runs them. Null when it carries none.
+ */
+export function baseHookNote(files: HookFiles, label: string, now: number): string | null {
+  if (!carriesHook(files)) return null;
+  let what = 'its files';
+  let acts = 'every cloud session on it, of anyone, runs that hook';
+  try {
+    const st = hookState(files);
+    const r = st.rules && !('error' in st.rules) ? st.rules : null;
+    if (r?.launch) what = `written for launch ${r.launch}`;
+    if (!st.installed || st.script === 'missing') acts = 'the hook is not whole there, so it answers no prompt';
+    else if (r && !rulesActive(r, now, st.script)) acts = r.expires ? `its rules expired at ${r.expires}, so it answers no prompt any more` : 'its rules file has no expiry, so the script this kharos ships answers no prompt with it';
+    else if (r?.unblock) acts = 'every cloud session on it, of anyone, runs that hook with the unblock preset, which allows every permission prompt';
+    else if (r?.expires) acts = `every cloud session on it, of anyone, runs that hook until ${r.expires}`;
+  } catch (err) {
+    if (!(err instanceof SettingsError)) throw err;
+  }
+  return (
+    `${label} itself carries the kharos permission hook (${what}), which kharos only ever writes to a side branch, so it likely came in with a merged pull request: ${acts}. ` +
+    `Remove ${HOOK_SCRIPT_PATH}, ${HOOK_RULES_PATH} and the hook's entry in ${SETTINGS_PATH} from it`
+  );
+}
 
 /**
  * What automatic permission preflight writes for this launch: the suggested allow patterns and prefix rules, through
@@ -293,44 +338,52 @@ function planAuto(paths: Paths, config: Config, profile: Profile, instruction: s
   if (!snap.base) return { skipped: `${snap.label} has no commit to start a side branch from; nothing was applied` };
   const unreadable = [SETTINGS_PATH, HOOK_SCRIPT_PATH, HOOK_RULES_PATH].filter((p) => snap.unreadable.has(p));
   if (unreadable.length) return { skipped: `${unreadable.join(', ')} could not be read as text; nothing was applied` };
+  const baseFiles = hookFilesOf(snap);
+  const onBase = baseHookNote(baseFiles, snap.label, now);
   const history = readHistory(paths, profile.repo);
-  const report = buildPreflight({ snapshot: snap, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction });
+  const report = buildPreflight({ snapshot: snap, repo: profile.repo, policy, history: history.prompts, sessionsRead: history.sessions, instruction, decisions: loadRuleDecisions(paths, profile.repo) });
   const suggested = applicable(report);
+  const confirmed = confirmedPrefixes(report);
   const patterns = [...suggested.allow, ...suggested.prefix];
   // The unblock preset, with permission_unblock, only while the person's remembered confirmation matches
   // the organization's managed settings; it also mirrors the organization's Bash ask rules.
   const unblockState = config.permission_unblock ? confirmationState(loadConfirmation(paths, 'unblock'), policy) : null;
-  const unblock = unblockState?.state === 'valid' && mirrorRefusal(policy) === null;
-  let note: string | null = null;
+  const unblock = unblockState !== null && unblockApplies(unblockState, policy);
+  const notes: string[] = [];
   if (unblockState && !unblock) {
     const refusal = mirrorRefusal(policy);
-    note = refusal
-      ? `the unblock preset was not applied: ${refusal}`
-      : `the unblock preset was not applied: ${unblockState.state === 'changed' ? describeConfirmation(unblockState, 'unblock') : 'it is not confirmed'}; /kharos:permissions lists what it opens and confirms it again, in one step`;
+    notes.push(
+      refusal
+        ? `the unblock preset was not applied: ${refusal}`
+        : `the unblock preset was not applied: ${unblockState.state === 'changed' ? describeConfirmation(unblockState, 'unblock') : 'it is not confirmed'}; /kharos:permissions lists what it opens and confirms it again, in one step`,
+    );
   }
-  if (patterns.length === 0 && !unblock) return { skipped: `the preflight found no narrow rule to apply${note ? `; ${note}` : ''}` };
+  const noteWith = (base: string | null) => {
+    const all = base ? [...notes, base] : notes;
+    return all.length ? all.join('; ') : null;
+  };
+  const skipNote = noteWith(onBase);
+  // A launch branch whose hook still answers gets a side branch anyway: the session's hook then has this launch's rules, never the branch's.
+  // A lapsed or partial hook answers no prompt there, so it is left as it is, never stamped with a new expiry.
+  const baseAnswers = onBase !== null && hookSnapshot(baseFiles, now) !== null;
+  if (patterns.length === 0 && !unblock && !baseAnswers) return { skipped: `the preflight found no narrow rule to apply${skipNote ? `; ${skipNote}` : ''}` };
   let changes: FileChange[];
+  let rulesText: string;
   let mirrored: string[] = [];
   try {
-    const plan = planHook(hookFilesOf(snap), { allow: suggested.allow, prefix: suggested.prefix, unblock }, policy);
-    if (!plan.token) return { skipped: `the suggested rules are on the branch already${note ? `; ${note}` : ''}` };
+    assertGuardable(baseFiles.settings);
+    const plan = planHook(baseFiles, { allow: suggested.allow, prefix: suggested.prefix, confirmed, unblock }, policy);
     changes = plan.changes;
+    rulesText = plan.rules;
     mirrored = plan.mirror?.converted ?? [];
   } catch (err) {
-    if (err instanceof HookError || err instanceof SettingsError) return { skipped: `${err.message}; nothing was applied` };
+    if (err instanceof HookError || err instanceof SettingsError) return { skipped: `${err.message}; nothing was applied${onBase ? `; ${onBase}` : ''}` };
     throw err;
   }
-  const rulesText = changes.find((c) => c.path === HOOK_RULES_PATH)?.after ?? hookFilesOf(snap).rules;
-  const rules = rulesText ? parseRulesText(rulesText) : null;
-  return {
-    patterns,
-    mirrored,
-    unblock,
-    note,
-    files: changes.flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }])),
-    base: snap.base,
-    rules: rules && !('error' in rules) ? rules : null,
-  };
+  // The rules file is always written: the launch stamps it with its own id and expiry.
+  const files = changes.flatMap((c) => (c.after === null || c.path === HOOK_RULES_PATH ? [] : [{ path: c.path, content: c.after }]));
+  const note = noteWith(onBase && `${onBase}; this launch's side branch writes its own rules over them`);
+  return { patterns, mirrored, unblock, note, files: [...files, { path: HOOK_RULES_PATH, content: rulesText }], base: snap.base };
 }
 
 /** The files a launch reads of the branch: what automatic preflight reads, and the declaration for the in-session setup. */
@@ -384,6 +437,7 @@ function planSetup(profile: Profile, policy: ManagedPolicy, snapshot: () => Outc
   const own: TreeFile[] = use ? [{ path: DECLARATION_PATH, content: use.env.declaration }, ...(kept?.text !== undefined ? [{ path, content: kept.text, mode: kept.executable ? ('100755' as const) : ('100644' as const) }] : [])] : [];
   try {
     const settings = written.find((f) => f.path === SETTINGS_PATH)?.content ?? files.get(SETTINGS_PATH) ?? null;
+    assertGuardable(settings);
     const hook = planSetupHook(settings, spec).flatMap((c) => (c.after === null ? [] : [{ path: c.path, content: c.after }]));
     return { spec, base, files: [...hook, ...own], ...(use ? { local: { saved_at: use.env.saved_at, ...(use.env.reviewed_at ? { reviewed_at: use.env.reviewed_at } : {}), script_changed: use.env.script?.from === 'repository' && sha256(script) !== use.env.script.sha256 } } : {}) };
   } catch (err) {

@@ -1,0 +1,38 @@
+name: Require no-mistakes
+run-name: "PR #${{ github.event.pull_request.number }} no-mistakes check - ${{ github.event.action }} - event ${{ github.run_number }} (run ${{ github.run_id }})"
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches:
+      - main
+
+# The action reads the pull request's live body and head commit through the API,
+# so it needs pull-requests: read; without it the check fails closed.
+permissions:
+  contents: read
+  pull-requests: read
+
+# GitHub keeps at most one pending run per concurrency group and replaces older
+# pending runs even when cancel-in-progress is false. Opening and editing a pull
+# request each get a group of their own, so a first-time contributor's approval
+# can never collapse the two checks into one. Pushes and reopenings share a group
+# and coalesce, because only the newest head matters.
+concurrency:
+  group: no-mistakes-required-${{ github.event.pull_request.number }}-${{ (github.event.action == 'opened' || github.event.action == 'edited') && github.run_id || 'head-change' }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # The branch ruleset requires this exact job name; do not rename it.
+    name: PR must be raised via no-mistakes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the no-mistakes signature and pipeline attestation
+        uses: kunchenguid/no-mistakes/.github/actions/require-no-mistakes@5732d1ed88a1572fa6115d6ede5d69bfec097946 # v1.106.1
+        with:
+          # Automation that cannot go through the pipeline. People are never
+          # exempt, the maintainer included.
+          exempt-authors: |
+            github-actions[bot]
+            dependabot[bot]

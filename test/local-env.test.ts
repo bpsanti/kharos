@@ -22,7 +22,7 @@ import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { SETUP_CONFIG_PATH, SETUP_HOOK_PATH, shippedSetupHook } from '../src/setup-hook.ts';
 import { main } from '../src/cli.ts';
 import { parseScheduleView, runSetup, type SetupInput } from '../src/setup.ts';
-import { assertFitsTerminal, captured, HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { assertListFits, captured, HEADS_OK, listOf, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
 const ME = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -104,19 +104,19 @@ test('local environment: with no declaration on the branch, a launch carries the
   // One commit: the hook, its configuration and the settings entry, then the saved declaration and the drafted script, nothing else.
   const written = forge.created[0]!;
   assert.equal(written.name, 'kharos/k-0001');
-  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH, 'tools/cloud/bootstrap.sh']);
+  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH, 'tools/cloud/bootstrap.sh']);
   assert.equal(written.files[DECLARATION_PATH], DECLARATION, 'the declaration as it was shown and saved');
   assert.equal(written.files['tools/cloud/bootstrap.sh'], SCRIPT);
   assert.equal(written.modes['tools/cloud/bootstrap.sh'], '100755', 'an executable script stays executable');
   assert.equal(written.files[SETUP_HOOK_PATH], shippedSetupHook());
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   assert.deepEqual(JSON.parse(written.files['.claude/settings.json']!).permissions, { deny: ['Bash(rm:*)'] }, 'the rest of the settings stays');
-  assert.match(written.message, /^chore: add the kharos in-session setup hook with the environment declaration kharos keeps for this repository for cloud session k-0001\n/);
+  assert.match(written.message, /^chore: add the kharos in-session setup hook with the environment declaration kharos keeps for this repository and the kharos guard for cloud session k-0001\n/);
   // The launch branch never changes: the session is told to keep that commit out of its pull request.
-  assert.match(bodyOf(sb, 'k-0001').job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook with the environment declaration kharos keeps for this repository for this session`));
+  assert.match(bodyOf(sb, 'k-0001').job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook with the environment declaration kharos keeps for this repository and the kharos guard for this session`));
   assert.match(setupLine(s) ?? '', /^environment setup: the environment of example\/demo saved on this machine goes on the side branch kharos\/k-0001 \(from main\), with a hook that runs tools\/cloud\/bootstrap\.sh as the session starts, unless the environment ran that same script\. main is not changed; \/kharos:close deletes the branch\.$/);
-  assert.match(list(sb.paths, { all: false, now: T0 }), /^k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
-  assert.match(show(sb.paths, 'k-0001'), /with the environment saved on this machine \(local environment\)/);
+  assert.match(list(sb.paths, { all: false, now: T0 }, WIDE), /^  k-0001 .*Fix the failing test in src\/parse\.test\.ts\.  \(local environment\)$/m);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /with the environment saved on this machine \(local environment\)/);
   assert.equal(loadConfig(sb.paths).config.profiles.demo?.session_setup, true, 'the launch does not change the profile');
 });
 
@@ -183,7 +183,7 @@ test('local environment: a repository script is read from the branch at the laun
   const s = launch(sb, same);
   assert.equal(s.session_setup?.status, 'applied');
   assert.deepEqual(same.reads, ['main', C], 'the script is read at the commit the side branch is made from');
-  assert.deepEqual(Object.keys(same.created[0]!.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH], "the repository's own script is not written again");
+  assert.deepEqual(Object.keys(same.created[0]!.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json', DECLARATION_PATH], "the repository's own script is not written again");
   assert.doesNotMatch(setupLine(s) ?? '', /Note:/);
 
   const changed = `${SCRIPT}npm run build\n`;
@@ -217,8 +217,8 @@ test('local environment: a declaration on the launch branch wins, the saved one 
   const forge = fakeForge(branch);
   const s = launch(sb, forge, { session_setup: true });
   assert.deepEqual(s.session_setup, { status: 'applied', branch: 'kharos/k-0001', base: 'main', commit: N, script: 'tools/setup.sh', deleted_at: null });
-  assert.deepEqual(Object.keys(forge.created[0]!.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }), /local environment/);
+  assert.deepEqual(Object.keys(forge.created[0]!.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }, WIDE), /local environment/);
 
   // No answer in the profile: the saved environment turns nothing on by itself, so nothing is read or written for it.
   const sb2 = sandbox();
@@ -324,7 +324,7 @@ test('doctor: the repository script a saved environment names changed since it w
   const changed = checks.find((c) => c.name === 'demo: local environment');
   assert.equal(changed?.level, 'warn');
   assert.match(changed?.detail ?? '', /^the repository's tools\/cloud\/bootstrap\.sh changed on main since you saved the environment on 2026-11-25, and each session runs it as it is now$/);
-  assert.deepEqual(changed?.fix, ['Review it: kharos env review example/demo --revision main shows it whole and asks to keep it (/kharos:doctor offers it).']);
+  assert.deepEqual(changed?.fix, ['Review it: kharos env review example/demo --revision main asks whether to keep it, and shows it whole on request (/kharos:doctor offers it).']);
 
   // A file that cannot be used is a warning, with the fix.
   fs.writeFileSync(localFile(sb.paths, 'example/demo'), '{ broken');
@@ -428,11 +428,16 @@ test('env share: the saved environment becomes a pull request from a new branch 
   const { gh, calls } = github({ 'package.json': '{}\n' });
   const shown = shareLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, shareDeps(gh));
   assert.equal(shown.ok, true, shown.text);
-  assert.ok(shown.text.includes(DECLARATION.trim()) && shown.text.includes(SCRIPT.trim()), 'both files whole');
-  assert.match(shown.text, /Open a pull request on example\/demo with these 2 files\? Yes \(recommended\) makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main/);
-  assert.match(shown.text, /Yes also turns the in-session setup on for your profiles of the repository/);
-  assert.ok((shown.pages ?? []).length > 0, 'the files are paged before the question');
-  assert.match(shown.text, /"Yes, open the pull request" \(recommended\); preview:/);
+  // One question on one screen; the script kharos drafted is new code, so the files are written whole before it.
+  const q = assertListFits(shown.text);
+  assert.equal(q.header, 'Pull request');
+  assert.equal(q.question, 'Open a pull request on example/demo with these 2 files, .kharos/environment.json and tools/cloud/bootstrap.sh? tools/cloud/bootstrap.sh is new code kharos drafted, shown whole above.');
+  assert.deepEqual(q.options.map((o) => [o.label, o.recommended]), [['Open it', true], ["Don't open it", false], ['See the files first', false]]);
+  assert.match(q.options[0]?.description ?? '', /^Makes the new branch kharos\/environment-[0-9a-f]{8}, one commit on top of main with \.kharos\/environment\.json and tools\/cloud\/bootstrap\.sh only, and asks to merge it into main;/);
+  assert.match(q.options[0]?.description ?? '', / It also turns the in-session setup on for your profiles of the repository/);
+  assert.equal(q.options[1]?.description, 'Nothing changes: no pull request, and the environment stays on this machine.');
+  assert.ok(q.details?.includes(DECLARATION.trim()) && q.details.includes(SCRIPT.trim()), 'both files whole in the details');
+  assert.match(q.detailsLine ?? '', /in the message before the AskUserQuestion call too, since tools\/cloud\/bootstrap\.sh is new code kharos drafted/);
   assert.match(shown.text, /next: ask-env-share$/);
   assert.deepEqual(writes(calls), [], 'nothing is written before the yes');
 
@@ -478,7 +483,9 @@ test('env share: a branch that declares its own, a repository script that is not
   assert.throws(() => shareLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, shareDeps(github({}).gh)), /names the repository's tools\/cloud\/bootstrap\.sh, which is not on main: nothing was shared/);
   // The repository's own script: only the declaration is shared.
   const repoScript = shareLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, shareDeps(github({ 'tools/cloud/bootstrap.sh': SCRIPT }).gh));
-  assert.match(repoScript.text, /Open a pull request on example\/demo with this file\?/);
+  const rq = assertListFits(repoScript.text);
+  assert.equal(rq.question, 'Open a pull request on example/demo with this file, .kharos/environment.json?');
+  assert.equal(rq.detailsLine, 'The details, which "See the files first" shows: write them, as printed, only when it is picked.');
   assert.match(repoScript.text, /tools\/cloud\/bootstrap\.sh is the repository's own script, on main already/);
 
   const sb2 = sandbox();
@@ -505,10 +512,10 @@ test('env share: a branch left from an earlier pull request is never overwritten
   const sb = sandbox();
   saved(sb, 'kharos');
   const first = shareLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, shareDeps(github({}).gh));
-  const name = /makes the new branch (kharos\/environment-[0-9a-f]{8}),/.exec(first.text)?.[1] as string;
+  const name = /Makes the new branch (kharos\/environment-[0-9a-f]{8}),/.exec(first.text)?.[1] as string;
   const taken = github({}, (args) => (args.some((a) => a.endsWith(`/git/ref/heads/${name}`)) ? { stdout: `${N}\n` } : null));
   const shown = shareLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, shareDeps(taken.gh));
-  assert.match(shown.text, new RegExp(`makes the new branch ${name}-2,`));
+  assert.match(shown.text, new RegExp(`Makes the new branch ${name}-2,`));
   const opened = shareLocal(sb.paths, { repo: 'example/demo', expect: tokenOf(shown.text, 'kharos env share'), now: T0, account: ME }, shareDeps(taken.gh));
   assert.match(opened.text, new RegExp(`the branch ${name}-2 into main`));
   const refs = writes(taken.calls).filter((c) => c.args.some((a) => a.endsWith('/git/refs')));
@@ -516,17 +523,23 @@ test('env share: a branch left from an earlier pull request is never overwritten
   assert.ok(!writes(taken.calls).some((c) => c.args.some((a) => a.endsWith(name))), 'the old branch is not written');
 });
 
-test('env review: a changed repository script is shown whole, and only its token records the new version, so launches stop warning', () => {
+test('env review: a changed repository script is asked about on one screen, shown whole on request, and only its token records the new version, so launches stop warning', () => {
   const sb = sandbox();
   saved(sb, 'repository');
   const changed = `${SCRIPT}npm run build\n`;
   const read = (now: string) => ({ read: () => ({ status: 'found' as const, text: now }), defaultBranch: () => 'main' });
   assert.match(reviewLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, read(SCRIPT)).text, /is the version you saved: nothing to review/);
   const shown = reviewLocal(sb.paths, { repo: 'example/demo', now: T0, account: ME }, read(changed));
-  assert.ok(shown.text.includes(changed.trim()), 'the script whole');
   assert.match(shown.text, /tools\/cloud\/bootstrap\.sh of example\/demo@main changed since you saved the environment on 2026-11-25/);
-  assert.match(shown.text, /Last question \(header "Script"\), its own text: "Keep running tools\/cloud\/bootstrap\.sh as it is now in each session of example\/demo\?"/);
-  assert.match(shown.text, /"Yes, keep it" \(recommended\); preview:/);
+  const q = assertListFits(shown.text);
+  assert.equal(q.header, 'Script');
+  assert.equal(q.question, "tools/cloud/bootstrap.sh, the repository's own setup script, changed on main. Keep running it as it is now (4 lines) in each session of example/demo?");
+  assert.deepEqual(q.options.map((o) => [o.label, o.recommended]), [['Keep it', true], ["Don't keep it", false], ['See the script first', false]]);
+  assert.match(q.options[0]?.description ?? '', /^Records this version \(SHA-256 [0-9a-f]{12}\), and launches and \/kharos:doctor stop warning about it;/);
+  assert.equal(q.options[1]?.description, "Nothing changes, and the warning stays; kharos env delete example/demo stops carrying it.");
+  assert.ok(q.details?.includes(changed.trim()), 'the script whole, on request');
+  assert.equal(q.detailsLine, 'The details, which "See the script first" shows: write them, as printed, only when it is picked.');
+  assert.equal(shown.text.split(changed.trim()).length, 2, 'the script is only in the details');
   assert.match(shown.text, /next: ask-env-review$/);
   const token = tokenOf(shown.text, 'kharos env review example/demo --revision main');
   // A token of another version records nothing.
@@ -594,13 +607,12 @@ test('setup: the question that saves the environment fits a terminal of 100 colu
       const forge: Forge = { ...fakeForge(repoFiles) };
       const shown = showDraft(sb.paths, { repo, revision, notes: ['whether Postgres is needed'], account: ME }, { forge, refusal: () => refusal });
       assert.equal(shown.ok, true, shown.text);
-      // Every question of the call, the save question and any of pages, fits 100 by 30 (preview.ts's budget).
-      assertFitsTerminal(shown.text);
-      // The summary says the network, the hosts and the variables it cuts, and how many more there are.
-      assert.match(shown.text, /^ {4}network: Limited; hosts: .*$/m);
-      assert.match(shown.text, /^ {4}network: Limited; hosts: cdn\.playwright\.dev, and 3 more$/m);
-      assert.match(shown.text, /^ {4}variables: PAYMENTS_SERVICE_VARIABLE_0 \(optional\), PAYMENTS_SERVICE_VARIABLE_1(?:, [^,]+)*, and \d+ more$/m);
-      assert.match(shown.text, new RegExp(`^ {4}script: ${scriptPath.replaceAll('/', '\\/').replaceAll('.', '\\.')} \\(${own ? "the repository's" : 'drafted by kharos(?:, on the pages before)?'}, 3 lines\\)$`, 'm'));
+      // The question fits 100 by 30 (question.ts's budget), and the summary says the network, the hosts and the
+      // variables it cuts, and how many more there are.
+      const q = assertListFits(shown.text);
+      assert.match(q.question, / It declares network Limited, hosts cdn\.playwright\.dev, registry\.example-mirror\.com, and 2 more; variables PAYMENTS_SERVICE_VARIABLE_0 \(optional\), PAYMENTS_SERVICE_VARIABLE_1(?:, [^,;]+)*, and \d+ more; /);
+      assert.ok(q.question.includes(`the setup script ${scriptPath} (${own ? "the repository's own" : 'drafted by kharos'}, 3 lines).`), q.question);
+      assert.equal(q.question.includes('is new code kharos drafted, shown whole above.'), !own);
     }
   }
 });
@@ -630,13 +642,14 @@ test('env draft: a script the reading changed never takes the path of the reposi
   const deps = { forge: fakeForge(repoFiles), refusal: () => null };
   const shown = showDraft(sb.paths, { repo: 'example/demo', revision: 'main', notes: [], account: ME }, deps);
   assert.equal(shown.ok, true, shown.text);
-  assert.ok(Array.isArray(shown.pages), 'the drafted script is paged whole before the yes');
-  assert.match(shown.text, /--- \.kharos\/setup\.sh, drafted by kharos \(the reading changed the repository's tools\/setup\.sh, which stays as it is; this version goes to \.kharos\/setup\.sh, which the declaration names\) ---/);
-  assert.match(shown.text, /Each of its sessions will run \.kharos\/setup\.sh as it starts\./);
-  // env-check speaks of the pair as it will be saved, on the text and on the pages alike.
-  for (const text of [shown.text, ...(shown.pages ?? [])]) assert.doesNotMatch(text, /setup script: \S+ tools\/setup\.sh/);
+  const q = assertListFits(shown.text);
+  assert.match(q.question, /Each of its sessions will run \.kharos\/setup\.sh as it starts\. \.kharos\/setup\.sh is new code kharos drafted, shown whole above\.$/);
+  assert.match(q.detailsLine ?? '', /in the message before the AskUserQuestion call too, since \.kharos\/setup\.sh is new code kharos drafted/);
+  assert.ok(q.details?.includes(`.kharos/setup.sh:\n\`\`\`\n${SCRIPT.trim()}\n\`\`\``), 'the drafted script is shown whole before the yes, under the path it goes to');
+  // env-check speaks of the pair as it will be saved.
+  assert.doesNotMatch(shown.text, /setup script: \S+ tools\/setup\.sh/);
   assert.match(shown.text, /^setup script: ok \.kharos\/setup\.sh$/m);
-  const token = /Yes runs: kharos env-draft save .* --expect ([0-9a-f]{12})/.exec(shown.text)?.[1];
+  const token = /--expect ([0-9a-f]{12})$/.exec(listOf(shown.text).options[0]?.runs ?? '')?.[1];
   assert.ok(token);
 
   saveDraft(sb.paths, { repo: 'example/demo', revision: 'main', expect: token, now: T0 }, deps);
@@ -748,7 +761,7 @@ test('local environment: the yes that saves it records the in-session setup in t
   }
   const refused = { forge: fakeForge({}), refusal: () => 'your GitHub login cannot push to example/demo, so kharos cannot make the side branch of a launch' };
   const shown = showDraft(ro.paths, { repo: 'example/demo', revision: 'main', notes: [], account: ME }, refused);
-  assert.match(shown.text, /^ {4}Yes saves it on this machine, outside the repository\.$/m, 'the yes does not claim it turns the in-session setup on');
+  assert.equal(listOf(shown.text).options[0]?.description, 'Keeps it in ~/kharos/environments/example/demo.json, outside the repository: setup, /kharos:doctor and kharos env-guide then read it. Nothing is pushed, and nothing runs now.', 'the yes does not claim it turns the in-session setup on');
   saveDraft(ro.paths, { repo: 'example/demo', revision: 'main', expect: tokenOf(shown.text, 'kharos env-draft save'), now: T0, account: ME }, refused);
   assert.equal(loadConfig(ro.paths).config.profiles.demo?.session_setup, undefined);
   // With no account known, the yes changes no profile and marks none; setup, which knows the account, records it.
@@ -758,7 +771,7 @@ test('local environment: the yes that saves it records the in-session setup in t
   const anonDraft = draftAndSave(anon, null);
   assert.match(anonDraft.shown, /outside the repository: setup turns the in-session setup on for the profile it writes next \(once per profile; a later "off" stands\)/);
   assert.doesNotMatch(anonDraft.shown, /turns the in-session setup on in (the|its) profiles/, 'the question promises nothing the yes does not do');
-  assert.match(anonDraft.shown, /^ {4}Yes saves it on this machine, outside the repository\.$/m);
+  assert.match(listOf(anonDraft.shown).options[0]?.description ?? '', /: setup turns the in-session setup on for the profile it writes next \(once per profile; a later "off" stands\)/);
   assert.match(anonDraft.said, /^Setup turns the in-session setup on for the profile it writes next/m);
   assert.equal(fs.readFileSync(anon.paths.config, 'utf8'), before);
   const anonSaved = loadLocal(anon.paths, 'example/demo');
@@ -815,10 +828,12 @@ test('local environment: save, share, the merged declaration wins and the saved 
   assert.ok(s.session_setup?.status === 'applied' && !s.session_setup.local, 'not the saved environment any more');
   assert.equal(s.revision, `kharos/${s.id}`);
   const written = after.created[0]!;
-  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
+  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json'], 'the branch has the declaration and the script');
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/bootstrap.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/[^ ]+ \(from main\) runs tools\/cloud\/bootstrap\.sh as the session starts/);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 }).split('\n').find((l) => l.startsWith(s.id)) ?? '', /local environment/);
+  const row = list(sb.paths, { all: false, now: T0 }, WIDE).split('\n').find((l) => new RegExp(`^(?: {2}|▎ )${s.id} `).test(l));
+  assert.ok(row, 'the session has its row in the list');
+  assert.doesNotMatch(row, /local environment/);
 });
 
 function launchOptions(sb: Sandbox, forge: Forge): Parameters<typeof prepare>[1] {

@@ -3,7 +3,7 @@
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { readAuthStatus } from './account.ts';
+import { accountPlan, readAuthStatus } from './account.ts';
 import { action } from './actions.ts';
 import { appendLine, StateError } from './fsutil.ts';
 import * as cmd from './commands.ts';
@@ -29,10 +29,11 @@ import { LaunchError, preflightLine, prepare, readInstruction, setupLine } from 
 import { ghForge, pullRequestRestReader, realGh } from './forge.ts';
 import { configDirOf, resolvePaths, sharedPaths, type Paths } from './paths.ts';
 import { accountPolicy, readAccountPolicy } from './org-confirmations.ts';
-import { formatSetup, parseScheduleView, runSetup, SetupError } from './setup.ts';
+import { formatSetup, parseScheduleView, runSetup, SetupError, setupView } from './setup.ts';
 import { formatHookDecisions } from './approvals.ts';
 import { applyUnblockAll, showUnblockAll, withNoOrgSettings } from './unblock-all.ts';
 import { preflight, readRemoteFile } from './permissions.ts';
+import { answerRule, formatRuleDecisions, revokeRule } from './rule-decisions.ts';
 import { initialCommit, readRemoteHeads, readRepoRole } from './repo.ts';
 import { addIntent } from './state.ts';
 import { readOutbox } from './events.ts';
@@ -43,7 +44,9 @@ import { detachFollower, followLoop, sendAndFollow, startFollowers } from './fol
 import { accountRows, launchLines, withUsage } from './usage.ts';
 import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate, otherAccounts, relabel, removeAccount, sameLogin, type Located } from './declared.ts';
 import { declareDetected, detectAccounts, formatDetection } from './detect.ts';
-import { elsewhereNote, healthAll, listAccounts, pinAccount, showAccounts } from './account-commands.ts';
+import { elsewhereNote, healthAll, listView, pinAccount, showAccounts } from './account-commands.ts';
+import { renderListView } from './list-view.ts';
+import { lookFor } from './render.ts';
 import { fireElsewhere, fireHint, readElsewhere } from './fire.ts';
 import type { Session } from './registry.ts';
 import { acknowledge, ROLE_ENV, wait, WAIT_DEFAULTS } from './wait.ts';
@@ -68,7 +71,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   resume: NO_FLAGS,
   rearm: NO_FLAGS,
   show: NO_FLAGS,
-  list: { booleans: ['all'], values: [] },
+  list: { booleans: ['all', 'json'], values: [] },
   log: { booleans: ['full'], values: ['session'] },
   send: NO_FLAGS,
   result: NO_FLAGS,
@@ -82,13 +85,14 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   doctor: { booleans: ['no-remote-tool', 'verbose'], values: ['profile', 'update'] },
   'release-check': NO_FLAGS,
   setup: {
-    booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings'],
+    booleans: ['from-schedule', 'confirmed', 'no-remote-tool', 'no-org-settings', 'json'],
     values: ['repo', 'profile', 'revision', 'environment', 'permissions', 'max-open', 'unblock-expect', 'adopt', 'session-setup', 'env-draft'],
   },
   'repo-init': NO_FLAGS,
   'permissions unblock-all': { booleans: ['no-org-settings'], values: ['expect'] },
   'permissions preflight': { booleans: ['stdin'], values: ['account', 'profile', 'revision', 'file'] },
   'permissions approvals': { booleans: ['all'], values: ['session', 'limit'] },
+  'permissions rules': { booleans: [], values: ['account', 'repo', 'expect'] },
   wait: { booleans: [], values: ['since', 'max', 'min-interval', 'max-interval'] },
   followers: NO_FLAGS,
   follow: { booleans: ['detach'], values: [] },
@@ -199,7 +203,7 @@ const USAGE = `usage: kharos <command>
           [--output firstmate --status-file <home>/state/<task>.status --firstmate-home <home> [--firstmate-mode shared|dedicated]]
   accounts | accounts detect [--declare <name>=<folder>...] | accounts add <name> <folder> | accounts remove <name> | accounts pin <name> [--profile p] | accounts unpin [--profile p]   (the Claude accounts declared on this machine, with their usage; a launch goes to the one a person names or pins, never to one kharos picks)
   fire <id>   (the create and the one run of a launch prepared for another account than the one in use, through that account's own claude)
-  resume <id> | rearm <id> | show <id> | list [--all] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
+  resume <id> | rearm <id> | show <id> | list [--all] [--json] | log <id> [lines] [--full] (stored events, from a shell) | log <id> [lines] --session id (a read, from Claude Code)
   send <id>   (text on stdin) | result <id> | close <id> [--ask-stop]
   doctor [--profile p] [--no-remote-tool] [--verbose] | doctor --update <version>   (updates the kharos plugin to that release, after the person said yes) | environments --session id [--repo url]
   env-guide (--repo url [--revision r] | [--profile p]) [--copy] [--open] | repo-init <owner/name>
@@ -209,10 +213,11 @@ const USAGE = `usage: kharos <command>
   env | env show <owner/name> | env share <owner/name> [--revision r] [--expect token] | env review <owner/name> [--revision r] [--expect token] | env delete <owner/name>
         (the cloud environments /kharos:setup saved on this machine: shared with the team as a pull request, a changed repository script kept, or one deleted)
   setup --repo owner/name [--profile name] [--revision r] [--from-schedule (what /schedule listed, on stdin)] [--environment <name|env_...|new>] [--confirmed]
-        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool]
+        [--permissions <as-is|unblock-all [--unblock-expect token [--no-org-settings]]>] [--session-setup <on|off>] [--env-draft off] [--adopt <profile,...|none>] [--max-open n] [--no-remote-tool] [--json]
   permissions unblock-all show [on|off] | permissions unblock-all <on|off> --expect <token> [--no-org-settings, with on]   (everything kharos can free for this account, in one step, or what it turned on taken back)
   permissions preflight [--account a] [--profile p] [--revision r] (--stdin | --file f)   (the prompts a launch is likely to hit; the instruction on stdin or in a file)
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
+  permissions rules [--account a] [--repo owner/name] | permissions rules <confirm|decline> <rule> --repo owner/name [--account a] --expect <token> | permissions rules revoke <rule> --repo owner/name [--account a]   (the wide rules you confirmed or declined; the preflight prints the commands)
   wait <id> [--since key] [--max s] [--min-interval s] [--max-interval s] | followers [id] | health
   follow <id> [--detach]   (the follower's loop without a model: one JSON line per change, until the session ends)
   action [name] [--session id] | dispatch | release-check | hook <pre-tool-use|post-tool-use|post-tool-use-failure|permission-denied|session-start|stop>   (used by the plugin itself)`;
@@ -303,7 +308,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       }
       case 'show': {
         const at = session();
-        say(at, cmd.show(at.paths, at.ref));
+        say(at, cmd.show(at.paths, at.ref, lookFor(process.stdout, env)));
         return 0;
       }
       case 'fire': {
@@ -329,10 +334,17 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         else throw new cmd.CommandError('accounts takes detect [--declare <name>=<folder>...], add <name> <folder>, remove <name>, pin <name> [--profile p] or unpin [--profile p]; alone, it shows them');
         return 0;
       }
-      case 'list':
-        out(await listAccounts(paths, env, { all: args.flags.all === true, now }));
+      case 'list': {
+        const opts = { all: args.flags.all === true, now };
+        // The same list as data, for a program that draws it: no notice, no color.
+        if (args.flags.json === true) {
+          out(JSON.stringify(await listView(paths, env, opts)));
+          return 0;
+        }
+        out(renderListView(await listView(paths, env, opts), lookFor(process.stdout, env)));
         notice();
         return 0;
+      }
       case 'log': {
         const lines = args.positional[1] ? Number(args.positional[1]) : 15;
         if (!Number.isInteger(lines) || lines <= 0 || lines > 200) throw new cmd.CommandError('lines must be between 1 and 200');
@@ -410,7 +422,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           { ...(flag(args, 'profile') !== undefined ? { profile: flag(args, 'profile') as string } : {}), noRemoteTool: args.flags['no-remote-tool'] === true, shared: sharedPaths(env), release, declared: loadDeclared(env), now, env },
           realDeps(env),
         );
-        out(formatChecks(checks, { verbose: args.flags.verbose === true }));
+        out(formatChecks(checks, { verbose: args.flags.verbose === true, look: lookFor(process.stdout, env) }));
         const changes = formatRelease(release);
         if (changes) out(`\n${changes}`);
         return checks.some((c) => c.level === 'fail') ? 1 : 0;
@@ -442,7 +454,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           },
           realDeps(env),
         );
-        out(formatSetup(r));
+        out(args.flags.json === true ? JSON.stringify(setupView(r)) : formatSetup(r, lookFor(process.stdout, env)));
         return r.next.kind === 'not-ready' ? 1 : 0;
       }
       case 'env-draft': {
@@ -455,7 +467,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         }
         if (sub === 'show') {
           if (flag(args, 'expect') !== undefined) throw new cmd.CommandError('env-draft show takes no --expect');
-          // The Could not determine lines of the reading, on stdin, for the pages of the previews: shown, never followed.
+          // The Could not determine lines of the reading, on stdin, for the files "See the files first" shows: shown, never followed.
           const notes = args.flags['from-reading'] === true ? stdin().split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() !== '') : undefined;
           const r = showDraft(paths, { repo, revision, account: readAuthStatus(env)?.account ?? null, ...(notes ? { notes } : {}) }, draftDeps(paths, env));
           out(r.text);
@@ -509,7 +521,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           const statement = args.flags['no-org-settings'] === true;
           if (statement && what !== 'on') throw new cmd.CommandError('--no-org-settings goes only with on: it is a statement made when unblock all is turned on');
           const policy = withNoOrgSettings(readAccountPolicy(paths, env), statement);
-          if (what === 'show' && (target === undefined || target === 'on' || target === 'off')) out(showUnblockAll(paths, env, target ?? 'on', policy));
+          if (what === 'show' && (target === undefined || target === 'on' || target === 'off')) {
+            // The plan settles the statement of no organization settings on a plan of one person; only turning it on asks it.
+            const on = target !== 'off';
+            out(showUnblockAll(paths, env, on ? 'on' : 'off', policy, on ? accountPlan(readAuthStatus(env)) : null));
+          }
           else if ((what === 'on' || what === 'off') && target === undefined) out(applyUnblockAll(paths, env, what, flag(args, 'expect'), now, policy));
           else throw new cmd.CommandError('permissions unblock-all takes show [on|off], or on or off with --expect <token> (on also with --no-org-settings, when show offered it)');
         } else if (sub === 'preflight') {
@@ -517,12 +533,23 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           const file = flag(args, 'file');
           const instruction = file !== undefined ? readInstruction(file, stdin) : args.flags.stdin === true ? stdin() : '';
           const target = launchTarget(paths, env, { account: flag(args, 'account'), profile: flag(args, 'profile') });
-          out(preflight(target.paths, { ...(target.profile !== undefined ? { profile: target.profile } : {}), ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), instruction }, target.env));
+          const elsewhere = target.accounts?.elsewhere ? target.accounts.account?.name : undefined;
+          out(preflight(target.paths, { ...(target.profile !== undefined ? { profile: target.profile } : {}), ...(flag(args, 'revision') !== undefined ? { revision: flag(args, 'revision') as string } : {}), ...(elsewhere !== undefined ? { account: elsewhere } : {}), instruction }, target.env));
         } else if (sub === 'approvals') {
           const of = flag(args, 'session');
           const at = of === undefined ? null : locate(paths, env, of);
           out(formatHookDecisions(at?.paths ?? paths, { all: args.flags.all === true, session: at?.ref ?? null, limit: intFlag(args, 'limit') ?? 50 }));
-        } else throw new cmd.CommandError('permissions takes unblock-all, preflight or approvals');
+        } else if (sub === 'rules') {
+          const [what, rule, extra] = [args.positional[1], args.positional[2], args.positional[3]];
+          const at = flag(args, 'account') === undefined ? paths : launchTarget(paths, env, { account: flag(args, 'account') }).paths;
+          const repo = flag(args, 'repo');
+          if (what === undefined) out(formatRuleDecisions(at, repo ?? null));
+          else if ((what === 'confirm' || what === 'decline' || what === 'revoke') && rule !== undefined && extra === undefined) {
+            if (repo === undefined) throw new cmd.CommandError(`permissions rules ${what} needs --repo owner/name, the repository the rule is for`);
+            if (what === 'revoke') out(revokeRule(at, repo, rule) ? `forgot your answer to ${rule} for ${repoSlug(repo)}: the next launch with automatic preflight asks again` : `no answer to ${rule} is recorded for ${repoSlug(repo)}`);
+            else out(answerRule(at, repo, rule, what === 'confirm' ? 'confirmed' : 'declined', flag(args, 'expect'), now, flag(args, 'account')));
+          } else throw new cmd.CommandError('permissions rules takes no argument (the list), confirm or decline <rule> with --repo and --expect, or revoke <rule> with --repo');
+        } else throw new cmd.CommandError('permissions takes unblock-all, preflight, approvals or rules');
         return 0;
       }
       case 'wait': {

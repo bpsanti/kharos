@@ -116,7 +116,7 @@ A session whose pull requests all ended is closed instead of asked ([below](#clo
 A session that stopped and waits on a person, for an answer to its question, a permission prompt, or a declaration it did not give, holds no slot, and nothing else would bring it back to mind.
 So its notice comes again every `watch.remind_min` (120 minutes) while it lasts, as a `needs_you` event with the same name, and its follower reports it again.
 A reminder changes nothing else: not the state, not since when, and not the slot.
-`/kharos:list` shows these sessions first, under `waiting on you`, each with its link.
+`/kharos:list` shows these sessions first, under `waiting on you`, each with its link and, for one that asked a question, the start of the question on a line of its own, as text from the session (`/kharos:result <id>` shows it whole).
 
 ### The slot
 

@@ -1,6 +1,6 @@
 {
   "name": "kharos",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Launch Claude Code cloud sessions from the terminal, follow them, message them mid-run, and get notified when one needs you, is stuck, or is done.",
   "keywords": [
     "claude",
@@ -45,7 +45,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node -e \"for (const f of ['kharos-permission.mjs', 'kharos-setup.mjs']) fs.copyFileSync('cloud/' + f, 'dist/cloud/' + f)\"",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node -e \"for (const f of ['kharos-permission.mjs', 'kharos-setup.mjs', 'kharos-guard.mjs']) fs.copyFileSync('cloud/' + f, 'dist/cloud/' + f)\"",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --disable-warning=ExperimentalWarning 'test/**/*.test.ts'",
     "validate": "claude plugin validate . --strict",

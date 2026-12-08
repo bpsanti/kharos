@@ -18,7 +18,7 @@ import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { acknowledge, followersToStart, headlessRead, PLUGIN_ROOT, stopKey, wait, type Reader, type WaitOptions } from '../src/wait.ts';
 import { NO_ANSWER_READS } from '../src/classify.ts';
 import { health } from '../src/follow.ts';
-import { captured, fixture, HEADS_OK, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox } from './helpers.ts';
+import { captured, fixture, HEADS_OK, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const SID = 'cse_01TESTSESSIONAAAAAAAAAAA';
 const TRIG = 'trig_01TESTROUTINEAAAAAAAAAAA';
@@ -344,18 +344,18 @@ test('followers: the open sessions no live follower reads, health and list count
   const sb = sandbox();
   const id = openOne(sb);
   // Within a minute of the fire, the follower may still be starting: no one is told to start another.
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + 30_000 }), /no follower reads/);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + 30_000 }, WIDE), /no follower reads/);
   assert.equal(health(sb.paths, T0 + 30_000).ok, true);
   assert.match(health(sb.paths, T0 + MIN).line, /^kharos: 1 open session\(s\) with no follower: k-0001 "Fix the typo\."\. The next turn end/);
-  assert.match(list(sb.paths, { all: false, now: T0 + MIN }), /no follower reads k-0001: the next turn end of a Claude Code session with kharos starts a follower process for each, or kharos follow <id> --detach does now\./);
+  assert.match(list(sb.paths, { all: false, now: T0 + MIN }, WIDE), /no follower reads k-0001: the next turn end of a Claude Code session with kharos starts a follower process for each, or kharos follow <id> --detach does now\./);
   const start = followersToStart(sb.paths, null, T0);
   assert.ok(start.split('\n').includes(`The kharos command is: ${KHAROS}. The session id is ${id}.`));
   assert.match(start, /subagent_type "kharos:follow", run_in_background true/);
 
   takeLease(sb.paths, id, T0, process.ppid);
   assert.deepEqual(health(sb.paths, T0 + MIN), { ok: true, line: 'kharos: 1 open session(s), each read by a follower' });
-  assert.match(list(sb.paths, { all: false, now: T0 + MIN }), /^followers: k-0001 \(pid \d+, heartbeat 60 s ago\)$/m);
-  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + MIN }), /no follower reads/);
+  assert.match(list(sb.paths, { all: false, now: T0 + MIN }, WIDE), /^  slots 1 of 10 in use · followers 1 of 1 live$/m);
+  assert.doesNotMatch(list(sb.paths, { all: false, now: T0 + MIN }, WIDE), /no follower reads/);
   assert.equal(followersToStart(sb.paths, null, T0 + MIN), 'a live follower already reads k-0001.');
   // A lease whose heartbeat is old follows nothing.
   assert.equal(health(sb.paths, T0 + 4 * MIN).ok, false);
@@ -482,12 +482,12 @@ test('followers: a heartbeat that stopped is flagged by list and the doctor, as 
   const sb = sandbox();
   const id = openOne(sb);
   takeLease(sb.paths, id, T0, process.pid, 'shell');
-  assert.match(list(sb.paths, { all: false, now: T0 + 20_000 }), new RegExp(`^followers: k-0001 \\(process ${process.pid}, heartbeat 20 s ago\\)$`, 'm'));
+  assert.match(list(sb.paths, { all: false, now: T0 + 20_000 }, WIDE), /^  slots 1 of 10 in use · followers 1 of 1 live$/m);
   assert.deepEqual(followerProblems(sb.paths, T0 + 20_000), []);
 
   // Its process still runs, but it has not beaten for 5 min: stuck.
-  const stuck = list(sb.paths, { all: false, now: T0 + 5 * MIN });
-  assert.match(stuck, new RegExp(`^follower heartbeat stale: the follower of k-0001 \\(process ${process.pid}\\) has not beaten for 5 min while its process still runs: it looks stuck\\. Stop it \\(kill ${process.pid}\\)`, 'm'));
+  const stuck = list(sb.paths, { all: false, now: T0 + 5 * MIN }, WIDE);
+  assert.match(stuck, new RegExp(`^  follower heartbeat stale: the follower of k-0001 \\(process ${process.pid}\\) has not beaten for 5 min while its process still runs: it looks stuck\\. Stop it \\(kill ${process.pid}\\)`, 'm'));
   assert.match(stuck, /no follower reads k-0001/);
   const checks = runDoctor(sb.paths, { now: T0 + 5 * MIN, env: sb.env }, doctorDeps);
   const c = checks.find((x) => x.name === 'follower k-0001');
@@ -498,12 +498,12 @@ test('followers: a heartbeat that stopped is flagged by list and the doctor, as 
   const dead = spawnSync('true').pid as number;
   takeLease(sb.paths, id, T0 + 6 * MIN, dead, 'shell');
   assert.equal(followerProblems(sb.paths, T0 + 6 * MIN)[0]?.state, 'gone');
-  assert.match(list(sb.paths, { all: false, now: T0 + 6 * MIN }), new RegExp(`^follower heartbeat stopped: the follower of k-0001 \\(process ${dead}\\) stopped 0 min ago without handing over`, 'm'));
+  assert.match(list(sb.paths, { all: false, now: T0 + 6 * MIN }, WIDE), new RegExp(`^  follower heartbeat stopped: the follower of k-0001 \\(process ${dead}\\) stopped 0 min ago without handing over`, 'm'));
 
   // A handover is a follower starting again, not a problem.
   releaseLease(sb.paths, id, dead, T0 + 6 * MIN);
   assert.deepEqual(followerProblems(sb.paths, T0 + 6 * MIN), []);
-  assert.match(list(sb.paths, { all: false, now: T0 + 6 * MIN }), /^followers: k-0001 \(starting again\)$/m);
+  assert.match(list(sb.paths, { all: false, now: T0 + 6 * MIN }, WIDE), /^  slots 1 of 10 in use · followers 0 of 1 live, 1 starting$/m);
   // A session that is not open is never flagged.
   updateRegistry(sb.paths, (reg) => {
     reg.sessions[id]!.step = 'closed';
@@ -557,7 +557,9 @@ test('wait: a restarted follower sends the alerts no follower handed on, once, a
   assert.deepEqual(o.alerts?.map((a) => a.event), ['session.waiting_permission']);
   const report = o.report.split('\n');
   assert.match(report[0]!, /^k-0001 is .* now: https:\/\/claude\.ai\/code\/session_/);
-  assert.match(report[1]!, /^Raised earlier, while no follower handed it on \(1\): 20:21 UTC waiting permission: permission request for Bash \(a reason kharos cannot tell\)/);
+  // Wrapped at 98 columns, its second line under its text.
+  assert.equal(report[1], 'Raised earlier, while no follower handed it on (1): 20:21 UTC waiting permission: permission');
+  assert.match(report[2]!, /^ {52}request for Bash \(a reason kharos cannot tell\)/);
   assert.match(report.at(-1)!, /^To keep following k-0001, start the kharos:follow agent again/);
   assert.doesNotMatch(o.report, /kharos-probe|ask\.txt/);
 
@@ -748,10 +750,10 @@ test('wait: a session that gives no answer is asked only once, waits on the pers
   assert.match(o.report, /^k-0001 stopped and waits on you \(quiet unmarked: turn closed without a declaration: .*\)\. It holds no watch\.max_open slot meanwhile; \/kharos:send k-0001 "<message>" runs it again, \/kharos:close k-0001 ends it\./m);
   // It waits on the person: no slot, and the waiting group of the list names it first.
   assert.equal(activeCount(loadRegistry(sb.paths)), 0);
-  const listed = list(sb.paths, { all: false, now: c.now() }).split('\n');
-  assert.match(listed[0]!, /^waiting on you \(1\): stopped until you answer, send a message, or close them$/);
-  assert.match(listed[1]!, /^k-0001  turn closed /);
-  assert.match(show(sb.paths, id), /^kharos asked it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration; it ends only with KHAROS-DONE$/m);
+  const listed = list(sb.paths, { all: false, now: c.now() }, WIDE).split('\n');
+  assert.match(listed[0]!, /^▎ waiting on you \(1\): stopped until you answer, send a message, or close them$/);
+  assert.match(listed[1]!, /^▎ k-0001  turn closed /);
+  assert.match(show(sb.paths, id, WIDE), /^kharos asked it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration; it ends only with KHAROS-DONE$/m);
   // Later waits do not ask again and change nothing before remind_min.
   const later = await clocked(sb, c.now(), reader(sb, () => UNMARKED), { send, since: o.key }).run();
   assert.equal(later.changed, false);
@@ -787,7 +789,7 @@ test('wait: a question that does not go through is kept with its reason, and the
   const asked = journal(sb).find((e) => e.event === 'session.end_asked')!;
   assert.equal(asked.reason, 'its turn closed without a declaration, and kharos could not ask it whether it finished (not sent: the session is not reachable)');
   assert.match(journal(sb).find((e) => e.event === 'session.quiet_unmarked')!.reason, /kharos could not ask the session whether it finished at \d\d:\d\d UTC$/);
-  assert.match(show(sb.paths, id), /^kharos tried to ask it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration, and the message did not go through: not sent: the session is not reachable$/m);
+  assert.match(show(sb.paths, id, WIDE), /^kharos tried to ask it at \d\d:\d\d UTC whether it finished, after its turn closed without a declaration, and the message did not go through: not sent: the session is not reachable$/m);
 });
 
 test('wait: a session that goes on with its work after the question is running, and its next quiet turn is a new one to ask about', async () => {
@@ -928,9 +930,16 @@ test('pr close: an idle session whose pull request was merged is closed with a t
   assert.equal(ev[0]!.reason, `closed because the pull request it opened, ${PR}, was merged, and it sits idle: its turn closed with nothing declared`);
   // The stop is closed on the second read that shows it, where it would have been asked about.
   assert.ok(Date.parse(ev[0]!.at) - (T0 + 36_000) > 0 && Date.parse(ev[0]!.at) - (T0 + 36_000) <= 2 * 65_000);
-  assert.match(o.report, new RegExp(`^k-0001 was closed because the pull request it opened, ${PR.replace(/[./]/g, '\\$&')}, was merged, .*\\nkharos no longer follows it\\. Session: https://claude\\.ai/code/session_01TESTSESSIONAAAAAAAAAAA$`));
+  assert.equal(
+    o.report,
+    [
+      `k-0001 was closed because the pull request it opened, ${PR},`,
+      '  was merged, and it sits idle: its turn closed with nothing declared',
+      'kharos no longer follows it. Session: https://claude.ai/code/session_01TESTSESSIONAAAAAAAAAAA',
+    ].join('\n'),
+  );
   assert.doesNotMatch(o.report, /Raised earlier/);
-  assert.match(show(sb.paths, id), /^kharos closed it at \d\d:\d\d UTC: it sat idle once the pull requests it opened ended \(https:\/\/github\.com\/example\/demo\/pull\/7 merged\)$/m);
+  assert.match(show(sb.paths, id, WIDE), /^kharos closed it at \d\d:\d\d UTC: it sat idle once the pull requests it opened ended \(https:\/\/github\.com\/example\/demo\/pull\/7 merged\)$/m);
 });
 
 test('pr close: the slot an auto-close frees starts the dispatcher of a launch queued for it', async () => {

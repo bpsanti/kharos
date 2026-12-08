@@ -16,7 +16,7 @@ import { accountEnv, claudeOn, configDirNote, type Account, type Declared } from
 import { assess, parseSettings, readRules, SETTINGS_PATH, SettingsError } from './settings.ts';
 import { hooksBlocked, noCopyText, readManagedPolicy, staleMirror, type ManagedPolicy } from './managed-policy.ts';
 import { accountPolicy, loadConfirmation } from './org-confirmations.ts';
-import { BROAD_RISK, UNBLOCK_RISK, broadRules, hasHookEntry, hookState, HOOK_RULES_PATH, HOOK_SCRIPT_PATH } from './permission-hook.ts';
+import { BROAD_RISK, UNBLOCK_RISK, broadRules, hasHookEntry, hookState, HOOK_RULES_PATH, HOOK_SCRIPT_PATH, ignoredPrefixes, rulesActive } from './permission-hook.ts';
 import { readRemoteFile, readRemoteHookFiles, readRemoteSettings, type RemoteHookFiles, type RemoteSettings } from './permissions.ts';
 import { activeCount, loadRegistry } from './registry.ts';
 import { followerProblems, queueLines } from './commands.ts';
@@ -27,6 +27,7 @@ import { describeUnblockAll, readUnblockAll, UNBLOCK_ALL_SHOW, UNBLOCK_ALL_SKILL
 import { accessFix, loadRepos, readOwnerType, readRemoteHeads, readRepoRole, type OwnerType, type RemoteHeads, type RepoBook, type RepoRole } from './repo.ts';
 import { environmentsOf, findSetup, loadEnvironments, loadSetups, type EnvironmentBook, type EnvironmentSetup } from './state.ts';
 import { manualUpdate, npmUpdate, updateAvailable, type ReleaseView } from './release.ts';
+import { PLAIN, renderChecklist, wrap, type Look, type Style } from './render.ts';
 
 /** How a person takes back what unblock all turned on. */
 const UNBLOCK_ALL_TAKE_BACK = '`/kharos:permissions off` takes back what unblock all turned on';
@@ -275,7 +276,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
       else add('info', `profile ${name}`, `${detail}; not checked here`);
       continue;
     }
-    checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy);
+    checkProfile(name, p, deps, add, repos ?? {}, config.permission_hook, policy, opts.now);
     checkEnvironment(name, p, deps, add, hooksBlocked(policy) !== null, environmentsOf(envs, account), findSetup(setups ?? {}, account, repoSlug(p.repo), p.revision), paths, account);
   }
   checkAccountMode(opts.env, policy, add);
@@ -303,6 +304,7 @@ function checkProfile(
   repos: RepoBook,
   hookOn: boolean,
   policy: ManagedPolicy,
+  now: number,
 ): void {
   const slug = repoSlug(p.repo);
   const label = `${name}: repo`;
@@ -320,7 +322,7 @@ function checkProfile(
       `Set "revision" of profile ${name} to an existing branch.`,
     ]);
   } else add('ok', label, `${slug}@${p.revision}`);
-  if (!heads.readable || (!heads.empty && heads.hasRevision)) checkPermissions(name, p, deps, add, hookOn, policy);
+  if (!heads.readable || (!heads.empty && heads.hasRevision)) checkPermissions(name, p, deps, add, hookOn, policy, now);
 
   const access = repos[slug];
   if (access?.access === 'ok') {
@@ -490,7 +492,7 @@ function checkLocal(
   const now = script?.from === 'repository' ? read() : null;
   if (script && now?.status === 'found' && sha256(now.text) !== script.sha256) {
     add('warn', label, `the repository's ${script.path} changed on ${p.revision} since you ${saved.env.reviewed_at ? 'last kept it' : 'saved the environment'} on ${since}, and each session runs it as it is now`, [
-      `Review it: kharos env review ${slug} --revision ${p.revision} shows it whole and asks to keep it (/kharos:doctor offers it).`,
+      `Review it: kharos env review ${slug} --revision ${p.revision} asks whether to keep it, and shows it whole on request (/kharos:doctor offers it).`,
     ]);
     return;
   }
@@ -534,6 +536,7 @@ function checkPermissions(
   add: (l: Level, n: string, d: string, f?: string[]) => void,
   hookOn: boolean,
   policy: ManagedPolicy,
+  now: number,
 ): void {
   const label = `${name}: permissions`;
   const where = `${repoSlug(p.repo)}@${p.revision}`;
@@ -562,7 +565,7 @@ function checkPermissions(
   if (!findings.some((f) => f.level === 'warn')) add('ok', label, detail, fix);
   else if (quiet) add('info', label, `${detail} (${quiet})`, fix);
   else add('warn', label, detail, fix);
-  const mirrored = checkHook(name, p, settings, deps, add, hookOn, policy);
+  const mirrored = checkHook(name, p, settings, deps, add, hookOn, policy, now);
   checkManagedAsk(name, policy, mirrored, hookOn, add);
 }
 
@@ -614,12 +617,12 @@ function pendingMigration(paths: Paths, shared: Paths | null, account: string | 
 }
 
 /**
- * Why a permissions warning is not the person's to act on, or null when it is: they chose to leave the
- * rules as they are in /kharos:setup, or their GitHub login cannot change the repository's settings.
+ * Why a permissions warning is not the person's to act on, or null when it is: the profile leaves the
+ * rules as they are, as /kharos:setup recorded, or the person's GitHub login cannot change the repository's settings.
  * A login gh cannot read stays a warning, since the person may well be able to change the file.
  */
 export function permissionsQuiet(p: Profile, role: RepoRole): string | null {
-  if (p.permissions === 'as-is') return 'you chose to leave them as they are in /kharos:setup';
+  if (p.permissions === 'as-is') return 'the profile leaves them as they are, as /kharos:setup recorded';
   if (role === 'write' || role === 'read') return `a change to ${SETTINGS_PATH} of ${repoSlug(p.repo)}, which its maintainers decide`;
   return null;
 }
@@ -633,6 +636,7 @@ function checkHook(
   add: (l: Level, n: string, d: string, f?: string[]) => void,
   hookOn: boolean,
   policy: ManagedPolicy,
+  now: number,
 ): string[] {
   const label = `${name}: permission hook`;
   const where = `${repoSlug(p.repo)}@${p.revision}`;
@@ -655,20 +659,33 @@ function checkHook(
   }
   const st = hookState(found.files);
   const problems: string[] = [];
+  const parsed = st.rules && !('error' in st.rules) ? st.rules : null;
+  // Rules the script makes no decision with: past their launch's expiry, or with none.
+  const lapsed = parsed !== null && !rulesActive(parsed, now, st.script);
   if (st.script === 'missing') problems.push('the script is missing, so prompts still wait');
   else if (st.script === 'outdated') problems.push('the script is not the one this kharos ships');
   if (st.rules === null) problems.push(`there is no ${HOOK_RULES_PATH}, so the hook denies every prompt`);
   else if ('error' in st.rules) problems.push(`${HOOK_RULES_PATH}: ${st.rules.error}, so the hook denies every prompt`);
-  if (!hookOn) problems.push('permission_hook is off, yet the hook answers prompts in cloud sessions on this branch');
-  const rules = st.rules && !('error' in st.rules) ? st.rules : null;
-  const stale = rules ? staleMirror(policy, rules.mirror) : null;
+  if (!hookOn && !lapsed) problems.push('permission_hook is off, yet the hook answers prompts in cloud sessions on this branch');
+  const rules = parsed;
+  const stale = rules && !lapsed ? staleMirror(policy, rules.mirror) : null;
   if (stale) problems.push(stale);
-  if (rules?.unblock) problems.push(`the unblock preset is on: ${UNBLOCK_RISK}`);
+  if (rules?.unblock && !lapsed) problems.push(`the unblock preset is on: ${UNBLOCK_RISK}`);
+  const ignored = rules && !lapsed ? ignoredPrefixes(rules) : [];
+  if (ignored.length) {
+    const who = st.script === 'current' ? 'the hook ignores them' : "the script this kharos puts on each launch's side branch ignores them, but the older copy on this branch does not";
+    problems.push(`${ignored.length} prefix rule(s) allow a program with any arguments, which amounts to allowing any command, and ${who}: ${ignored.join(', ')}`);
+  }
+  // kharos writes the hook only to a side branch; on a branch a profile launches from, it came in by a merge or by hand.
+  if (rules?.launch && !lapsed) problems.push(`its rules were written for launch ${rules.launch}, on that launch's side branch, so they likely came in with a merged pull request; remove them`);
   const broad = rules ? broadRules(rules) : [];
+  const other = rules?.unblock ? 'any other prompt allowed by the unblock preset' : 'any other prompt denied with the allowed forms';
+  const until = rules?.expires && !lapsed ? ` until ${rules.expires}` : '';
+  const ended = !rules || !lapsed ? '' : rules.expires ? `; its rules expired at ${rules.expires}, so it answers no prompt any more` : '; its rules file has no expiry, so the script this kharos ships answers no prompt with it';
   const what = rules
-    ? `${rules.allow.length} allow pattern(s), ${rules.prefix?.length ? `${rules.prefix.length} prefix rule(s), ` : ''}${rules.mirror.length} mirrored organization ask rule(s), any other prompt denied with the allowed forms${broad.length ? `; ${broad.length} broad rule(s), which ${BROAD_RISK}: ${broad.join(', ')}` : ''}`
+    ? `${rules.allow.length} allow pattern(s), ${rules.prefix?.length ? `${rules.prefix.length} prefix rule(s), ` : ''}${rules.mirror.length} mirrored organization ask rule(s), ${other}${broad.length ? `; ${broad.length} broad rule(s), which ${BROAD_RISK}: ${broad.join(', ')}` : ''}${ended}`
     : 'no usable rules';
-  add(problems.length ? 'warn' : 'info', label, [`${where} has the kharos permission hook: ${what}`, ...problems].join('; '), [
+  add(problems.length ? 'warn' : 'info', label, [`${where} has the kharos permission hook${until}: ${what}`, ...problems].join('; '), [
     `The hook's files are ${SETTINGS_PATH}, ${HOOK_SCRIPT_PATH} and ${HOOK_RULES_PATH} on ${p.revision}: change or remove them there; automatic preflight puts its own copy on each launch's side branch.`,
   ]);
   return rules?.mirror ?? [];
@@ -689,27 +706,32 @@ export const ACCESS_UNCHECKED = 'not checked yet';
 /** The reason recorded when Claude Code itself, through /schedule, confirmed Claude's access to a repository. */
 export const CHECKED_BY_CLAUDE_CODE = 'checked by Claude Code';
 
-export function formatChecks(checks: Check[], opts: { verbose?: boolean } = {}): string {
-  const lines: string[] = [];
+const TONE: Record<Check['level'], Style> = { ok: 'ok', info: 'dim', warn: 'accent', fail: 'bad' };
+
+export function formatChecks(checks: Check[], opts: { verbose?: boolean; look?: Look } = {}): string {
   const shown = opts.verbose ? checks : checks.filter((c) => c.level !== 'info');
-  for (const c of shown) {
-    lines.push(`${c.level.padEnd(4)}  ${c.name}: ${c.detail}`);
-    if (c.fix && c.level !== 'ok') for (const f of c.fix) lines.push(`      ${f}`);
-  }
+  const look = opts.look ?? PLAIN;
+  // Each check's text wraps under its own start; a failed one, which blocks a launch, carries the bar.
+  const lines = renderChecklist(
+    shown.map((c) => ({ mark: '', state: c.level, tone: TONE[c.level], text: `${c.name}: ${c.detail}`, more: c.fix && c.level !== 'ok' ? c.fix : [], bar: c.level === 'fail' })),
+    look,
+  );
+  // The closing sentences wrap within the same width, since the output is shown as it is.
+  const say = (text: string) => lines.push(...wrap(text, look.width));
   const fails = checks.filter((c) => c.level === 'fail').length;
   const warns = checks.filter((c) => c.level === 'warn').length;
   if (fails) {
-    lines.push(`${fails} problem(s) to fix before launching.`);
+    say(`${fails} problem(s) to fix before launching.`);
     return lines.join('\n');
   }
   const unchecked = checks.filter((c) => c.name.endsWith(': claude access') && c.detail.startsWith(ACCESS_UNCHECKED)).map((c) => c.name.replace(/: claude access$/, ''));
   const ready = warns ? `Ready to launch, with ${warns} warning(s)` : 'Ready to launch';
-  lines.push(
+  say(
     unchecked.length
       ? `${ready}; Claude's GitHub access is not confirmed yet for ${unchecked.join(', ')}: the first launch checks it before any session starts, at no cost.`
       : `${ready}.`,
   );
   const hidden = checks.length - shown.length;
-  if (hidden) lines.push(`${hidden} more line(s) of information with --verbose.`);
+  if (hidden) say(`${hidden} more line(s) of information with --verbose.`);
   return lines.join('\n');
 }

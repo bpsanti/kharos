@@ -2,6 +2,59 @@
 
 ## Unreleased
 
+- Every question kharos asks is now one question on one screen, the way the permission question already was: one AskUserQuestion question alone in its call, drawn as a list with no tabs, no previews and no pages, each answer saying what it does in a sentence or two, and the whole text only behind a "See ... first" answer, which answers nothing and asks again.
+  Each fits a terminal of 100 columns by 30 rows, and the tokens, the guards and what each answer runs are unchanged.
+- Saving the drafted environment in `/kharos:setup` asks "Save", "Don't save" or "See the files first", with the summary of the environment and what each session runs in the question, instead of the tabs "Files 1", "Files 2", "Environment" and "Submit" with pages of the files.
+  A setup script kharos drafted is new code that runs in every session, so it is still shown whole before the question, now as a message rather than pages, and the question says it is new code kharos drafted; the repository's own script is shown only on "See the files first".
+  A script too long for the pages no longer needs a typed answer first.
+- `kharos env share` asks "Open it", "Don't open it" or "See the files first", and `kharos env review` (offered by `/kharos:doctor`) asks "Keep it", "Don't keep it" or "See the script first", instead of paging the files.
+- Whether the environment runs the setup script is one list: "In-session setup" (when offered), "Yes" and "No", with what each does and costs in its description; a list of what to set by hand too long for the screen is behind "See what it needs first". "Read all of it first" is gone.
+- The questions of the initial commit ("Create it", "Stop here"), the environment draft ("Draft it", "Don't draft it"), the cloud environment (the three that fit best, each with why, then "A new environment"; another can be typed), and the open sessions cap (10, 5, 20, each saying a launch past it is refused, or waits in the queue with `--queue` in auto mode) say what each answer does.
+  The open sessions question is always asked alone, once the other steps are settled, instead of in the same call as another question.
+- Declaring accounts and adopting shared profiles are one question each, single-select: one account is "Declare it" or "Don't declare it"; several are "Declare all", "Declare none" or "Choose one by one", which asks about each in turn, one question at a time (the same for profiles, with no answer recommended). Before, they were multiSelect questions, up to four in one call.
+- `/kharos:doctor` asks its update and delete questions, and `/kharos:run` its preflight question, one at a time, each answer with what it does.
+- The wide rules `/kharos:run` asks you to confirm once are asked the same way: one question per rule, each alone in its call, drawn as a list that fits a terminal of 100 columns by 30 rows, with "Keep it for review" and "Confirm it" saying what each does and neither recommended.
+  Several rules are asked one after the other, each answer recorded before the next question, instead of one call with a question per rule and its tabs and Submit step.
+  The tokens, the per-rule record and the skipped question under unblock all are unchanged.
+- `/kharos:list` has a new layout that fits a terminal of 100 columns: the columns are as wide as their widest value, a long title goes on under its own column, and a `▎` bar marks the sessions waiting on you.
+  The question a waiting session asks shows on a line of its own under it, cut to that line and stripped of control characters and escape codes, as text from the session; `/kharos:result <id>` shows it whole.
+  The rest are under `working (N)` instead of `others:`, and sessions that ended under `ended (N)`.
+  The slots and the followers are one line, such as `slots 2 of 10 in use · followers 3 of 3 live`; under it come only what is wrong or waiting (a follower that stopped, the queue, sessions over the cap, events not delivered), and the heartbeat of each healthy follower is no longer listed.
+  No line goes past the width at 80 columns or wider, in a pipe and in Claude Code: when long ids (such as `k-<account>-0001`) or long states would leave a title under 40 columns, every title goes on the line under its row, with the question and the link.
+  Ages and last events from two hours on are whole hours (`14 h`), and an ended session leaves out a last event that only says its age again.
+  With accounts declared, each account's line wraps within the width, and a blank line parts it from its sessions.
+- The checklist of `/kharos:setup` and the checks of `/kharos:doctor` keep their states in one column and wrap each text under its own start, whole; the `▎` bar marks the setup step that waits on you and a doctor check that stops a launch.
+- `kharos list`, `kharos setup` and `kharos doctor` color their text when it goes to a terminal (the bar and the waiting group in yellow, states in green or red, links and the footer dimmed), and never when `NO_COLOR` is set or the text goes to a pipe, a file or Claude Code.
+- `kharos list --json` and `kharos setup ... --json` print the list and the checklist as data.
+- The skills of `/kharos:list`, `/kharos:setup` and `/kharos:doctor` ask the model to show these outputs in a code block, exactly as printed, never re-wrapped.
+- `kharos show`, what `/kharos:run` prints after a launch, wraps each line at 98 columns under its own text, keeps the id and the state on its first line, and on a terminal draws the id in bold, the state in its color and the link dimmed.
+  A label wider than a third of the line, such as that of the session's last message, goes on a line of its own with the text under it, and a run of characters from the session longer than the line (a pasted `KHAROS-DONE` block) is cut across lines rather than run past it.
+  The end report the follower prints wraps its long lines the same way, with no color: it reaches the follower agent inside the JSON of `kharos wait`.
+  Neither says anything new.
+- Text from a cloud session, wherever kharos shows it, loses its escape codes as well as its control characters, and is cut by characters, never in the middle of one.
+- The other outputs a person sees were checked against the look of the launch videos:
+  - `/kharos:list`, the `/kharos:setup` checklist and `/kharos:doctor`: the new layout above.
+  - `kharos show` and the follower's end report: wrapped at 98 columns, as above.
+  - `kharos result` stays as it is: it carries long text from the session that must stay whole.
+  - `kharos accounts` and `kharos env` stay as they are: short lists, with no state column and no waiting group.
+  - The launch lines of `kharos prepare` stay as they are: they are instructions the model acts on.
+- The commit of a launch's side branch `kharos/<id>` can no longer act for long, or reach a pull request unnoticed in the session ([#59](https://github.com/bpsanti/kharos/issues/59)).
+  Its permission rules now name the launch and expire three days after it: past that, or in a rules file with no expiry, the hook makes no decision, even in a cloud session and with the unblock preset, so a copy merged into a branch by mistake stops acting by itself.
+  The hook cannot tell which session it runs in, so it relies on the expiry alone.
+  See [docs/permissions.md](docs/permissions.md#keeping-the-side-commit-out-of-pull-requests).
+- Every side branch also gets a guard, `.claude/hooks/kharos-guard.mjs`, a `PreToolUse` hook of cloud sessions that refuses a pull request (`gh pr create`, `gh api` posting to pulls, `hub pull-request`, a GitHub connector tool that creates one) whose head still carries that commit, and a `git push` into the launch branch that does, with the two commands that take it out.
+  A push of the session's own branch goes through, so its work in progress is saved and the hooks stay in its working tree until the end.
+- A launch's rules are its own: it takes nothing from the rules file the launch branch already carries, neither the unblock preset, mirrored or broad rules nor narrow ones, so a launch whose confirmation lapsed starts with its narrow rules alone, as it says, even from a branch that has the preset, and a lapsed rule of the branch never acts again with a new expiry.
+  The preflight suggests a rule the branch's hook allows all the same, since the side branch writes its own rules over the branch's.
+- When the launch branch itself carries the permission hook's files, the launch says so plainly (which launch they were written for, and what they do there) instead of "the suggested rules are on the branch already", and still writes its own rules to a side branch while that hook answers prompts there; when it has lapsed and the launch has no rule of its own, the session starts on the launch branch as before, and the lapsed rules get no new expiry.
+  `/kharos:doctor` says until when a branch's hook rules act or that they expired, warns about rules written for a launch, and with the unblock preset no longer also says that every other prompt is denied.
+
+## 0.6.0
+
+The environment `/kharos:setup` drafts is now kept on this machine and shared on request with `kharos env share`, the permission question is one list on one screen, and "Unblock all" frees cloud sessions on Pro and Max plans.
+Setup also reads the environment list of the current Claude Code.
+
+- `/kharos:setup` reads the environment lines of the current Claude Code, `- id: env_..., kind: anthropic_cloud, name: "Default"`, as well as the older `- Default (id: env_..., kind: anthropic_cloud)`; before, it stopped at step 4 saying Claude Code listed no environment for your account.
 - When Claude installs kharos from its link, it now stops after the install and asks you to run `/reload-plugins` (or restart Claude Code), then goes on once you tell it you did. The README, which Claude reads before it installs, says so, since kharos's guide loads only with the plugin; before, Claude could go on by reading the plugin's files from its cache, with a prompt to read outside the folder.
 - The questions of `/kharos:setup` and `/kharos:permissions` fit a terminal of 100 columns by 30 rows with no "N lines hidden" (the budget was 100 by 36). Pages of the drafted files and of what unblock all frees hold 12 rows, each question's own text is shorter, the previews of unblock all and of the in-session setup are shorter (the pages keep the whole text), and a line longer than a whole page goes on in the next one. Long repository, branch and folder names fit too. Drafted files that take more than 12 pages (a script of about 90 lines or more) come whole in a message first, as before.
 - The environment `/kharos:setup` drafts is kept on this machine, in `~/.config/kharos/environments/`, instead of going to the repository through a pull request. One question saves it, with a summary of the environment (network, hosts, the names of the variables, the script's path and lines) and what each session will run; it fits a terminal of 100 by 30. A script kharos drafted is still shown whole before the yes, and when the reading changed the repository's own script, the drafted version goes to `.kharos/setup.sh` instead, so a launch never writes over a file of the repository; the repository's own is only summarized, with "Show the script whole first", and its SHA-256 is part of the yes.
@@ -9,6 +62,28 @@
 - A `.kharos/environment.json` on the launch branch wins over the saved one, and `/kharos:doctor` offers to delete a saved one it outranks. When the repository's script a saved environment names changes, the launch and `/kharos:doctor` say so and offer `kharos env review <owner/repo> --revision <branch>`.
 - Sharing with the team is a step of its own: `kharos env share <owner/repo>` shows the files and, on your yes, opens the pull request from a new branch `kharos/environment-<id>`, as setup did before. `kharos env` lists the saved environments, `kharos env show` prints one, and `kharos env delete` deletes it.
 - Profiles with the in-session setup on, and repositories whose declaration is merged, work as before.
+- The permission question of `/kharos:setup` and `/kharos:permissions` is one question on one screen, drawn as a list with no previews and no pages: "Unblock all" (recommended), "Keep prompts" and "See the details first".
+  Each answer says what it does in plain words, all at once: cloud sessions never stop at a permission prompt, every Claude Code session of this account on this computer starts in auto mode, not only kharos launches, how many of the organization's ask rules it answers and deny rules stay, what it leaves out here and why, and the undo.
+  The pick answers it, with no tabs and no Submit step, and it fits a terminal of 100 by 30.
+  The whole text is shown only when you pick "See the details first", which answers nothing and asks again; the token of each change is unchanged, in the command its answer runs.
+  `/kharos:permissions off` asks "Turn unblock all off for this Claude account?" the same way.
+- On a Pro or Max plan with no copy of the organization's settings, "Unblock all" now frees the cloud sessions too: it makes the statement that the account has no organization settings, which the plan settles, since only Team and Enterprise plans have them, and says so ("no company manages this account, which matches its Max plan").
+  Before, the recommended answer there only turned auto mode on, and the statement was the last option.
+  On Team, Enterprise, Ultra, or a plan kharos cannot read, the statement stays an answer of its own, "No organization settings", after the others and never recommended.
+- When unblock all has nothing it can turn on for the account, setup no longer asks the permission question with a single answer: the profile records `unblock-all` only when all of it is on, and `as-is` otherwise, and setup says it was set without a question, since there was nothing to choose.
+  The open sessions question is no longer asked in the same call as the permission question; it comes right after it.
+- Automatic preflight no longer applies a rule wider than one command on its own ([#60](https://github.com/bpsanti/kharos/issues/60)).
+  A prefix rule such as `Bash(find:*)` allows the program with any arguments, and most programs take an argument that runs another command or writes any file, so it amounted to allowing any command.
+  On its own, automatic preflight now applies only commands the repository runs, written out in full, and prefix rules for a short list of programs that only read and print (`cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`).
+  Every other prefix rule, and every pattern with a `*` learned from the repository's files, is a wide rule: it is applied only once you confirm it, and otherwise listed as `review, never applied on its own`, with why.
+- Wide rules are confirmed once per repository: while automatic preflight is on, `/kharos:run` asks about each wide rule you have not answered (at most 4 per launch), with a warning that it allows any command it covers.
+  A confirmed rule is applied at every later launch of that repository and marked `confirmed` in the rules file of the side branch; a declined one stays for review and is not asked again.
+  A headless launch, or one whose output goes to firstmate, asks nothing and never confirms.
+  With unblock all on and confirmed, nothing is asked either: the unblock preset the launch adds answers every prompt, and the preflight says so under `wide rules not asked`.
+  `kharos permissions rules` lists your answers, and `kharos permissions rules revoke <rule> --repo owner/name` forgets one.
+- A prefix rule of that short list learned from an earlier session is applied only when the log shows the call ran after its prompt; a prompt nobody answered, a refusal or a failed call no longer teaches a rule for the next launch.
+- The permission hook script is now version 6: it ignores a prefix rule off that short list unless its rules file lists it under `confirmed` or says `"broad": true`, so a rules file an older kharos wrote stops allowing such calls, and `/kharos:doctor` lists the rules it ignores.
+  With the unblock preset the hook still allows every prompt, so unblock all works as before.
 
 ## 0.5.0
 

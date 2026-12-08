@@ -25,9 +25,6 @@ export const SESSION_SETUP_DOES =
   'kharos puts a SessionStart hook on the side branch of each launch, and the cloud session runs the declared setup script of the launch branch as it starts, unless the environment ran that same script already; nothing is pasted, and the branch you launch from never changes';
 export const SESSION_SETUP_COST =
   'the script runs at every session start without the platform cache, so a slow setup delays each launch (it is stopped after 12 minutes); it runs with no person asked, and sees the variables of the environment';
-/** The same two, short, for the preview of the option that turns it on (preview.ts says why). */
-export const SESSION_SETUP_PREVIEW_DOES = 'does: a hook on the side branch of each launch runs the script as the session starts, unless the environment ran it; your branch never changes';
-export const SESSION_SETUP_PREVIEW_COST = 'trade-off: no platform cache, so it runs at every session start (stopped after 12 minutes), with no person asked, and sees the variables';
 
 /** Why the in-session setup cannot run for an account whose organization allows only its own managed hooks. */
 export const MANAGED_HOOKS_ONLY = "the organization's managed settings set allowManagedHooksOnly, so Claude Code runs no repository hook";

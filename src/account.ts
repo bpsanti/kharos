@@ -21,6 +21,29 @@ export const CLOUD_PLANS = ['pro', 'max', 'ultra', 'team', 'enterprise'] as cons
 /** The same plans as a person reads them; a test keeps it naming every plan of CLOUD_PLANS. */
 export const CLOUD_PLAN_NAMES = 'Pro, Max, Ultra, Team or Enterprise';
 
+/**
+ * The plans of one person, with no company behind the account: Claude Code's server-managed settings exist only on
+ * Team and Enterprise plans, so an account on one of these has no organization settings. `ultra` is not one of them
+ * until it is known to be a plan of one person.
+ */
+export const INDIVIDUAL_PLANS = ['pro', 'max'] as const;
+export type IndividualPlan = (typeof INDIVIDUAL_PLANS)[number];
+
+/** The plan of a claude.ai login, as `claude auth status` names it, or null when there is none to read. */
+export function accountPlan(auth: AuthStatus | null): string | null {
+  return auth?.loggedIn && auth.authMethod === 'claude.ai' ? auth.subscriptionType : null;
+}
+
+/** The plan when it is one of INDIVIDUAL_PLANS, otherwise null (Team, Enterprise, Ultra, or a plan that cannot be read). */
+export function individualPlan(plan: string | null): IndividualPlan | null {
+  return (INDIVIDUAL_PLANS as readonly string[]).includes(plan ?? '') ? (plan as IndividualPlan) : null;
+}
+
+/** A plan as a person reads it: `max` is Max. */
+export function planName(plan: string): string {
+  return plan.charAt(0).toUpperCase() + plan.slice(1);
+}
+
 export function claudeBin(env: NodeJS.ProcessEnv = process.env): string {
   return env.KHAROS_CLAUDE_BIN || 'claude';
 }

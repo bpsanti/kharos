@@ -16,7 +16,7 @@ import type { ManagedPolicy } from '../src/managed-policy.ts';
 import { HOOK_SCRIPT_PATH } from '../src/permission-hook.ts';
 import { loadRegistry } from '../src/registry.ts';
 import { planSetupHook, SETUP_COMMAND, SETUP_CONFIG_PATH, SETUP_HOOK_PATH, SETUP_TIMEOUT_S, shippedSetupHook, stampedScript } from '../src/setup-hook.ts';
-import { HEADS_OK, sandbox, T0, writeConfig, type Sandbox } from './helpers.ts';
+import { HEADS_OK, sandbox, T0, writeConfig, type Sandbox, WIDE } from './helpers.ts';
 
 const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -235,19 +235,19 @@ test('launch: the in-session setup goes to the side branch, pinned to the script
   assert.deepEqual(s.session_setup, { status: 'applied', branch: 'kharos/k-0001', base: 'main', commit: N, script: 'tools/cloud/setup.sh', deleted_at: null });
   assert.deepEqual(forge.reads, ['main', C], 'the script is read at the commit the branch is made from');
   const written = forge.created[0]!;
-  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
+  assert.deepEqual(Object.keys(written.files).sort(), ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-setup.json', '.claude/settings.json']);
   assert.equal(written.files[SETUP_HOOK_PATH], shippedSetupHook());
   assert.deepEqual(readSetupConfig(JSON.parse(written.files[SETUP_CONFIG_PATH]!)), { script: 'tools/cloud/setup.sh', sha256: sha(SCRIPT), variables: ['QUEUE_TOKEN'] });
   const settings = JSON.parse(written.files['.claude/settings.json']!);
   assert.deepEqual(settings.permissions, { deny: ['Bash(rm:*)'] }, 'every other key of the settings stays');
   assert.deepEqual(settings.hooks.SessionStart, [{ hooks: [{ type: 'command', command: 'echo own' }] }, { hooks: [{ type: 'command', command: SETUP_COMMAND, timeout: SETUP_TIMEOUT_S }] }]);
-  assert.match(written.message, /^chore: add the kharos in-session setup hook for cloud session k-0001\n/);
+  assert.match(written.message, /^chore: add the kharos in-session setup hook and the kharos guard for cloud session k-0001\n/);
 
   const body = bodyOf(sb, 'k-0001');
   assert.equal(body.job_config.ccr.session_context.sources[0].git_repository.revision, 'kharos/k-0001');
-  assert.match(body.job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook for this session`));
+  assert.match(body.job_config.ccr.events[0].data.message.content, new RegExp(`main plus one commit, ${N}, that only adds the kharos in-session setup hook and the kharos guard for this session`));
   assert.match(setupLine(s) ?? '', /^environment setup: a hook on the side branch kharos\/k-0001 \(from main\) runs tools\/cloud\/setup\.sh as the session starts, unless the environment ran that same script\./);
-  assert.match(show(sb.paths, 'k-0001'), /environment setup: the hook on the side branch kharos\/k-0001/);
+  assert.match(show(sb.paths, 'k-0001', WIDE), /environment setup: the hook on the side branch kharos\/k-0001/);
 
   assert.match(close(sb.paths, 'k-0001', T0 + 1000, forge), /Deleted the side branch kharos\/k-0001 of example\/demo, which held only the commit kharos made for this launch/);
   assert.deepEqual(forge.deleted, ['kharos/k-0001']);
@@ -257,7 +257,7 @@ test('launch: the in-session setup goes to the side branch, pinned to the script
 
 test('launch: with automatic preflight, both go in one commit', () => {
   const sb = sandbox();
-  const forge = fakeForge({ ...FILES, 'package.json': JSON.stringify({ scripts: { q: 'psql -h 127.0.0.1 -U dev -d app -c "select 1"' } }) });
+  const forge = fakeForge({ ...FILES, 'package.json': JSON.stringify({ scripts: { q: 'psql -h 127.0.0.1 -U dev -d app -f sql/q.sql' } }) });
   const s = launch(sb, forge, { policy: POLICY, config: { permission_hook: true, preflight_auto: true } });
   assert.equal(s.preflight?.status, 'applied');
   assert.equal(s.session_setup?.status, 'applied');
@@ -267,7 +267,7 @@ test('launch: with automatic preflight, both go in one commit', () => {
   const { hooks } = JSON.parse(files['.claude/settings.json']!);
   assert.equal(hooks.PermissionRequest.length, 1);
   assert.equal(hooks.SessionStart.length, 2);
-  assert.match(message, /^chore: add the kharos permission hook and the kharos in-session setup hook/);
+  assert.match(message, /^chore: add the kharos permission hook, the kharos in-session setup hook and the kharos guard for cloud session k-0001\n/);
   close(sb.paths, 'k-0001', T0 + 1000, forge);
   assert.equal(forge.deleted.length, 1);
   const rec = loadRegistry(sb.paths).sessions['k-0001'];
@@ -297,6 +297,7 @@ test('launch: what stops the in-session setup is said, and the launch goes on wi
     [fakeForge({ ...FILES, '.kharos/environment.json': '{"setup_script":"gone.sh"}' }), NO_POLICY, /declares gone\.sh, which is not there/],
     [fakeForge({ ...FILES, '.claude/settings.json': '{ broken' }), NO_POLICY, /\.claude\/settings\.json is not valid JSON/],
     [fakeForge({ ...FILES, '.claude/settings.json': '{"hooks":{"SessionStart":"x"}}' }), NO_POLICY, /"hooks\.SessionStart" must be a list/],
+    [fakeForge({ ...FILES, '.claude/settings.json': '{"hooks":{"PreToolUse":{"matcher":"Bash"}}}' }), NO_POLICY, /"hooks\.PreToolUse" must be a list of objects/],
     [fakeForge(FILES, { failRead: 'HTTP 502' }), NO_POLICY, /could not be read with gh \(HTTP 502\)/],
     [fakeForge(FILES, { failCreate: 'HTTP 403' }), NO_POLICY, /could not be created \(HTTP 403\).*without the in-session setup/],
     [fakeForge(FILES), { ...POLICY, managedHooksOnly: true } as ManagedPolicy, /allowManagedHooksOnly/],

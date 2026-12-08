@@ -1,6 +1,7 @@
 // What `kharos accounts` prints and changes, and the parts of other commands that show several accounts.
 
-import { CommandError, list } from './commands.ts';
+import { CommandError, listModel } from './commands.ts';
+import type { ListModel, ListView } from './list-view.ts';
 import { loadConfig, pickProfile, saveConfig, ConfigError, type Config } from './config.ts';
 import { accountNamed, claudeOn, loadDeclared, otherAccounts, relabelAll, type Account } from './declared.ts';
 import { rearmFollowers, health, type Health, type Spawner } from './follow.ts';
@@ -60,29 +61,37 @@ export interface ListOptions {
   run?: Run;
 }
 
-/** The sessions of each account under its usage, the account in use first; as a plain list when none is declared. */
-export async function listAccounts(paths: Paths, env: NodeJS.ProcessEnv, opts: ListOptions): Promise<string> {
+/** The sessions of each account under its usage, the account in use first; one section with no name when none is declared. */
+export async function listView(paths: Paths, env: NodeJS.ProcessEnv, opts: ListOptions): Promise<ListView> {
   const declared = loadDeclared(env);
-  if (declared.accounts.length === 0) return list(paths, opts);
+  if (declared.accounts.length === 0) return { sections: [{ account: null, inUse: true, usage: null, warning: null, list: listModel(paths, opts) }] };
   const rows = await withUsage(accountRows(declared, paths, env), env, opts.now, opts.run);
   const shown = new Set<string>();
-  return rows
-    .map((r) => {
-      const inUse = r === rows[0] && r.account?.dir === configDirOf(env);
-      const head = `account ${r.account?.name ?? '(in use, not declared)'}${inUse ? ' (in use)' : ''}${r.usage ? `: ${usageText(r.usage)}` : ''}`;
-      const warn = usageWarning(r.account, r.usage);
-      const lines = [head, ...(warn ? [warn] : [])];
-      if (!shown.has(r.paths.state)) lines.push(sessions(r, paths, opts));
+  return {
+    sections: rows.map((r) => {
+      const list = shown.has(r.paths.state) ? null : sessions(r, paths, opts);
       shown.add(r.paths.state);
-      return lines.join('\n');
-    })
-    .join('\n\n');
+      return {
+        account: r.account?.name ?? null,
+        inUse: r === rows[0] && r.account?.dir === configDirOf(env),
+        usage: r.usage ? usageText(r.usage) : null,
+        warning: usageWarning(r.account, r.usage),
+        list,
+      };
+    }),
+  };
 }
 
-function sessions(r: AccountUsage, paths: Paths, opts: ListOptions): string {
-  const text = list(r.paths, opts);
+function sessions(r: AccountUsage, paths: Paths, opts: ListOptions): ListModel {
+  const m = listModel(r.paths, opts);
   // An id from before accounts were declared may also be one of the account in use.
-  return r.account && r.paths.state !== paths.state ? relabelAll(text, r.account) : text;
+  if (!r.account || r.paths.state === paths.state) return m;
+  const account = r.account;
+  return {
+    ...m,
+    rows: m.rows.map((row) => ({ ...row, id: relabelAll(row.id, account) })),
+    details: m.details.map((d) => relabelAll(d, account)),
+  };
 }
 
 /** Whether every open session has a follower, on the account in use and on the declared ones. */
