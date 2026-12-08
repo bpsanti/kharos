@@ -46,7 +46,7 @@ Choose how the script learns of a change:
 | checks from cron or launchd | `kharos health`: exits with 1 when an open session has no live follower |
 
 `kharos follow <id> --detach` starts the loop as a process of its own.
-The reads of `kharos follow` and `kharos wait` go through a small headless `claude -p` on Haiku, a fraction of a cent each, because only a model can call the tool that reads a cloud session.
+The reads of `kharos follow` and `kharos wait` go through a small headless `claude -p` on Haiku, a fraction of a cent each ([what following costs](follow.md#what-following-costs)), because only a model can call the tool that reads a cloud session.
 
 ## Answer and read
 

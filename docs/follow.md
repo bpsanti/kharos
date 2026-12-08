@@ -75,10 +75,46 @@ An answer that fails or cannot be read (an HTTP error, an unknown shape) is reco
 A session the reader made no call for is a failed read for that session only, and its follower reads it again an interval later; after three in a row its wait ends with the reason, as before.
 A round whose reader stops, or whose followers are all gone, fails only that round's reads.
 The round's cost is shared out by reads, and each follower's JSON line has its share in `reader_cost_usd`.
-A read costs a fraction of a cent, and a round of several sessions less than as many reads alone.
 
 Its JSON line has the session's `key`, `changed`, `state`, `notice`, `url`, the `question` or the permission's `tool` when there is one, the `result` at the end, how long it waited, how many reads it made and what they cost, and the `report`.
 The key is the open notice and when it opened, or `end:<state>` at the end, so the same open notice does not wake the next follower; a notice reported again after `renotify_min`, or a reminder after `remind_min`, does.
+
+### What following costs
+
+Reads use the plan of the account that launched the session.
+Every due read is made, whether or not the session did anything since the last one, until the session ends or you close it; a session that waits on you is still read.
+
+The cost has two parts:
+
+- each reader: its own prompt and the tools it carries, about 9,000 input tokens, nearly all of them cached, paid once per round however many sessions are in it;
+- each session in the round: its call and the one short line that answers it, about 300 input and 100 output tokens, which does not grow with the session's log.
+
+An archive check, every sixth read of a session, comes after the log reads and costs its round about 5,000 tokens more.
+
+A follower alone reads about every 60 seconds while its session is quiet, and about every 20 seconds (the 15-second interval plus the read) while it is busy.
+So following one session takes about 0.6 to 1.8 million tokens an hour, and each extra session about 0.1 to 0.4 million more.
+
+How much is shared depends on how often the followers come due together.
+A new round waits two seconds for others, and a follower due within the next 5 seconds joins it; nothing else aligns them.
+Followers that shared a round and keep the same interval come due together again.
+Busy sessions end up sharing most rounds.
+Quiet sessions, with 60 seconds between reads, often stay apart, so their rounds, each paying for a reader, grow with their number.
+
+Rough figures per hour, for one Claude account with the default Haiku model (Haiku 5.5 as of December 2026):
+
+| Sessions followed | All quiet: rounds, tokens, API price | All busy: rounds, tokens, API price |
+|---|---|---|
+| 1 | 60, 0.6 million, $0.01 to $0.03 | 190, 1.8 million, $0.03 to $0.10 |
+| 4 | 170, 1.7 million, $0.03 to $0.11 | 170, 2.1 million, $0.06 to $0.17 |
+| 10 | 270, 2.9 million, $0.06 to $0.20 | 160, 2.5 to 3.5 million, $0.10 to $0.26 |
+
+The lower price assumes each read finds all of its prompt in the cache.
+The upper price assumes about 2,000 input tokens of each round are written to the cache again, at the 1-hour cache write price.
+Reads come a minute apart or less and the reader writes 1-hour cache entries, so the cache stays warm between them; a read with nothing cached, such as the first one, costs several times more.
+The `kharos:follow` agent of each session adds about 50,000 Haiku tokens, under one cent, in a quiet hour; `kharos follow` has no agent.
+
+The dollar figures are what the same tokens would cost on the API, by [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for Haiku 5.5 (prompts up to 100,000 tokens); a subscription is not billed per token.
+Anthropic publishes no token size for plan limits, so kharos cannot say what share of a plan this is.
 
 ## Followers and the registry
 

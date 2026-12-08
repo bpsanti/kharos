@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The README and [follow.md](docs/follow.md#what-following-costs) now say roughly what following sessions costs per hour, the shared reader plus each extra session, in tokens of your plan and at API prices ([#61](https://github.com/bpsanti/kharos/issues/61)).
 - In the terminal, `/kharos:list` answers at once, with no turn of the model, and draws the list in your theme's colors, the way the launch video shows it: the yellow `▎` bar along the sessions waiting on you, ids in bold, the age, the turn, the last event, the link and the footer dimmed, and a title that does not fit cut with `…`; on a narrow terminal the last event, then the turn, then the age give way before the title.
   A mod that ships inside the plugin draws it, and installs with it; the model gets the list as data, so it can act on it when you ask next.
   In VS Code, in `claude -p`, with mods turned off (`disableAllHooks`, an organization's `allowManagedModsOnly`) or when the mod fails, the skill shows kharos's text as before ([commands.md](docs/commands.md#drawn-in-claude-code-the-kharos-mod)).
