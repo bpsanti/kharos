@@ -65,6 +65,7 @@ function sleepSync(ms: number): void {
 }
 
 const OWNER_FILE = 'owner';
+const RELEASED_FILE = 'released';
 
 function readOwner(dir: string): string | undefined {
   try {
@@ -74,78 +75,77 @@ function readOwner(dir: string): string | undefined {
   }
 }
 
-function lockAge(dir: string): number | undefined {
+function generations(lock: string): number[] {
+  return fs
+    .readdirSync(lock)
+    .filter((name) => /^[1-9][0-9]*$/.test(name))
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
+/** Whether generation `dir` is still held: not released, and younger than LOCK_STALE_MS. */
+function isHeld(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, RELEASED_FILE))) return false;
   try {
-    return Date.now() - fs.statSync(dir).mtimeMs;
+    return Date.now() - fs.statSync(dir).mtimeMs <= LOCK_STALE_MS;
   } catch {
-    return undefined;
+    return true; // superseded and removed meanwhile; the next look sees the newer generation
   }
 }
 
 /**
- * Takes over the lock `lock`, which was found stale.
- * The lock is renamed away first: one rename can move a given directory, so only one process wins it.
- * Between the check and the rename another process may have taken the stale lock over and created a fresh
- * one in its place, so what was moved is checked again: a rename keeps the directory's mtime, and a lock
- * that is no longer stale is put back.
- */
-function takeOver(lock: string, token: string): void {
-  const grave = `${lock}.stale.${token}`;
-  try {
-    fs.renameSync(lock, grave);
-  } catch {
-    return; // gone, or another process won the takeover
-  }
-  if ((lockAge(grave) ?? 0) <= LOCK_STALE_MS) {
-    try {
-      fs.renameSync(grave, lock);
-      return;
-    } catch {
-      // a lock exists again; the one moved away is dropped below
-    }
-  }
-  fs.rmSync(grave, { recursive: true, force: true });
-}
-
-/**
- * Runs `fn` while holding a lock directory next to `file`.
- * The lock holds an owner token (pid and a random nonce), and only a lock that still holds the token of the
- * process is released. A lock older than LOCK_STALE_MS is taken over by a rename, so that one process wins:
- * the holders are short CLI and hook processes, so an old lock means its holder died.
+ * Runs `fn` while holding a lock next to `file`.
+ * The lock is a directory of generations numbered 1, 2, 3, and so on; the highest one decides who holds it.
+ * A process takes the lock by creating the next generation, and only when the highest one is released or
+ * older than LOCK_STALE_MS (the holders are short CLI and hook processes, so an old lock means its holder
+ * died). mkdir is exclusive, so of all the processes that saw the same generation free or stale, one creates
+ * the next: a stale generation is superseded, never moved or deleted, and no process can remove a lock it did
+ * not see stale. The highest generation is never deleted, so numbers only grow and a generation is never
+ * created twice. A generation holds an owner token (pid and a random nonce), and only a generation that still
+ * holds the token of the process is marked released.
  */
 export function withLock<T>(file: string, fn: () => T): T {
   const lock = `${file}.lock`;
   const token = `${process.pid}.${randomBytes(8).toString('hex')}`;
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(lock, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + LOCK_WAIT_MS;
+  let mine: string;
+  let held: number;
   for (;;) {
-    try {
-      fs.mkdirSync(lock, { mode: 0o700 });
-      try {
-        fs.writeFileSync(path.join(lock, OWNER_FILE), token, { mode: 0o600 });
-      } catch (err) {
-        // A takeover moved the fresh lock away for a moment and puts it back: this process holds nothing.
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        fs.rmSync(lock, { recursive: true, force: true });
-        throw err;
-      }
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const age = lockAge(lock);
-      if (age === undefined) continue;
-      if (age > LOCK_STALE_MS) {
-        takeOver(lock, token);
-        continue;
-      }
+    const top = generations(lock).at(-1) ?? 0;
+    if (top > 0 && isHeld(path.join(lock, String(top)))) {
       if (Date.now() > deadline) throw new Error(`kharos: ${lock} is held by another process`);
       sleepSync(25);
+      continue;
+    }
+    held = top + 1;
+    mine = path.join(lock, String(held));
+    try {
+      fs.mkdirSync(mine, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw err;
+    }
+    fs.writeFileSync(path.join(mine, OWNER_FILE), token, { mode: 0o600 });
+    if ((generations(lock).at(-1) ?? 0) === held) break;
+    fs.rmSync(mine, { recursive: true, force: true });
+  }
+  for (const older of generations(lock)) {
+    if (older >= held) break;
+    try {
+      fs.rmSync(path.join(lock, String(older)), { recursive: true, force: true });
+    } catch {
+      // a slow holder of that generation is writing into it; a later holder removes it
     }
   }
   try {
     return fn();
   } finally {
-    if (readOwner(lock) === token) fs.rmSync(lock, { recursive: true, force: true });
+    try {
+      if (readOwner(mine) === token) fs.writeFileSync(path.join(mine, RELEASED_FILE), '', { mode: 0o600 });
+    } catch {
+      // the generation was superseded and removed
+    }
   }
 }
 
