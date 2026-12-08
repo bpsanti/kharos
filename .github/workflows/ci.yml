@@ -22,3 +22,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # `claude plugin validate` needs no login, API key or secret.
+      - run: npm install --global @anthropic-ai/claude-code@2.1.337
+      - run: npm run validate

@@ -8,6 +8,7 @@ One rule up front:
 no-mistakes puts a local git proxy in front of your real remote.
 Pushing through it runs a review, test, lint and documentation pipeline on your change in an isolated worktree, pushes the branch only after the checks pass, and opens the pull request for you with a record of what ran.
 The pipeline is the same for everyone: [`.no-mistakes.yaml`](.no-mistakes.yaml) names its commands, and they are the ones [`ci.yml`](.github/workflows/ci.yml) runs.
+CI also runs `npm run validate`, which the pipeline leaves out because it needs the `claude` CLI; run it yourself before you push a change to the plugin manifest or a skill.
 
 A GitHub Actions check, `PR must be raised via no-mistakes` (the workflow [`no-mistakes-required.yml`](.github/workflows/no-mistakes-required.yml)), checks this.
 It requires the no-mistakes signature and a structured attestation in the pull request body, from no-mistakes v1.46.0 or newer.
