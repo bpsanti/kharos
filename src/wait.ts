@@ -332,7 +332,7 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
         // Taken first, so the lease this wait hands over is its own: a shell follower passes it on, and a
         // lease a live process holds is left to that process.
         leased ||= takeLease(paths, id, now(), process.pid, opts.follower ?? 'agent', runningOf(opts));
-        return done(key === opts.since ? key : 'ok', true, undefined, { from: runningOf(opts) as string, to: newer.version, root: newer.root });
+        return done(key, true, undefined, { from: runningOf(opts) as string, to: newer.version, root: newer.root });
       }
       const t = now();
       // The lease says this wait follows the session from its first look, not only from its first read.

@@ -83,10 +83,10 @@ export function roundTimeout(reads: number): number {
  * The reader identity a round is for: only followers that would start the same reader (the same Claude
  * account folder, the same binary and the same kharos version, whose hooks the reader runs) share one.
  */
-export function readerGroup(env: NodeJS.ProcessEnv): string {
+export function readerGroup(env: NodeJS.ProcessEnv, version: string | null = RUNNING_VERSION): string {
   const home = env.HOME || os.homedir();
   const dir = env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR.replace(/^~(?=$|\/)/, home)) : path.join(home, '.claude');
-  return crypto.createHash('sha256').update(`${dir}\n${claudeBin(env)}\n${RUNNING_VERSION ?? ''}`).digest('hex').slice(0, 16);
+  return crypto.createHash('sha256').update(`${dir}\n${claudeBin(env)}\n${version ?? ''}`).digest('hex').slice(0, 16);
 }
 
 interface Member {

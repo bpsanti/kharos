@@ -273,7 +273,9 @@ test('handover: a shell follower on the installed version goes on reading and st
 
 test('handover: followers of different versions never share a reader', () => {
   const sb = sandbox();
-  assert.match(readerGroup(sb.env), /^[0-9a-f]{16}$/);
+  assert.notEqual(readerGroup(sb.env, OLD), readerGroup(sb.env, NEW));
+  assert.equal(readerGroup(sb.env, NEW), readerGroup({ ...sb.env }, NEW));
+  assert.equal(readerGroup(sb.env), readerGroup(sb.env, RUNNING_VERSION));
 });
 
 const ACCOUNT = () => readAuthStatus(sandbox().env)?.account ?? null;

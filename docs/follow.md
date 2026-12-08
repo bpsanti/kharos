@@ -133,7 +133,8 @@ Anthropic publishes no token size for plan limits, so kharos cannot say what sha
   If the new process cannot start, the follower exits 1 and the lease expires like any handover, so the next turn end starts a follower of the installed version.
   The queue dispatcher does the same while it has launches left to fire or retry.
   Followers share a reader only with followers of the same version, whose hooks it runs.
-  Processes started by kharos 0.6.1 or older record no version and cannot hand over: they keep their version until their session ends, which loses nothing, and `/kharos:list` and `/kharos:doctor` name them with the process to stop (`kill <pid>`) if you want the installed version at once.
+  Processes started by kharos 0.6.1 or older record no version and cannot hand over: they keep their version until their session ends, which loses nothing, and `/kharos:list` and `/kharos:doctor` name them.
+  For such a follower they give the process to stop (`kill <pid>`) if you want the installed version at once; such a dispatcher ends by itself once it has no launch left to fire or try again.
 - `/kharos:list` counts the followers that read their session (`followers 3 of 3 live`), and `/kharos:list` and `/kharos:doctor` flag a follower of an open session whose heartbeat is older than 3 minutes: stuck, when its process still runs (stop it, and another starts), or stopped, when it ended without handing over.
 - `kharos health`, `/kharos:list` and the message at the start of a Claude Code session count a live follower as following its session.
   `kharos health` exits with 1 when an open session has no live follower, for launchd, cron or any other check.

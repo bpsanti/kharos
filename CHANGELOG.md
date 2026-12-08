@@ -20,7 +20,7 @@ What the handover covers:
 - `kharos follow` takes `--since <key>`, and `kharos dispatch` takes `--retry <ids>`, which the handover uses.
 - Every report that tells a follower agent to start again names the newest installed folder, not the one the agent was started from.
 - Followers of different versions no longer share a read round.
-- `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself, one from 0.6.1 or older keeps its version until its session ends, and the line names the process to stop to move it now.
+- `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself, a follower from 0.6.1 or older keeps its version until its session ends and the line names the process to stop to move it now, and a dispatcher from 0.6.1 or older ends by itself once it has no launch left to fire.
 - `/kharos:doctor` and `kharos doctor --update` say that `/reload-plugins` (or a restart) loads an update, not only a restart.
 
 ## 0.6.1
