@@ -180,6 +180,8 @@ test('firstmate: the verb map of the shared mode never writes done or failed', (
   assert.match(line({ event: 'session.finished', pr: 'https://github.com/example/demo/pull/4' }) ?? '', /^note \[at=\d+\]: kharos k-0001 finished PR https:\/\/github\.com\/example\/demo\/pull\/4$/);
   assert.match(line({ event: 'session.finished', open_notice: 'session.silent' }) ?? '', /^resolved \[key=kharos-k-0001\]/);
   assert.equal(line({ event: 'session.pr_opened', class: 'progress', pr: 'https://github.com/example/demo/pull/7' }), 'note [at=1795632250]: kharos k-0001 opened a pull request (fix the typo) PR https://github.com/example/demo/pull/7');
+  // The hook-files warning only warns: it opens no key a later line has to resolve.
+  assert.equal(line({ event: 'session.pr_hook_files', reason: "the pull request https://github.com/example/demo/pull/7 carries kharos's hook files, remove them before merging: .claude/kharos-permissions.json" }), "note [at=1795632250]: kharos k-0001 the pull request https://github.com/example/demo/pull/7 carries kharos's hook files, remove them before merging: .claude/kharos-permissions.json");
   for (const e of ['session.failed', 'session.ended_unmarked', 'session.silent', 'session.looping', 'session.usage_limit', 'session.invisible', 'session.quiet_unmarked', 'session.turn_error'] as const) {
     assert.match(line({ event: e }) ?? '', /^blocked \[key=kharos-k-0001\]/, e);
   }

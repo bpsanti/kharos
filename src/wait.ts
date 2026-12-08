@@ -15,10 +15,11 @@ import { findSession, isFollowed, loadRegistry, TERMINAL_STATES, updateRegistry,
 import { loadLogin, saveLogin } from './state.ts';
 import { settle, watchConfig } from './track.ts';
 import { categoryText, type PermissionCategory } from './permission-request.ts';
-import { appendMark, buildEvent, enqueue, type AlertRef } from './events.ts';
+import { appendMark, buildEvent, enqueue, remember, type AlertRef } from './events.ts';
 import { headlessRead, JOIN_AHEAD_MS, PLUGIN_ROOT, readInRound, roundOpen, type Read, type Reader } from './round.ts';
 import { pullRequestReader, realGh, type PullRequestReader } from './forge.ts';
-import { closeIfPrEnded } from './pr-close.ts';
+import { closeIfPrEnded, PR_STATE_TTL_MS } from './pr-close.ts';
+import { hookFilesWarning, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import { kickQueue } from './queue.ts';
 import { cols, hang, WIDTH } from './render.ts';
 import type { Spawner } from './follow.ts';
@@ -98,6 +99,8 @@ export interface WaitOptions {
   send?: (paths: Paths, id: string, text: string, env: NodeJS.ProcessEnv) => void;
   /** Reads where a pull request the session opened stands; GitHub through gh by default. */
   pullRequest?: PullRequestReader;
+  /** Reads the kharos hook files a pull request the session opened carries; GitHub through gh by default. */
+  pullRequestFiles?: PullRequestFiles;
   /** Starts the dispatcher of queued launches; detached by default. */
   spawner?: Spawner;
   /**
@@ -348,7 +351,7 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
           interval = after.last_event_at !== lastEvent ? opts.minIntervalMs : Math.min(Math.max(interval * 2, opts.minIntervalMs), opts.maxIntervalMs);
         }
         // A stopped session whose pull requests ended is closed rather than asked whether it finished.
-        if (landed && closeIfPrEnded(paths, id, now(), watchConfig(paths), opts.pullRequest ?? pullRequestReader(realGh(opts.env, PR_READ_TIMEOUT_MS)))) {
+        if (landed && closeIfPrEnded(paths, id, now(), watchConfig(paths), opts.pullRequest ?? pullRequestReader(realGh(opts.env, PR_READ_TIMEOUT_MS)), opts.pullRequestFiles ?? pullRequestFilesReader(realGh(opts.env, PR_READ_TIMEOUT_MS)))) {
           // Its slot is free for a queued launch.
           try {
             kickQueue(paths, now(), opts.env, opts.spawner);
@@ -357,6 +360,7 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
           }
           continue;
         }
+        if (landed) warnHookFiles(paths, id, now(), opts.pullRequestFiles ?? pullRequestFilesReader(realGh(opts.env, PR_READ_TIMEOUT_MS)));
         // The question whether it finished, when the read found a closed turn to ask about; its answer is
         // read soon after.
         if (landed && askIfDue(paths, id, now(), opts)) interval = opts.minIntervalMs;
@@ -374,6 +378,46 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
   } finally {
     if (leased) releaseLease(paths, id, process.pid, handover ? now() : null);
   }
+}
+
+/**
+ * Reads the files of each pull request the session opened (or its end mark names) once, and raises a
+ * warning when one carries kharos's hook files, again only when a later read finds a different set of them. A pull request gh
+ * could not read, or whose settings.json diff it could not read, is read again after PR_STATE_TTL_MS.
+ */
+function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestFiles): void {
+  const s = loadRegistry(paths).sessions[id];
+  if (!s || s.step === 'closed') return;
+  if (s.pr_files_failed && now - Date.parse(s.pr_files_failed.at) < PR_STATE_TTL_MS) return;
+  const urls = [...new Set([...(s.prs_opened ?? []), ...(s.result.pr ? [s.result.pr] : [])])].filter((u) => !s.pr_files_checked?.[u] || s.pr_files_partial?.includes(u));
+  let failed: string | null = null;
+  for (const url of urls) {
+    const r = read(url);
+    if (!r.ok) {
+      failed = r.error;
+      continue;
+    }
+    if (r.settingsError !== undefined) failed = r.settingsError;
+    updateRegistry(paths, (reg) => {
+      const cur = reg.sessions[id];
+      if (!cur) return;
+      const prev = cur.pr_files_checked?.[url];
+      if (prev && !cur.pr_files_partial?.includes(url)) return;
+      cur.pr_files_checked = { ...cur.pr_files_checked, [url]: r.found };
+      const partial = (cur.pr_files_partial ?? []).filter((u) => u !== url);
+      if (r.settingsError !== undefined) cur.pr_files_partial = [...partial, url];
+      else if (cur.pr_files_partial) cur.pr_files_partial = partial;
+      if (!r.found.length || (prev && prev.join() === r.found.join())) return;
+      const ev = buildEvent(cur, 'session.pr_hook_files', cur.state, hookFilesWarning(url, r.found, r.settingsError !== undefined), now, url);
+      remember(cur, [ev]);
+      enqueue(paths, [ev]);
+    });
+  }
+  if (!urls.length || (failed === null && !s.pr_files_failed)) return;
+  updateRegistry(paths, (reg) => {
+    const cur = reg.sessions[id];
+    if (cur) cur.pr_files_failed = failed === null ? null : { at: new Date(now).toISOString(), error: failed };
+  });
 }
 
 /**

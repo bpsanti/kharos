@@ -10,6 +10,7 @@ import { lastActive, STOP_CONFIRM_READS } from './classify.ts';
 import type { WatchConfig } from './config.ts';
 import { enqueue, transition } from './events.ts';
 import type { PullRequestReader, PullRequestState } from './forge.ts';
+import { hookFilesLine, type PullRequestFiles } from './pr-files.ts';
 import { readStoredEvents, type LogEvent } from './logparse.ts';
 import type { Paths } from './paths.ts';
 import { loadRegistry, logPath, TERMINAL_STATES, updateRegistry, type Session } from './registry.ts';
@@ -74,7 +75,7 @@ function closeReason(prs: readonly string[], states: Record<string, PullRequestS
  * did. GitHub is asked outside the registry lock, and the session is closed only if no read changed it
  * meanwhile. A session the person closed already is closed quietly, as its other ends are.
  */
-export function closeIfPrEnded(paths: Paths, id: string, now: number, watch: WatchConfig, read: PullRequestReader): boolean {
+export function closeIfPrEnded(paths: Paths, id: string, now: number, watch: WatchConfig, read: PullRequestReader, files?: PullRequestFiles): boolean {
   const s = loadRegistry(paths).sessions[id];
   const prs = s?.prs_opened ?? [];
   if (!s || prs.length === 0) return false;
@@ -92,6 +93,8 @@ export function closeIfPrEnded(paths: Paths, id: string, now: number, watch: Wat
     }
     states[pr] = state;
   }
+  // A pull request that ended may still have carried kharos's hook files, merged or not: the close says so.
+  const warnings = ended && files ? prs.flatMap((pr) => hookFilesLine(files, pr, states[pr]) ?? []) : [];
   return updateRegistry(paths, (reg) => {
     const cur = reg.sessions[id];
     if (!cur) return false;
@@ -99,7 +102,7 @@ export function closeIfPrEnded(paths: Paths, id: string, now: number, watch: Wat
     cur.pr_check_failed = asked.failed === null ? null : { at: new Date(now).toISOString(), error: asked.failed };
     // A read that landed meanwhile may show the session at work again.
     if (!ended || cur.last_event_at !== s.last_event_at || cur.state !== s.state || cur.step !== 'open' || (cur.prs_opened?.length ?? 0) !== prs.length) return false;
-    enqueue(paths, transition(cur, { state: cur.state, notice: 'auto_closed', reason: closeReason(prs, states) }, now, watch.renotify_min, false, watch.remind_min));
+    enqueue(paths, transition(cur, { state: cur.state, notice: 'auto_closed', reason: warnings.length ? `closed; ${[...warnings.map((w) => `warning: ${w}`), closeReason(prs, states).replace(/^closed /, '')].join('; ')}` : closeReason(prs, states) }, now, watch.renotify_min, false, watch.remind_min));
     cur.step = 'closed';
     cur.closed_at = new Date(now).toISOString();
     cur.notice = null;

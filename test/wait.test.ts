@@ -7,7 +7,7 @@ import { readAuthStatus } from '../src/account.ts';
 import { main } from '../src/cli.ts';
 import { close, CommandError, followerProblems, list, result, sendMessage, show } from '../src/commands.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
-import { enqueue, readOutbox } from '../src/events.ts';
+import { buildEvent, enqueue, readOutbox } from '../src/events.ts';
 import { endProbe, reportAsk } from '../src/body.ts';
 import { followLoop } from '../src/follow.ts';
 import { deliver } from '../src/outputs/index.ts';
@@ -16,6 +16,9 @@ import { followerReport, HANDOVER_MS, liveFollowers, releaseLease, takeLease } f
 import { prepare } from '../src/launch.ts';
 import { activeCount, loadRegistry, updateRegistry } from '../src/registry.ts';
 import { acknowledge, followersToStart, headlessRead, PLUGIN_ROOT, stopKey, wait, type Reader, type WaitOptions } from '../src/wait.ts';
+import { type Gh } from '../src/forge.ts';
+import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from '../src/pr-files.ts';
+import { PR_STATE_TTL_MS } from '../src/pr-close.ts';
 import { NO_ANSWER_READS } from '../src/classify.ts';
 import { health } from '../src/follow.ts';
 import { captured, fixture, HEADS_OK, reportAnswers, response, sandbox, T0, withReport, writeConfig, type Sandbox, WIDE } from './helpers.ts';
@@ -85,6 +88,7 @@ function clocked(sb: Sandbox, start: number, read: Reader, extra: Partial<WaitOp
       return read(p, r, e, n + 4_000, ms);
     },
     account,
+    pullRequestFiles: () => ({ ok: true, found: [] }),
     ...extra,
   };
   // As the CLI does: the outcome is printed, and the alerts in it are acknowledged.
@@ -1074,4 +1078,237 @@ test('pr close: while gh fails, the pull request is asked about once per cache t
   assert.ok(calls[2]! - calls[1]! >= 5 * MIN);
   assert.equal(o.key, 'end:closed');
   assert.equal(loadRegistry(sb.paths).sessions[id]!.pr_check_failed, null);
+});
+
+// A pull request that carries kharos's hook files (#68): warned about wherever kharos sees a pull request, never blocked.
+const HOOK_FILES = ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json', '.claude/settings.json'];
+const SETTINGS_DIFF = [
+  'diff --git a/.claude/settings.json b/.claude/settings.json',
+  '--- a/.claude/settings.json',
+  '+++ b/.claude/settings.json',
+  '+        "command": "[ \\"$CLAUDE_CODE_REMOTE\\" != true ] || node \\"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-permission.mjs\\""',
+].join('\n');
+
+/** A gh that answers `pr view --json files` and `pr diff` for the pull request, and counts the calls. */
+function fakeFilesGh(files: string[], diff: string, calls: string[][] = []): Gh {
+  return (args) => {
+    calls.push(args);
+    if (args[1] === 'view') return { status: 0, stdout: JSON.stringify({ files: files.map((path) => ({ path, additions: 1, deletions: 0 })) }), stderr: '' };
+    if (args[1] === 'diff') return { status: 0, stdout: diff, stderr: '' };
+    return { status: 1, stdout: '', stderr: 'unexpected' };
+  };
+}
+const withFiles = pullRequestFilesReader(fakeFilesGh(HOOK_FILES, SETTINGS_DIFF));
+const noFiles = pullRequestFilesReader(fakeFilesGh(['README.md', 'src/index.ts'], ''));
+const FIX = /carries kharos's hook files, remove them before merging: /;
+
+test('pr files: the reader names the kharos files, settings.json only when its diff adds the hook entry, and nothing for another pull request', () => {
+  const r = withFiles(PR);
+  assert.deepEqual(r, { ok: true, found: [...HOOK_FILES].sort() });
+  assert.deepEqual(noFiles(PR), { ok: true, found: [] });
+  // settings.json changed for another reason is no warning; the one that only removes the entry is none either.
+  const other = ['diff --git a/.claude/settings.json b/.claude/settings.json', '+  "model": "x"', '-        "command": "node .claude/hooks/kharos-permission.mjs"'].join('\n');
+  assert.deepEqual(pullRequestFilesReader(fakeFilesGh(['.claude/settings.json'], other))(PR), { ok: true, found: [] });
+  assert.deepEqual(pullRequestFilesReader(() => ({ status: 1, stdout: '', stderr: 'HTTP 502' }))(PR), { ok: false, error: 'HTTP 502' });
+  // A diff GitHub refuses still leaves the files the list names; with none of them, gh could not tell.
+  const noDiff = (files: string[]): Gh => (args) => (args[1] === 'diff' ? { status: 1, stdout: '', stderr: 'HTTP 406: diff exceeded the maximum number of lines' } : fakeFilesGh(files, '')(args));
+  const refused = pullRequestFilesReader(noDiff(HOOK_FILES));
+  assert.deepEqual(refused(PR), { ok: true, found: ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/kharos-permissions.json'], settingsError: 'HTTP 406: diff exceeded the maximum number of lines' });
+  assert.match(hookFilesLine(refused, PR)!, /\.claude\/settings\.json could not be checked/);
+  assert.doesNotMatch(hookFilesLine(withFiles, PR)!, /could not be checked/);
+  assert.deepEqual(pullRequestFilesReader(noDiff(['.claude/settings.json']))(PR), { ok: false, error: 'HTTP 406: diff exceeded the maximum number of lines' });
+  const warning = hookFilesLine(withFiles, PR)!;
+  assert.match(warning, /\.claude\/hooks\/kharos-guard\.mjs, \.claude\/hooks\/kharos-permission\.mjs, \.claude\/kharos-permissions\.json, \.claude\/settings\.json/);
+  assert.match(warning, FIX);
+  assert.equal(hookFilesLine(noFiles, PR), null);
+});
+
+test('pr files: the follower warns once when a pull request the session opened carries them, and not for one that does not', async () => {
+  for (const [files, warned] of [[withFiles, true], [noFiles, false]] as const) {
+    const sb = sandbox();
+    const id = openOne(sb);
+    const o = await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+    const ev = journal(sb).filter((e) => e.event === 'session.pr_hook_files');
+    assert.equal(ev.length, warned ? 1 : 0);
+    if (warned) {
+      assert.equal(ev[0]!.class, 'needs_you');
+      assert.equal(ev[0]!.pr, PR);
+      assert.match(ev[0]!.reason, /kharos-permissions\.json/);
+      assert.match(ev[0]!.reason, FIX);
+      assert.match(o.report, /kharos-permissions\.json/);
+      assert.match(o.report.replace(/\s+/g, ' '), FIX);
+      assert.deepEqual(loadRegistry(sb.paths).sessions[id]!.pr_files_checked?.[PR], [...HOOK_FILES].sort());
+    } else {
+      assert.doesNotMatch(o.report, /hook files/);
+      assert.deepEqual(loadRegistry(sb.paths).sessions[id]!.pr_files_checked?.[PR], []);
+    }
+  }
+});
+
+test('pr files: the advice survives the follower\'s cut with a full side commit on a long pull request URL', async () => {
+  // A launch with a setup script: the three hook scripts, both config files, and the settings.json hook entry.
+  const sixFiles = ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-permissions.json', '.claude/kharos-setup.json', '.claude/settings.json'];
+  const long = 'https://github.com/acme-corporation-internal/payments-service-backend-monorepo/pull/123456';
+  const files = pullRequestFilesReader(fakeFilesGh(sixFiles, SETTINGS_DIFF));
+  const log = () => PR_OPENED.replace(PR, long);
+  // Open: the follower's warning.
+  let sb = sandbox();
+  openOne(sb);
+  const o = await clocked(sb, T0 + 40_000, reader(sb, log), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  assert.match(o.report.replace(/\s+/g, ' '), /carries kharos's hook files, remove them before merging/);
+  // Merged: the reason the session is closed with.
+  sb = sandbox();
+  openOne(sb);
+  let since: string | null = null;
+  let report = '';
+  for (let i = 0; i < 3 && since !== 'end:closed'; i++) {
+    const r = await clocked(sb, T0 + 40_000 + i * 6 * MIN, reader(sb, log), { send: () => {}, since, pullRequest: prReader(() => 'merged'), pullRequestFiles: files, maxMs: 10 * MIN }).run();
+    since = r.key;
+    report = r.report;
+  }
+  assert.equal(since, 'end:closed');
+  assert.match(report.replace(/\s+/g, ' '), /was merged with kharos's hook files, remove them from the branch it was merged into/);
+});
+
+test('pr files: the follower asks a gh that failed to read the files again only after PR_STATE_TTL_MS', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  let calls = 0;
+  let fail = true;
+  const files: PullRequestFiles = (url) => {
+    calls++;
+    return fail ? { ok: false, error: 'gh: HTTP 502' } : withFiles(url);
+  };
+  await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  assert.equal(calls, 1);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.pr_files_failed?.error, 'gh: HTTP 502');
+  assert.equal(journal(sb).filter((e) => e.event === 'session.pr_hook_files').length, 0);
+  fail = false;
+  await clocked(sb, T0 + 40_000 + PR_STATE_TTL_MS + MIN, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  assert.equal(calls, 2);
+  assert.equal(loadRegistry(sb.paths).sessions[id]!.pr_files_failed, null);
+  assert.equal(journal(sb).filter((e) => e.event === 'session.pr_hook_files').length, 1);
+});
+
+test('pr files: the follower warns about the files a refused diff leaves, and reads that pull request again for settings.json', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  let calls = 0;
+  let refuse = true;
+  const files: PullRequestFiles = (url) => {
+    calls++;
+    const r = withFiles(url);
+    return refuse && r.ok ? { ok: true, found: r.found.filter((f) => f !== '.claude/settings.json'), settingsError: 'HTTP 406' } : r;
+  };
+  await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  let ev = journal(sb).filter((e) => e.event === 'session.pr_hook_files');
+  assert.equal(calls, 1);
+  assert.equal(ev.length, 1);
+  assert.match(ev[0]!.reason, /settings\.json could not be checked/);
+  refuse = false;
+  await clocked(sb, T0 + 40_000 + PR_STATE_TTL_MS + MIN, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  ev = journal(sb).filter((e) => e.event === 'session.pr_hook_files');
+  assert.equal(calls, 2);
+  assert.equal(ev.length, 2);
+  assert.doesNotMatch(ev[1]!.reason, /could not be checked/);
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  assert.deepEqual(s.pr_files_checked?.[PR], [...HOOK_FILES].sort());
+  assert.deepEqual(s.pr_files_partial, []);
+  assert.equal(s.pr_files_failed, null);
+});
+
+test('pr files: warnings about two pull requests in the same second are two events', async () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  await clocked(sb, T0 + 40_000, reader(sb, () => PR_OPENED), { send: () => {}, pullRequest: prReader(() => 'open'), maxMs: 4 * MIN }).run();
+  const s = loadRegistry(sb.paths).sessions[id]!;
+  const a = buildEvent(s, 'session.pr_hook_files', s.state, 'a', T0, 'https://github.com/example/demo/pull/7');
+  const b = buildEvent(s, 'session.pr_hook_files', s.state, 'b', T0, 'https://github.com/example/demo/pull/8');
+  assert.notEqual(a.id, b.id);
+  assert.deepEqual([a.pr, b.pr], ['https://github.com/example/demo/pull/7', 'https://github.com/example/demo/pull/8']);
+});
+
+test('pr files: /kharos:result warns for a pull request that carries them, and says nothing for one that does not', () => {
+  for (const [files, warned] of [[withFiles, true], [noFiles, false]] as const) {
+    const sb = sandbox();
+    const id = openOne(sb);
+    updateRegistry(sb.paths, (reg) => {
+      reg.sessions[id]!.result.pr = PR;
+    });
+    // gh is not installed in the test's environment, so only the files reader answers.
+    const out = result(sb.paths, id, { ...sb.env, PATH: '' }, 'claude', files);
+    assert.match(out, /^PR: https:\/\/github\.com\/example\/demo\/pull\/7$/m);
+    if (warned) {
+      assert.match(out, /^warning: .*kharos-permissions\.json.*/m);
+      assert.match(out, FIX);
+    } else assert.doesNotMatch(out, /warning|hook files/);
+  }
+});
+
+test('pr files: /kharos:result gives the advice for a pull request gh shows merged', () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  updateRegistry(sb.paths, (reg) => {
+    reg.sessions[id]!.result.pr = PR;
+  });
+  const bin = path.join(path.dirname(sb.paths.registry), 'fake-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\necho "MERGED draft=false Fix the typo"\n', { mode: 0o755 });
+  const out = result(sb.paths, id, { ...sb.env, PATH: `${bin}:${process.env.PATH}` }, 'claude', withFiles);
+  assert.match(out, /^ +MERGED draft=false/m);
+  assert.match(out, /^warning: .*hook files, remove them from the branch it was merged into: /m);
+  assert.doesNotMatch(out, FIX);
+});
+
+test('pr files: closing a session whose pull request ended names the files in the reason, or nothing when it carried none', async () => {
+  for (const [files, warned] of [[withFiles, true], [noFiles, false]] as const) {
+    const sb = sandbox();
+    openOne(sb);
+    // The warning about the files reaches the follower first; the next wait closes the session.
+    let since: string | null = null;
+    let report = '';
+    for (let i = 0; i < 3 && since !== 'end:closed'; i++) {
+      const o = await clocked(sb, T0 + 40_000 + i * 6 * MIN, reader(sb, () => PR_OPENED), { send: () => {}, since, pullRequest: prReader(() => 'merged'), pullRequestFiles: files, maxMs: 10 * MIN }).run();
+      since = o.key;
+      report = o.report;
+    }
+    const ev = journal(sb).find((e) => e.event === 'session.auto_closed')!;
+    assert.equal(/kharos-permissions\.json/.test(ev.reason), warned);
+    // The advice survives the cut the follower's report makes.
+    if (warned) assert.match(report.replace(/\s+/g, ' '), /was merged with kharos's hook files, remove them from the branch it was merged into: .*kharos-permissions\.json/);
+    else assert.match(ev.reason, /^closed because the pull request it opened, .* was merged, and it sits idle: its turn closed with nothing declared$/);
+  }
+});
+
+test('pr files: the doctor warns about an open session\'s pull request that carries them, and not about one that does not', () => {
+  for (const [files, warned] of [[withFiles, true], [noFiles, false]] as const) {
+    const sb = sandbox();
+    const id = openOne(sb);
+    updateRegistry(sb.paths, (reg) => {
+      reg.sessions[id]!.prs_opened = [PR];
+    });
+    const checks = runDoctor(sb.paths, { now: T0 + 5 * MIN, env: sb.env }, { ...doctorDeps, pullRequestFiles: files }).filter((c) => c.name === 'pull request files');
+    assert.equal(checks.length, warned ? 1 : 0);
+    if (warned) {
+      assert.equal(checks[0]!.level, 'warn');
+      assert.match(checks[0]!.detail, /kharos-permissions\.json/);
+      assert.match(checks[0]!.fix?.join(' ') ?? '', /Remove those files/);
+    }
+  }
+});
+
+test('pr files: the doctor gives the advice for where the pull request stands', () => {
+  for (const [state, advice, fix] of [['merged', /remove them from the branch it was merged into/, /merged into/], ['closed', /closed without merging, carried kharos's hook files: [^:;]*$/, null]] as const) {
+    const sb = sandbox();
+    const id = openOne(sb);
+    updateRegistry(sb.paths, (reg) => {
+      reg.sessions[id]!.prs_opened = [PR];
+      reg.sessions[id]!.pr_states = { [PR]: { state, at: new Date(T0).toISOString() } };
+    });
+    const [check] = runDoctor(sb.paths, { now: T0 + 5 * MIN, env: sb.env }, { ...doctorDeps, pullRequestFiles: withFiles }).filter((c) => c.name === 'pull request files');
+    assert.match(check!.detail, advice);
+    assert.doesNotMatch(check!.detail, FIX);
+    if (fix) assert.match(check!.fix?.join(' ') ?? '', fix);
+    else assert.equal(check!.fix, undefined);
+  }
 });

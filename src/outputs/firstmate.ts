@@ -58,6 +58,8 @@ export function statusLine(ev: KharosEvent, mode: FirstmateMode, now: number, sh
       return `note ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}${where}`;
     case 'pr_opened':
       return `note ${at}: ${text(`kharos ${ev.session} opened a pull request (${ev.title})`)}${pr}`;
+    case 'pr_hook_files':
+      return `note ${at}: ${text(`kharos ${ev.session} ${ev.reason}`)}`;
     case 'queued':
       return `note ${at}: ${text(`kharos ${ev.session} queued for a free slot (${ev.title}): ${ev.reason}`)}`;
     case 'back':
