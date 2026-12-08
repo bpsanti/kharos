@@ -32,6 +32,7 @@
     ".claude-plugin",
     "agents",
     "hooks",
+    "!hooks/mod/test",
     "scripts",
     "skills",
     "assets/brand/png/icon-512.png",

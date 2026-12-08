@@ -24,6 +24,7 @@
     "src",
     "test",
     "cloud",
-    "experiments"
+    "experiments",
+    "hooks/mod/*.ts"
   ]
 }

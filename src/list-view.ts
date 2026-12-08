@@ -49,6 +49,8 @@ export interface ListSection {
 
 export interface ListView {
   sections: ListSection[];
+  /** The notice of a newer kharos that `kharos list` prints under the list; `--json` carries it here, once a day like the text. */
+  notice?: string | null;
 }
 
 const HEADS: Record<Group, (n: number) => string> = {

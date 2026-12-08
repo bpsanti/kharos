@@ -20,6 +20,11 @@ They check that a session ends only on its own end mark at a turn end, that no t
 FAST_CHECK_RUNS=20000 node --test --disable-warning=ExperimentalWarning test/endstate.test.ts
 ```
 
+The kharos mod (`hooks/mod/`) is tested twice.
+`test/mod.test.ts` runs its drawing code under Node, with elements that record what they get: the list and the checklist it draws lay out as the same text the CLI prints, with the theme colors, the bar and the cut at the edge where they belong.
+`hooks/mod/test/mod.test.ts` runs the mod itself in Claude Code's own test host, `claude plugin test`: what it answers to `/kharos:list`, what it draws in the output row and under a setup call, and that the skill answers wherever it does not draw.
+`test/mod.test.ts` runs those too, on a copy of the plugin's manifest and `hooks/` (`claude plugin test` takes every `*.test.ts` under its folder, and the Node tests are not its kind), whenever a `claude` as new as the manifest's `engines` is on the PATH, and skips them otherwise.
+
 ## Replaying your own sessions
 
 `test/replay.test.ts` replays synthetic logs of each kind of ending in the repository.
