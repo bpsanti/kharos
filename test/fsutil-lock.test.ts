@@ -38,23 +38,48 @@ function waitFor(file: string, ms = 10_000): void {
 
 const old = (p: string): void => fs.utimesSync(p, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
 
-test('two processes racing to take over the same stale lock never both enter', async () => {
+test('a process that found the lock stale does not take over the fresh lock another process created in its place', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kharos-lock-'));
   try {
-    for (let round = 0; round < 60; round++) {
-      const file = path.join(dir, `state-${round}.json`);
-      const go = path.join(dir, `go-${round}`);
-      const inside = path.join(dir, `inside-${round}`);
-      fs.mkdirSync(`${file}.lock`);
-      old(`${file}.lock`);
-      // Entering marks `inside` with mkdir, which fails if the other process is in there too.
-      const body = `withLock(file, () => { fs.mkdirSync(${JSON.stringify(inside)}); sleep(40); fs.rmdirSync(${JSON.stringify(inside)}); });`;
-      const both = Promise.all([child(file, go, body), child(file, go, body)]);
-      fs.writeFileSync(go, '');
-      const results = await both;
-      for (const r of results) assert.equal(r.code, 0, `round ${round}: a process entered while the other was inside\n${r.out}`);
-    }
+    const file = path.join(dir, 'state.json');
+    const lock = `${file}.lock`;
+    const go = path.join(dir, 'go');
+    const bSaw = path.join(dir, 'b-saw-stale');
+    const aIn = path.join(dir, 'a-in');
+    const inside = path.join(dir, 'inside');
+    fs.mkdirSync(lock);
+    old(lock); // a lock its dead holder left behind
+    fs.writeFileSync(go, '');
+    // Entering marks `inside` with mkdir, which fails if the other process is in there too.
+    // B pauses right after its stat finds the lock stale, until A has taken it over and holds a fresh one.
+    const b = child(
+      file,
+      go,
+      `const stat = fs.statSync;
+      let paused = false;
+      fs.statSync = (p, ...rest) => {
+        const s = stat(p, ...rest);
+        if (!paused && p === ${JSON.stringify(lock)}) {
+          paused = true;
+          fs.writeFileSync(${JSON.stringify(bSaw)}, '');
+          while (!fs.existsSync(${JSON.stringify(aIn)})) sleep(5);
+        }
+        return s;
+      };
+      withLock(file, () => { fs.mkdirSync(${JSON.stringify(inside)}); fs.rmdirSync(${JSON.stringify(inside)}); });`,
+    );
+    waitFor(bSaw);
+    const a = child(
+      file,
+      go,
+      `withLock(file, () => { fs.mkdirSync(${JSON.stringify(inside)}); fs.writeFileSync(${JSON.stringify(aIn)}, ''); sleep(500); fs.rmdirSync(${JSON.stringify(inside)}); });`,
+    );
+    const [ra, rb] = await Promise.all([a, b]);
+    assert.equal(ra.code, 0, `A failed\n${ra.out}`);
+    assert.equal(rb.code, 0, `B entered while A held the lock\n${rb.out}`);
+    assert.ok(!fs.existsSync(lock), 'the lock is released at the end');
   } finally {
+    fs.writeFileSync(path.join(dir, 'a-in'), ''); // never leave a child spinning
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

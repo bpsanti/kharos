@@ -74,25 +74,34 @@ function readOwner(dir: string): string | undefined {
   }
 }
 
+function lockAge(dir: string): number | undefined {
+  try {
+    return Date.now() - fs.statSync(dir).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Takes over the stale lock `lock` that was seen with the owner token `seen`.
- * The lock is renamed away first, and a rename can succeed for one process only, so only one process wins.
- * What was renamed is checked again: if it is not the stale lock that was seen (another process took it
- * over and created a fresh one between the check and the rename), it is put back.
+ * Takes over the lock `lock`, which was found stale.
+ * The lock is renamed away first: one rename can move a given directory, so only one process wins it.
+ * Between the check and the rename another process may have taken the stale lock over and created a fresh
+ * one in its place, so what was moved is checked again: a rename keeps the directory's mtime, and a lock
+ * that is no longer stale is put back.
  */
-function takeOver(lock: string, seen: string | undefined, token: string): void {
+function takeOver(lock: string, token: string): void {
   const grave = `${lock}.stale.${token}`;
   try {
     fs.renameSync(lock, grave);
   } catch {
     return; // gone, or another process won the takeover
   }
-  if (readOwner(grave) !== seen) {
+  if ((lockAge(grave) ?? 0) <= LOCK_STALE_MS) {
     try {
-      fs.renameSync(grave, lock); // fails if a lock exists again, in which case the grave is dropped below
+      fs.renameSync(grave, lock);
       return;
     } catch {
-      // fall through
+      // a lock exists again; the one moved away is dropped below
     }
   }
   fs.rmSync(grave, { recursive: true, force: true });
@@ -114,20 +123,19 @@ export function withLock<T>(file: string, fn: () => T): T {
       fs.mkdirSync(lock, { mode: 0o700 });
       try {
         fs.writeFileSync(path.join(lock, OWNER_FILE), token, { mode: 0o600 });
-      } catch {
-        // the lock was taken over before the token was written; the check on release covers it
+      } catch (err) {
+        // A takeover moved the fresh lock away for a moment and puts it back: this process holds nothing.
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        fs.rmSync(lock, { recursive: true, force: true });
+        throw err;
       }
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      let age = 0;
-      try {
-        age = Date.now() - fs.statSync(lock).mtimeMs;
-      } catch {
-        continue;
-      }
+      const age = lockAge(lock);
+      if (age === undefined) continue;
       if (age > LOCK_STALE_MS) {
-        takeOver(lock, readOwner(lock), token);
+        takeOver(lock, token);
         continue;
       }
       if (Date.now() > deadline) throw new Error(`kharos: ${lock} is held by another process`);

@@ -48,6 +48,9 @@
   The preflight suggests a rule the branch's hook allows all the same, since the side branch writes its own rules over the branch's.
 - When the launch branch itself carries the permission hook's files, the launch says so plainly (which launch they were written for, and what they do there) instead of "the suggested rules are on the branch already", and still writes its own rules to a side branch while that hook answers prompts there; when it has lapsed and the launch has no rule of its own, the session starts on the launch branch as before, and the lapsed rules get no new expiry.
   `/kharos:doctor` says until when a branch's hook rules act or that they expired, warns about rules written for a launch, and with the unblock preset no longer also says that every other prompt is denied.
+- Two kharos processes no longer both write the registry or a state file at once.
+  The lock kharos takes around those writes now records its owner, and a process releases only a lock it still owns.
+  When two processes find the same stale lock (one left behind by a process that died), only one of them takes it over.
 
 ## 0.6.0
 
