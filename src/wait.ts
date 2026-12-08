@@ -382,7 +382,7 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
 
 /**
  * Reads the files of each pull request the session opened (or its end mark names) once, and raises a
- * warning when one carries kharos's hook files, again only when a later read finds more. A pull request gh
+ * warning when one carries kharos's hook files, again only when a later read finds a different set of them. A pull request gh
  * could not read, or whose settings.json diff it could not read, is read again after PR_STATE_TTL_MS.
  */
 function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestFiles): void {
