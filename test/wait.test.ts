@@ -1100,7 +1100,7 @@ function fakeFilesGh(files: string[], diff: string, calls: string[][] = []): Gh 
 }
 const withFiles = pullRequestFilesReader(fakeFilesGh(HOOK_FILES, SETTINGS_DIFF));
 const noFiles = pullRequestFilesReader(fakeFilesGh(['README.md', 'src/index.ts'], ''));
-const FIX = /: remove them before merging/;
+const FIX = /carries kharos's hook files, remove them before merging: /;
 
 test('pr files: the reader names the kharos files, settings.json only when its diff adds the hook entry, and nothing for another pull request', () => {
   const r = withFiles(PR);
@@ -1143,6 +1143,31 @@ test('pr files: the follower warns once when a pull request the session opened c
       assert.deepEqual(loadRegistry(sb.paths).sessions[id]!.pr_files_checked?.[PR], []);
     }
   }
+});
+
+test('pr files: the advice survives the follower\'s cut with a full side commit on a long pull request URL', async () => {
+  // A launch with a setup script: the three hook scripts, both config files, and the settings.json hook entry.
+  const sixFiles = ['.claude/hooks/kharos-guard.mjs', '.claude/hooks/kharos-permission.mjs', '.claude/hooks/kharos-setup.mjs', '.claude/kharos-permissions.json', '.claude/kharos-setup.json', '.claude/settings.json'];
+  const long = 'https://github.com/acme-corporation-internal/payments-service-backend-monorepo/pull/123456';
+  const files = pullRequestFilesReader(fakeFilesGh(sixFiles, SETTINGS_DIFF));
+  const log = () => PR_OPENED.replace(PR, long);
+  // Open: the follower's warning.
+  let sb = sandbox();
+  openOne(sb);
+  const o = await clocked(sb, T0 + 40_000, reader(sb, log), { send: () => {}, pullRequest: prReader(() => 'open'), pullRequestFiles: files, maxMs: 4 * MIN }).run();
+  assert.match(o.report.replace(/\s+/g, ' '), /carries kharos's hook files, remove them before merging/);
+  // Merged: the reason the session is closed with.
+  sb = sandbox();
+  openOne(sb);
+  let since: string | null = null;
+  let report = '';
+  for (let i = 0; i < 3 && since !== 'end:closed'; i++) {
+    const r = await clocked(sb, T0 + 40_000 + i * 6 * MIN, reader(sb, log), { send: () => {}, since, pullRequest: prReader(() => 'merged'), pullRequestFiles: files, maxMs: 10 * MIN }).run();
+    since = r.key;
+    report = r.report;
+  }
+  assert.equal(since, 'end:closed');
+  assert.match(report.replace(/\s+/g, ' '), /was merged with kharos's hook files, remove them from the branch it was merged into/);
 });
 
 test('pr files: the follower asks a gh that failed to read the files again only after PR_STATE_TTL_MS', async () => {
@@ -1231,7 +1256,7 @@ test('pr files: /kharos:result gives the advice for a pull request gh shows merg
   fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\necho "MERGED draft=false Fix the typo"\n', { mode: 0o755 });
   const out = result(sb.paths, id, { ...sb.env, PATH: `${bin}:${process.env.PATH}` }, 'claude', withFiles);
   assert.match(out, /^ +MERGED draft=false/m);
-  assert.match(out, /^warning: .*: remove them from the branch it was merged into/m);
+  assert.match(out, /^warning: .*hook files, remove them from the branch it was merged into: /m);
   assert.doesNotMatch(out, FIX);
 });
 
@@ -1250,7 +1275,7 @@ test('pr files: closing a session whose pull request ended names the files in th
     const ev = journal(sb).find((e) => e.event === 'session.auto_closed')!;
     assert.equal(/kharos-permissions\.json/.test(ev.reason), warned);
     // The advice survives the cut the follower's report makes.
-    if (warned) assert.match(report.replace(/\s+/g, ' '), /was merged with kharos's hook files \(.*\): remove them from the branch it was merged into/);
+    if (warned) assert.match(report.replace(/\s+/g, ' '), /was merged with kharos's hook files, remove them from the branch it was merged into: .*kharos-permissions\.json/);
     else assert.match(ev.reason, /^closed because the pull request it opened, .* was merged, and it sits idle: its turn closed with nothing declared$/);
   }
 });
@@ -1273,7 +1298,7 @@ test('pr files: the doctor warns about an open session\'s pull request that carr
 });
 
 test('pr files: the doctor gives the advice for where the pull request stands', () => {
-  for (const [state, advice, fix] of [['merged', /remove them from the branch it was merged into/, /merged into/], ['closed', /closed without merging, carried kharos's hook files \([^)]*\)$/, null]] as const) {
+  for (const [state, advice, fix] of [['merged', /remove them from the branch it was merged into/, /merged into/], ['closed', /closed without merging, carried kharos's hook files: [^:;]*$/, null]] as const) {
     const sb = sandbox();
     const id = openOne(sb);
     updateRegistry(sb.paths, (reg) => {

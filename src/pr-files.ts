@@ -60,9 +60,9 @@ export function pullRequestFilesReader(gh: Gh): PullRequestFiles {
 export function hookFilesWarning(url: string, found: readonly string[], settingsUnchecked = false, state: PullRequestState = 'open'): string {
   const files = found.join(', ');
   const unchecked = settingsUnchecked ? `; ${SETTINGS_PATH} could not be checked${state === 'closed' ? '' : ', remove the kharos hook entry from it too if it adds one'}` : '';
-  if (state === 'closed') return `the pull request ${url}, closed without merging, carried kharos's hook files (${files})${unchecked}`;
-  if (state === 'merged') return `the pull request ${url} was merged with kharos's hook files (${files}): remove them from the branch it was merged into${unchecked}. They are the commit of a launch's side branch and run in every cloud session of that branch`;
-  return `the pull request ${url} carries kharos's hook files (${files}): remove them before merging${unchecked}. They are the commit of a launch's side branch and would run in every cloud session once merged (git rm them, or take that commit out with git rebase --onto <base> <side commit>, then push again)`;
+  if (state === 'closed') return `the pull request ${url}, closed without merging, carried kharos's hook files: ${files}${unchecked}`;
+  if (state === 'merged') return `the pull request ${url} was merged with kharos's hook files, remove them from the branch it was merged into: ${files}${unchecked}. They are the commit of a launch's side branch and run in every cloud session of that branch`;
+  return `the pull request ${url} carries kharos's hook files, remove them before merging: ${files}${unchecked}. They are the commit of a launch's side branch and would run in every cloud session once merged (git rm them, or take that commit out with git rebase --onto <base> <side commit>, then push again)`;
 }
 
 /** The line a check adds, or null when the pull request is clean or gh could not tell. */
