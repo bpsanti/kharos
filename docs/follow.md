@@ -82,23 +82,36 @@ The key is the open notice and when it opened, or `end:<state>` at the end, so t
 ### What following costs
 
 Reads use the plan of the account that launched the session.
-Every due read starts a reader, whether or not the session did anything since the last one, until the session ends or you close it; a session that waits on you is still read.
-These are rough figures for one session followed alone, with the default Haiku model (Haiku 5.5 as of December 2026):
+Every due read is made, whether or not the session did anything since the last one, until the session ends or you close it; a session that waits on you is still read.
 
-| Per session-hour | Quiet (a read about every 60 s) | Busy (a read about every 15 s, plus the time each takes) |
+The cost has two parts:
+
+- each reader: its own prompt and the tools it carries, about 9,000 input tokens, nearly all of them cached, paid once per round however many sessions are in it;
+- each session in the round: its call and the one short line that answers it, about 300 input and 100 output tokens, which does not grow with the session's log.
+
+An archive check, every sixth read of a session, comes after the log reads and costs its round about 5,000 tokens more.
+
+A follower alone reads about every 60 seconds while its session is quiet, and about every 20 seconds (the 15-second interval plus the read) while it is busy.
+So following one session takes about 0.6 to 1.8 million tokens an hour, and each extra session about 0.1 to 0.4 million more.
+
+How much is shared depends on how often the followers come due together.
+A new round waits two seconds for others, and a follower due within the next 5 seconds joins it; nothing else aligns them.
+Followers that shared a round and keep the same interval come due together again.
+Busy sessions end up sharing most rounds.
+Quiet sessions, with 60 seconds between reads, often stay apart, so their rounds, each paying for a reader, grow with their number.
+
+Rough figures per hour, for one Claude account with the default Haiku model (Haiku 5.5 as of December 2026):
+
+| Sessions followed | All quiet: rounds, tokens, API price | All busy: rounds, tokens, API price |
 |---|---|---|
-| Reads | about 55 | up to about 180 |
-| Tokens | about 0.5 million | about 1.6 million |
-| At API prices | about $0.01 to $0.03 | about $0.03 to $0.10 |
+| 1 | 60, 0.6 million, $0.01 to $0.03 | 190, 1.8 million, $0.03 to $0.10 |
+| 4 | 170, 1.7 million, $0.03 to $0.11 | 170, 2.1 million, $0.06 to $0.17 |
+| 10 | 270, 2.9 million, $0.06 to $0.20 | 160, 2.5 to 3.5 million, $0.10 to $0.26 |
 
-One read is about 9,000 input tokens, nearly all of them read from the prompt cache, and about 100 output tokens.
-It does not grow with the session's log, since the reader sees one short line per call.
-The lower price of each range assumes each read finds all of its prompt in the cache.
-The upper price assumes about 2,000 of the 9,000 input tokens are written to the cache again, at the 1-hour cache write price, and the rest are read from it.
-Reads of one session come a minute apart or less and the reader writes 1-hour cache entries, so the cache stays warm between them.
-A read with nothing cached, such as the first one, costs several times more than the upper price implies.
-A round of several sessions costs less than as many reads alone, because they share the reader's own prompt.
-The `kharos:follow` agent adds about 50,000 Haiku tokens, under one cent, in a quiet hour; `kharos follow` has no agent.
+The lower price assumes each read finds all of its prompt in the cache.
+The upper price assumes about 2,000 input tokens of each round are written to the cache again, at the 1-hour cache write price.
+Reads come a minute apart or less and the reader writes 1-hour cache entries, so the cache stays warm between them; a read with nothing cached, such as the first one, costs several times more.
+The `kharos:follow` agent of each session adds about 50,000 Haiku tokens, under one cent, in a quiet hour; `kharos follow` has no agent.
 
 The dollar figures are what the same tokens would cost on the API, by [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for Haiku 5.5 (prompts up to 100,000 tokens); a subscription is not billed per token.
 Anthropic publishes no token size for plan limits, so kharos cannot say what share of a plan this is.

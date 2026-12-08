@@ -82,8 +82,8 @@ A desktop notification, a file and a command go out from a follower process even
 | A repository whose own hooks and `.claude/settings.json` must load in the session | Any cloud session on that one repository: `claude --cloud`, claude.ai/code or kharos, since all of them load what is in the clone |
 
 A cloud session spends your plan usage like any other session, and its work comes back as a branch or a pull request, not as files in your checkout.
-Following it spends plan usage too: kharos reads its log with a small Haiku call every 15 to 60 seconds until it ends or you close it, roughly 0.5 to 1.6 million tokens per session-hour, nearly all of them cached input.
-At Haiku 5.5 API prices, with the prompt cache warm between reads, that is about $0.01 to $0.10 per session-hour, less per session when several are followed together; Anthropic publishes no token size for plan limits, so there is no percentage of a plan to give ([what following costs](docs/follow.md#what-following-costs)).
+Following spends plan usage too: about 0.6 to 1.8 million Haiku tokens an hour for the reader that follows one session, plus about 0.1 to 0.4 million for each extra one, since sessions read at the same moment share a reader.
+At Haiku 5.5 API prices that is about $0.01 to $0.10 an hour, plus $0.005 to $0.02 per extra session; Anthropic publishes no token size for plan limits, so there is no percentage of a plan to give ([what following costs](docs/follow.md#what-following-costs)).
 
 ## Requirements
 
