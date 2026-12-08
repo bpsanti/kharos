@@ -5,21 +5,89 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { columnsShown, footerLine as modFooter, HEADS, listTree, QUESTION_LABEL, setupHeading, setupTree, TEXT_ELEMENTS, TITLE_ROOM, toText, WAITING_NOTE, type Node, type Props } from '../hooks/mod/draw.ts';
+import { columnsShown, footerLine as modFooter, HEADS, listTree, QUESTION_LABEL, setupHeading, setupTree, TITLE_ROOM, WAITING_NOTE, type Elements, type Node, type Props } from '../hooks/mod/draw.ts';
 import { listArgs, setupRepo } from '../hooks/mod/match.ts';
 import { footerLine, QUESTION_LABEL as CLI_QUESTION_LABEL, renderListView, type ListModel, type ListRow, type ListView } from '../src/list-view.ts';
 import { painter, PLAIN, WIDTH } from '../src/render.ts';
 import { formatSetup, setupView, type SetupResult } from '../src/setup.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MOD = path.join(ROOT, 'hooks', 'mod');
 
 interface El {
   type: string;
   props: Props;
 }
-const el = TEXT_ELEMENTS;
-const plain = (n: Node | null, width = 10_000) => toText(n, width);
+
+/** Elements that only record what they were given, to read the tree back. */
+const el: Elements = {
+  Box: (props) => ({ type: 'Box', props }),
+  Text: (props) => ({ type: 'Text', props }),
+  Link: (props) => ({ type: 'Link', props }),
+};
+
+// A tree laid out as a terminal lays it out, as plain text, to compare with the CLI's text: rows put their cells
+// side by side with their gap, a cell that may shrink takes the room the others leave, columns go one under the
+// other, padding goes on the left; a text cut at the edge ends in an ellipsis, and a text that wraps goes on
+// under its own start.
+
+function inline(n: Node | string): string {
+  if (typeof n === 'string') return n;
+  const e = n as El;
+  if (e.type === 'Link') return String(e.props.label ?? e.props.href ?? '');
+  return (e.props.children ?? []).map(inline).join('');
+}
+
+function clipTo(s: string, width: number): string {
+  const chars = [...s];
+  return chars.length <= width ? s : `${chars.slice(0, Math.max(0, width - 1)).join('')}…`;
+}
+
+function wrapTo(s: string, width: number): string[] {
+  const out: string[] = [];
+  for (const para of s.split('\n')) {
+    let line = '';
+    for (const word of para.split(' ')) {
+      if (line && [...line].length + 1 + [...word].length > width) {
+        out.push(line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+const width = (l: string) => [...l].length;
+
+function layout(n: Node | string, room: number): string[] {
+  const e = n as El;
+  if (typeof n === 'string' || e.type !== 'Box') {
+    const text = inline(n);
+    const wrap = typeof n === 'string' ? undefined : e.props.wrap;
+    return wrap === 'wrap' ? wrapTo(text, room) : text.split('\n').map((l) => clipTo(l, room));
+  }
+  const pad = ' '.repeat(Number(e.props.paddingLeft ?? 0));
+  const inner = Math.min(typeof e.props.width === 'number' ? e.props.width : room, room) - pad.length;
+  const children = e.props.children ?? [];
+  let out: string[];
+  if (e.props.flexDirection === 'row') {
+    const gap = Number(e.props.columnGap ?? 0);
+    const fixed = children.map((c) => (typeof c !== 'string' && (c as El).props.flexShrink === 0 ? Math.max(0, ...layout(c, Number.MAX_SAFE_INTEGER).map(width)) : null));
+    const left = Math.max(1, inner - fixed.reduce<number>((a, w) => a + (w ?? 0), 0) - gap * Math.max(0, children.length - 1));
+    const parts = children.map((c, i) => layout(c, fixed[i] ?? left));
+    const widths = parts.map((p, i) => fixed[i] ?? Math.max(0, ...p.map(width)));
+    out = Array.from({ length: Math.max(0, ...parts.map((p) => p.length)) }, (_, i) =>
+      parts.map((p, j) => (j === parts.length - 1 ? (p[i] ?? '') : (p[i] ?? '') + ' '.repeat(Math.max(0, widths[j]! - width(p[i] ?? ''))))).join(' '.repeat(gap)),
+    );
+  } else out = children.flatMap((c) => layout(c, inner));
+  return out.map((l) => `${pad}${l}`);
+}
+
+/** A tree as plain text, no line wider than `room`. */
+const plain = (n: Node | null, room = 10_000) =>
+  layout(n, room)
+    .map((l) => l.trimEnd())
+    .join('\n');
 
 /** Every element of a tree, depth first. */
 function all(n: Node | string): El[] {
@@ -106,15 +174,6 @@ test('mod: theme colors, bold ids, the bar along the waiting group alone, dim de
   assert.equal(textOf(tree, /^Migrate the date parser/)?.props.wrap, 'truncate-end');
 });
 
-test('mod: as text, the list keeps within the width, cutting what does not fit with an ellipsis', () => {
-  const long = { ...VIDEO, rows: VIDEO.rows.map((r) => ({ ...r, title: `${r.title}, ${'and more words '.repeat(6)}` })) };
-  for (const w of [98, 72, 50]) {
-    const lines = plain(listTree(el, one(long), w), w).split('\n');
-    assert.ok(lines.every((l) => [...l].length <= w), `${w}:\n${lines.join('\n')}`);
-    assert.ok(lines.some((l) => l.endsWith('…')), String(w));
-  }
-});
-
 test('mod: a narrow terminal drops the last event, then the turn, then the age, so the title keeps its room', () => {
   const shown = (w: number) => [...columnsShown(VIDEO.rows, w)].sort().join(',');
   assert.equal(shown(100), 'age,last,turn');
@@ -179,27 +238,6 @@ test('mod: draws under the setup commands the skill runs, and under no other com
   assert.equal(setupRepo(skill), 'acme/parser');
   assert.equal(setupRepo('kharos setup --repo=acme/parser.js --permissions as-is'), 'acme/parser.js');
   for (const other of ['ls', 'kharos list', `${skill} --json`, 'kharos setup --last --json', 'kharos setup acme/parser', 'echo kharos-setup --repo a/b', undefined]) assert.equal(setupRepo(other), null, String(other));
-});
-
-/** The files the mod loads: its module and what it imports. */
-function modFiles(): string[] {
-  return fs.readdirSync(MOD).filter((f) => /\.(js|ts)$/.test(f)).map((f) => path.join(MOD, f));
-}
-
-test('mod: its files are ES modules that import only each other, as Claude Code requires of a hooks module', () => {
-  assert.deepEqual(modFiles().map((f) => path.basename(f)).sort(), ['draw.ts', 'match.ts', 'register.js']);
-  for (const file of modFiles()) {
-    const source = fs.readFileSync(file, 'utf8');
-    assert.doesNotMatch(source, /\brequire\s*\(|\bimport\s*\(/, file);
-    for (const m of source.matchAll(/^import\s+(type\s+)?[^'"]*from\s+'([^']+)'/gm)) {
-      // A type import is erased before the module loads; every other import is a file of the mod.
-      if (m[1]) continue;
-      assert.match(m[2]!, /^\.\/[\w-]+\.(js|ts)$/, `${path.basename(file)} imports ${m[2]}`);
-      assert.ok(fs.existsSync(path.join(MOD, m[2]!)), m[2]);
-    }
-  }
-  const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')) as { modules: string[] };
-  assert.deepEqual(hooks.modules, ['./mod/register.js']);
 });
 
 /** The version of the `claude` on PATH, or null. */

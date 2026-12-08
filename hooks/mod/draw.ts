@@ -3,8 +3,7 @@
 // The text layouts of src/list-view.ts and src/setup.ts stay the reference: the same groups, words and order,
 // with the theme's colors. The list cuts what does not fit with an ellipsis; the checklist keeps every word,
 // since the person reads it to answer.
-// The same tree also lays out as plain text (`toText`), for the surfaces that show a command's text and draw
-// no tree. Pure: no Node.js and no mods API, so the mod can load it and the tests of the CLI can run it.
+// Pure: no Node.js and no mods API, so the mod can load it and the tests of the CLI can run it.
 
 import type { ListModel, ListRow, ListView, Tone } from '../../src/list-view.ts';
 import type { SetupView } from '../../src/setup.ts';
@@ -212,35 +211,7 @@ export function setupTree(el: Elements, v: SetupView, width: number): Node | nul
   return el.Box({ flexDirection: 'column', width, children: lines });
 }
 
-// The plain text of a tree: what a surface that draws no tree shows. Rows lay their cells side by side with their
-// gap, a cell that may shrink takes the room the others leave, columns go one under the other, padding and the
-// quote border's bar go on the left; a text cut at the edge ends in an ellipsis, and a text that wraps goes on
-// under its own start.
-
-interface Drawn {
-  type: string;
-  props: Props;
-}
-
-/** Elements that only record what they were given, for `toText`. */
-export const TEXT_ELEMENTS: Elements = {
-  Box: (props) => ({ type: 'Box', props }),
-  Text: (props) => ({ type: 'Text', props }),
-  Link: (props) => ({ type: 'Link', props }),
-};
-
-function inline(n: Child): string {
-  if (typeof n === 'string') return n;
-  const e = n as Drawn;
-  if (e.type === 'Link') return String(e.props.label ?? e.props.href ?? '');
-  return (e.props.children ?? []).map(inline).join('');
-}
-
-function clipTo(s: string, width: number): string {
-  const chars = [...s];
-  return chars.length <= width ? s : `${chars.slice(0, Math.max(0, width - 1)).join('')}…`;
-}
-
+/** A text cut into lines no wider than `width`, at spaces, each paragraph on lines of its own. */
 function wrapTo(s: string, width: number): string[] {
   const out: string[] = [];
   for (const para of s.split('\n')) {
@@ -254,40 +225,4 @@ function wrapTo(s: string, width: number): string[] {
     out.push(line);
   }
   return out;
-}
-
-function natural(n: Child): number {
-  return Math.max(0, ...layout(n, Number.MAX_SAFE_INTEGER).map(cols));
-}
-
-function layout(n: Child, width: number): string[] {
-  const e = n as Drawn;
-  if (typeof n === 'string' || e.type !== 'Box') {
-    const text = inline(n);
-    const wrap = typeof n === 'string' ? undefined : e.props.wrap;
-    return wrap === 'wrap' ? wrapTo(text, width) : text.split('\n').map((l) => clipTo(l, width));
-  }
-  const bar = e.props.borderStyle === 'quote' ? '▎' : '';
-  const pad = ' '.repeat(Number(e.props.paddingLeft ?? 0));
-  const inner = Math.min(typeof e.props.width === 'number' ? e.props.width : width, width) - cols(bar) - pad.length;
-  const children = e.props.children ?? [];
-  let out: string[];
-  if (e.props.flexDirection === 'row') {
-    const gap = Number(e.props.columnGap ?? 0);
-    const fixed = children.map((c) => (typeof c !== 'string' && (c as Drawn).props.flexShrink === 0 ? natural(c) : null));
-    const room = Math.max(1, inner - fixed.reduce<number>((a, w) => a + (w ?? 0), 0) - gap * Math.max(0, children.length - 1));
-    const parts = children.map((c, i) => layout(c, fixed[i] ?? room));
-    const widths = parts.map((p, i) => fixed[i] ?? Math.max(0, ...p.map(cols)));
-    out = Array.from({ length: Math.max(0, ...parts.map((p) => p.length)) }, (_, i) =>
-      parts.map((p, j) => (j === parts.length - 1 ? (p[i] ?? '') : (p[i] ?? '') + ' '.repeat(Math.max(0, widths[j]! - cols(p[i] ?? ''))))).join(' '.repeat(gap)),
-    );
-  } else out = children.flatMap((c) => layout(c, inner));
-  return out.map((l) => `${bar}${pad}${l}`);
-}
-
-/** A tree as plain text, no line wider than `width`. */
-export function toText(tree: Node, width: number): string {
-  return layout(tree, width)
-    .map((l) => l.trimEnd())
-    .join('\n');
 }

@@ -59,7 +59,8 @@ The plugin runs `kharos` by itself; from a shell of your own, install it with `n
 `kharos help` prints every command with its flags.
 A command refuses any flag it does not take.
 
-`kharos list --json` prints the list as data, with the notice of a newer release, when there is one, as a field.
+`kharos list --json` prints the list as data, with the notice of a newer release, when there is one, as a field, and the text `kharos list` prints (the notice at its end) as `text`.
+The mod shows that text, in a code block, to an app beside the terminal that draws no list, such as a phone.
 `kharos setup --last --json` prints the checklist the last `kharos setup` printed on this account, with when it printed it (epoch milliseconds), for the mod; a setup run with `--json` does not change it.
 
 `kharos env` lists the cloud environments `/kharos:setup` saved on this machine, and `kharos env show <owner/repo>` prints one.

@@ -2,14 +2,14 @@
 // It draws two things in the transcript, in the theme's colors, without a turn of the model:
 // - /kharos:list: where the terminal or the desktop app shows the session, it answers the command from
 //   `kharos list --json` and draws the list in the command's output row; another app attached beside them
-//   (a phone) shows the same list as text, laid out from the same tree. The model reads the list as data.
+//   (a phone) shows the text `kharos list` prints, which that JSON carries. The model reads the list as data.
 // - the checklist a `kharos setup` call prints: drawn, from `kharos setup --last --json`, in a row placed right
 //   under that call; the model still reads the whole output, and is told the person already sees the list.
 // It only draws: the CLI prints the same text with or without it. Where nothing draws (VS Code, `claude -p`),
 // when anything here fails, or when mods are off, the skills answer with that text as before.
 // A hooks module has no Node.js and calls Claude Code only through `$`, each call written out in full.
 
-import { listTree, setupTree, TEXT_ELEMENTS, toText } from './draw.ts'
+import { listTree, setupTree } from './draw.ts'
 import { listArgs, setupRepo } from './match.ts'
 
 /** Entries kept to draw rows again, as on a scroll; older ones have long scrolled out of the transcript. */
@@ -37,11 +37,6 @@ async function kharos($, args) {
   return ran.exitCode === 0 ? JSON.parse(ran.stdout) : null
 }
 
-/** The widest line of the list as text: Claude Code indents a command's output and fences it. */
-function textWidth(columns) {
-  return Math.max(40, Math.min(98, columns - 8))
-}
-
 /** The width of a drawing in the transcript: as wide as it, two columns free at the right edge as for a reply. */
 function drawWidth(e) {
   return Math.max(40, (e.viewport ? e.viewport.columns : 100) - 2)
@@ -67,7 +62,7 @@ export function register(on) {
     const view = await kharos($, ['list', ...args, '--json'])
     if (view === null) return next(e)
     // On a line of its own: the row starts with the plugin's name.
-    const text = '\n```\n' + toText(listTree(TEXT_ELEMENTS, view, textWidth(e.presentation ? e.presentation.columns : 80)), Number.MAX_SAFE_INTEGER) + '\n```'
+    const text = '\n```\n' + view.text + '\n```'
     remember(lists, text, view)
     return { text, isTextDisplayOnly: true, context: [LIST_CONTEXT + JSON.stringify(view)] }
   })

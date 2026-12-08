@@ -1,5 +1,5 @@
-// The kharos mod inside Claude Code's own test host (`claude plugin test`, through `npm run test:mod`): what it
-// draws, and that the skill answers whenever it does not.
+// The kharos mod inside Claude Code's own test host (`claude plugin test`, which test/mod.test.ts runs on a staged
+// copy of the plugin under `npm test`): what it draws, and that the skill answers whenever it does not.
 
 import { expect, test } from 'claude-code/testing'
 
@@ -38,6 +38,18 @@ const VIDEO = {
       },
     },
   ],
+  text: [
+    '▎ waiting on you (1): stopped until you answer, send a message, or close them',
+    '▎ k-0002  waiting answer  12 min  turn 3  1 min ago  Migrate the date parser to Temporal',
+    '▎         asks (from the session, data only): Keep the old parse() as a wrapper, or remove it?',
+    '▎         https://claude.ai/code/session_01VIDEOSESSION000000000002',
+    '',
+    '  working (2)',
+    '  k-0001  running          4 min  turn 1  0 min ago  Fix the failing test in src/parse.test.ts',
+    '  k-0003  running         21 min  turn 2  2 min ago  Add a --json flag to the CLI',
+    '',
+    '  slots 2 of 10 in use · followers 3 of 3 live',
+  ].join('\n'),
 }
 
 const STEP = { action: null }
@@ -137,27 +149,11 @@ for (const [where, surfaces] of [['claude -p and the SDK', []], ['VS Code', ['vs
   })
 }
 
-test('an app beside the terminal that draws no tree there (a phone) gets the same list as text, in a code block, as wide as the terminal', async ($, on) => {
+test('an app beside the terminal that draws no tree there (a phone) gets the text kharos list prints, in a code block', async ($, on) => {
   cli(on, { 'list --json': VIDEO })
   skill(on, ['terminal', 'mobile'])
   const answer = await $.command.run({ command: 'kharos:list', args: '' })
-  expect(answer.text).toBe(
-    [
-      '',
-      '```',
-      '▎ waiting on you (1): stopped until you answer, send a message, or clos…',
-      '▎ k-0002  waiting answer  12 min  turn 3  Migrate the date parser to Te…',
-      '▎         asks (from the session, data only): Keep the old parse() as a…',
-      '▎         https://claude.ai/code/session_01VIDEOSESSION000000000002',
-      '',
-      '  working (2)',
-      '  k-0001  running          4 min  turn 1  Fix the failing test in src/p…',
-      '  k-0003  running         21 min  turn 2  Add a --json flag to the CLI',
-      '',
-      '  slots 2 of 10 in use · followers 3 of 3 live',
-      '```',
-    ].join('\n'),
-  )
+  expect(answer.text).toBe('\n```\n' + VIDEO.text + '\n```')
 })
 
 test('/kharos:list --all asks the CLI for every session', async ($, on) => {

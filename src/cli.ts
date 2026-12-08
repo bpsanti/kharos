@@ -46,7 +46,7 @@ import { addAccount, claudeOn, configDirNote, launchTarget, loadDeclared, locate
 import { declareDetected, detectAccounts, formatDetection } from './detect.ts';
 import { elsewhereNote, healthAll, listView, pinAccount, showAccounts } from './account-commands.ts';
 import { renderListView, type ListView } from './list-view.ts';
-import { lookFor } from './render.ts';
+import { lookFor, PLAIN } from './render.ts';
 import { fireElsewhere, fireHint, readElsewhere } from './fire.ts';
 import type { Session } from './registry.ts';
 import { acknowledge, ROLE_ENV, wait, WAIT_DEFAULTS } from './wait.ts';
@@ -337,10 +337,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       }
       case 'list': {
         const opts = { all: args.flags.all === true, now };
-        // The same list as data, for a program that draws it (the kharos mod of Claude Code): no color, and the
-        // update notice as a field, since that program shows it in place of the text.
+        // The same list as data, for a program that draws it (the kharos mod of Claude Code): no color, the update
+        // notice as a field, and the text `kharos list` prints, for where that program draws nothing.
         if (args.flags.json === true) {
-          out(JSON.stringify({ ...(await listView(paths, env, opts)), notice: updateNotice(paths, env, now) } satisfies ListView));
+          const view = await listView(paths, env, opts);
+          const notice = updateNotice(paths, env, now);
+          out(JSON.stringify({ ...view, notice, text: renderListView(view, PLAIN) + (notice ? `\n${notice}` : '') } satisfies ListView));
           return 0;
         }
         out(renderListView(await listView(paths, env, opts), lookFor(process.stdout, env)));

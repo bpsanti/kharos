@@ -346,3 +346,21 @@ test('cli: list adds the notice once, from the cache, and not when it is turned 
   const off = await captured(() => main(['list'], env, () => ''));
   assert.doesNotMatch(off.stdout, /is available/);
 });
+
+test('cli: list --json carries the notice, once, both as a field and at the end of the text kharos list prints', async () => {
+  const printed = sandbox();
+  writeConfig(printed);
+  writeCache(printed, { checked_at: new Date().toISOString(), latest: '99.0.0' });
+  const text = await captured(() => main(['list'], online(printed), () => ''));
+  const sb = sandbox();
+  writeConfig(sb);
+  const env = online(sb);
+  writeCache(sb, { checked_at: new Date().toISOString(), latest: '99.0.0' });
+  const first = JSON.parse((await captured(() => main(['list', '--json'], env, () => ''))).stdout) as { notice: string | null; text: string };
+  assert.match(first.notice ?? '', /^kharos 99\.0\.0 is available/);
+  assert.equal(first.text, text.stdout.trimEnd());
+  assert.ok(first.text.endsWith(`\n${first.notice}`));
+  const second = JSON.parse((await captured(() => main(['list', '--json'], env, () => ''))).stdout) as { notice: string | null; text: string };
+  assert.equal(second.notice, null);
+  assert.doesNotMatch(second.text, /is available/);
+});

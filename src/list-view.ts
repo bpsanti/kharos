@@ -51,6 +51,8 @@ export interface ListView {
   sections: ListSection[];
   /** The notice of a newer kharos that `kharos list` prints under the list; `--json` carries it here, once a day like the text. */
   notice?: string | null;
+  /** The plain text `kharos list` prints, the notice included; `--json` carries it for where the list is not drawn. */
+  text?: string;
 }
 
 const HEADS: Record<Group, (n: number) => string> = {
