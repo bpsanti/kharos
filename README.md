@@ -83,7 +83,7 @@ A desktop notification, a file and a command go out from a follower process even
 
 A cloud session spends your plan usage like any other session, and its work comes back as a branch or a pull request, not as files in your checkout.
 Following it spends plan usage too: kharos reads its log with a small Haiku call every 15 to 60 seconds until it ends or you close it, roughly 0.5 to 1.6 million tokens per session-hour, nearly all of them cached input.
-At Haiku 5.5 API prices that is about $0.01 to $0.10 per session-hour, less per session when several are followed together; Anthropic publishes no token size for plan limits, so there is no percentage of a plan to give ([what following costs](docs/follow.md#what-following-costs)).
+At Haiku 5.5 API prices, with the prompt cache warm between reads, that is about $0.01 to $0.10 per session-hour, less per session when several are followed together; Anthropic publishes no token size for plan limits, so there is no percentage of a plan to give ([what following costs](docs/follow.md#what-following-costs)).
 
 ## Requirements
 

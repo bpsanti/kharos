@@ -93,7 +93,10 @@ These are rough figures for one session followed alone, with the default Haiku m
 
 One read is about 9,000 input tokens, nearly all of them read from the prompt cache, and about 100 output tokens.
 It does not grow with the session's log, since the reader sees one short line per call.
-The lower price of each range is for reads that find the prompt cache warm.
+The lower price of each range assumes each read finds all of its prompt in the cache.
+The upper price assumes about 2,000 of the 9,000 input tokens are written to the cache again, at the 1-hour cache write price, and the rest are read from it.
+Reads of one session come a minute apart or less and the reader writes 1-hour cache entries, so the cache stays warm between them.
+A read with nothing cached, such as the first one, costs several times more than the upper price implies.
 A round of several sessions costs less than as many reads alone, because they share the reader's own prompt.
 The `kharos:follow` agent adds about 50,000 Haiku tokens, under one cent, in a quiet hour; `kharos follow` has no agent.
 
