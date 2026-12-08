@@ -94,7 +94,7 @@ export function closeIfPrEnded(paths: Paths, id: string, now: number, watch: Wat
     states[pr] = state;
   }
   // A pull request that ended may still have carried kharos's hook files, merged or not: the close says so.
-  const warnings = ended && files ? prs.flatMap((pr) => hookFilesLine(files, pr) ?? []) : [];
+  const warnings = ended && files ? prs.flatMap((pr) => hookFilesLine(files, pr, states[pr]) ?? []) : [];
   return updateRegistry(paths, (reg) => {
     const cur = reg.sessions[id];
     if (!cur) return false;

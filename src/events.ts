@@ -60,12 +60,13 @@ export function isTerminalNotice(n: NoticeKind | null): boolean {
   return n !== null && TERMINAL.has(n);
 }
 
-export function buildEvent(s: Session, name: EventName, previousState: string, reason: string, now: number): KharosEvent {
+/** pr: the pull request the event is about; it is part of the id, so two pull requests seen in the same second raise two events. */
+export function buildEvent(s: Session, name: EventName, previousState: string, reason: string, now: number, pr?: string): KharosEvent {
   const kind = name.slice('session.'.length);
   const at = new Date(now).toISOString();
   const ev: KharosEvent = {
     schema: EVENT_SCHEMA,
-    id: `${s.id}:${kind}:${Math.floor(now / 1000)}`,
+    id: `${s.id}:${kind}${pr ? `:${pr.split('/').pop()}` : ''}:${Math.floor(now / 1000)}`,
     event: name,
     class: classOf(name),
     session: s.id,
@@ -76,7 +77,7 @@ export function buildEvent(s: Session, name: EventName, previousState: string, r
     at,
     url: s.url,
     repo: repoSlug(s.repo),
-    pr: s.result.pr ?? s.prs_opened?.at(-1) ?? null,
+    pr: pr ?? s.result.pr ?? s.prs_opened?.at(-1) ?? null,
     branch: s.result.branch,
     reason,
     open_notice: s.notice?.event ?? null,

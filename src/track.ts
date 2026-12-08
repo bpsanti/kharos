@@ -184,7 +184,7 @@ export function applyRead(ctx: TrackCtx, s: Session, merged: MergeResult, header
   for (const pr of published) {
     if (s.prs_opened?.includes(pr)) continue;
     s.prs_opened = [...(s.prs_opened ?? []), pr];
-    if (s.step !== 'closed') enqueue(ctx.paths, [{ ...buildEvent(s, 'session.pr_opened', s.state, 'the session opened a pull request', ctx.now), pr }]);
+    if (s.step !== 'closed') enqueue(ctx.paths, [buildEvent(s, 'session.pr_opened', s.state, 'the session opened a pull request', ctx.now, pr)]);
   }
   const decided = recordHookDecisions(ctx.paths, s, merged.added, events);
 

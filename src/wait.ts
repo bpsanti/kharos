@@ -408,7 +408,7 @@ function warnHookFiles(paths: Paths, id: string, now: number, read: PullRequestF
       if (r.settingsError !== undefined) cur.pr_files_partial = [...partial, url];
       else if (cur.pr_files_partial) cur.pr_files_partial = partial;
       if (!r.found.length || (prev && prev.join() === r.found.join())) return;
-      const ev = { ...buildEvent(cur, 'session.pr_hook_files', cur.state, hookFilesWarning(url, r.found, r.settingsError !== undefined), now), pr: url };
+      const ev = buildEvent(cur, 'session.pr_hook_files', cur.state, hookFilesWarning(url, r.found, r.settingsError !== undefined), now, url);
       remember(cur, [ev]);
       enqueue(paths, [ev]);
     });
