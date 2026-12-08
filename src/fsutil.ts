@@ -1,6 +1,7 @@
 // File helpers shared by the registry and the state files: atomic JSON writes, private modes, and an
 // advisory lock that a crashed holder cannot keep forever.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -63,18 +64,59 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+const OWNER_FILE = 'owner';
+
+function readOwner(dir: string): string | undefined {
+  try {
+    return fs.readFileSync(path.join(dir, OWNER_FILE), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Takes over the stale lock `lock` that was seen with the owner token `seen`.
+ * The lock is renamed away first, and a rename can succeed for one process only, so only one process wins.
+ * What was renamed is checked again: if it is not the stale lock that was seen (another process took it
+ * over and created a fresh one between the check and the rename), it is put back.
+ */
+function takeOver(lock: string, seen: string | undefined, token: string): void {
+  const grave = `${lock}.stale.${token}`;
+  try {
+    fs.renameSync(lock, grave);
+  } catch {
+    return; // gone, or another process won the takeover
+  }
+  if (readOwner(grave) !== seen) {
+    try {
+      fs.renameSync(grave, lock); // fails if a lock exists again, in which case the grave is dropped below
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  fs.rmSync(grave, { recursive: true, force: true });
+}
+
 /**
  * Runs `fn` while holding a lock directory next to `file`.
- * A lock older than LOCK_STALE_MS is taken over: the holders are short CLI and hook processes, so an old
- * lock means its holder died.
+ * The lock holds an owner token (pid and a random nonce), and only a lock that still holds the token of the
+ * process is released. A lock older than LOCK_STALE_MS is taken over by a rename, so that one process wins:
+ * the holders are short CLI and hook processes, so an old lock means its holder died.
  */
 export function withLock<T>(file: string, fn: () => T): T {
   const lock = `${file}.lock`;
+  const token = `${process.pid}.${randomBytes(8).toString('hex')}`;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
       fs.mkdirSync(lock, { mode: 0o700 });
+      try {
+        fs.writeFileSync(path.join(lock, OWNER_FILE), token, { mode: 0o600 });
+      } catch {
+        // the lock was taken over before the token was written; the check on release covers it
+      }
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
@@ -85,7 +127,7 @@ export function withLock<T>(file: string, fn: () => T): T {
         continue;
       }
       if (age > LOCK_STALE_MS) {
-        fs.rmSync(lock, { recursive: true, force: true });
+        takeOver(lock, readOwner(lock), token);
         continue;
       }
       if (Date.now() > deadline) throw new Error(`kharos: ${lock} is held by another process`);
@@ -95,7 +137,7 @@ export function withLock<T>(file: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    if (readOwner(lock) === token) fs.rmSync(lock, { recursive: true, force: true });
   }
 }
 
