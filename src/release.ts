@@ -343,7 +343,7 @@ export function formatRelease(v: ReleaseView): string {
   lines.push('');
   if (v.install.kind === 'plugin') {
     const cmds = updateCommands(v.install.marketplace).map((c) => `\`claude ${c.join(' ')}\``);
-    lines.push(`${UPDATE_OFFER} ${v.latest} (runs ${cmds.join(' then ')}, then Claude Code needs a restart)`);
+    lines.push(`${UPDATE_OFFER} ${v.latest} (runs ${cmds.join(' then ')}, then /reload-plugins loads it)`);
   }
   return lines.join('\n');
 }
@@ -384,7 +384,7 @@ export function applyUpdate(v: ReleaseView, expect: string, run: ClaudeRunner): 
       return { ok: false, lines };
     }
   }
-  lines.push(`kharos ${want} is installed: restart Claude Code to load it.`);
+  lines.push(`kharos ${want} is installed: /reload-plugins (or a restart of Claude Code) loads it, and followers already running move to it by themselves.`);
   const npm = npmUpdate(v);
   if (npm) lines.push(`The kharos command from npm is ${v.npm}: run \`${npm}\` to update it too.`);
   return { ok: true, lines };
@@ -393,7 +393,7 @@ export function applyUpdate(v: ReleaseView, expect: string, run: ClaudeRunner): 
 /** How to update a kharos that is not a plugin of a marketplace to `latest`. */
 export function manualUpdate(install: Install, latest: string): string {
   if (install.kind === 'npm') return `run \`npm install -g kharos@${latest}\``;
-  return `${install.kind === 'git' ? 'run `git pull` in its folder' : `install it again from https://github.com/${RELEASE_REPO}`}, then restart Claude Code`;
+  return `${install.kind === 'git' ? 'run `git pull` in its folder' : `install it again from https://github.com/${RELEASE_REPO}`}, then /reload-plugins loads it`;
 }
 
 /** The command that updates a kharos command installed from npm, when it is older than the latest release. */

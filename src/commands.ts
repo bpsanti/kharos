@@ -8,6 +8,9 @@ import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName
 import { realGh, type Forge, type PullRequestState } from './forge.ts';
 import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import type { Paths } from './paths.ts';
+import { dispatcherRuns, readDispatch } from './dispatch-mark.ts';
+import { installedNow } from './handover.ts';
+import { compareVersions } from './release.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
 import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, routineUrl, sideBranch, slotHolders, TERMINAL_STATES, updateRegistry, waitsOnYou, type Session } from './registry.ts';
 import { lastMessage, lastMessageText, readStoredEvents, reportParts, shownText, storedLogView, type ReportParts } from './logparse.ts';
@@ -110,11 +113,61 @@ export function followerProblems(paths: Paths, now: number): FollowerProblem[] {
     });
 }
 
+/** A live kharos process that runs an older version than the one installed: what it is, and how to move it now when it will not by itself. */
+export interface VersionNote {
+  level: 'info';
+  detail: string;
+  fix: string | null;
+}
+
+/** The last kharos release whose leases and dispatcher mark carry no version. */
+const LAST_UNVERSIONED = '0.6.1';
+
+function olderThan(version: string | null | undefined, installed: string): boolean {
+  try {
+    // A record with no version is from kharos 0.6.1 or older, the last that wrote none.
+    return version ? compareVersions(version, installed) < 0 : compareVersions(installed, LAST_UNVERSIONED) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The followers and the dispatcher that run while an older kharos than the installed one is the one they
+ * run. One that records its version hands over by itself at its next turn; one that does not (kharos 0.6.1
+ * and older) keeps its version until its session ends, which loses nothing.
+ */
+export function versionNotes(paths: Paths, now: number, installed: string | null = installedNow()?.version ?? null): VersionNote[] {
+  if (!installed) return [];
+  const open = new Set(Object.values(loadRegistry(paths).sessions).filter(isFollowed).map((s) => s.id));
+  const notes: VersionNote[] = [];
+  const old = 'kharos 0.6.1 or older, which cannot hand over: it keeps that version until it ends, and nothing is lost';
+  for (const f of followerReport(paths, now)) {
+    if (!open.has(f.id) || (f.state !== 'live' && f.state !== 'stale') || !olderThan(f.version, installed)) continue;
+    const who = `the follower of ${f.id} (${whoFollows(f)})`;
+    notes.push(
+      f.version
+        ? { level: 'info', detail: `${who} runs kharos ${f.version} and ${installed} is installed: it hands over to it by itself, with no read lost`, fix: null }
+        : { level: 'info', detail: `${who} runs ${old}`, fix: `To move it now, stop its process (kill ${f.pid}); the next turn end of a Claude Code session starts a follower of ${installed}.` },
+    );
+  }
+  const mark = readDispatch(paths);
+  if (mark && dispatcherRuns(mark, now) && olderThan(mark.version, installed)) {
+    const who = `the queue dispatcher (pid ${mark.pid})`;
+    notes.push(
+      mark.version
+        ? { level: 'info', detail: `${who} runs kharos ${mark.version} and ${installed} is installed: it hands over to it by itself while it has launches to fire`, fix: null }
+        : { level: 'info', detail: `${who} runs ${old}`, fix: `To move it now, stop its process (kill ${mark.pid}); the next hook or command starts one of ${installed} when a launch is due.` },
+    );
+  }
+  return notes;
+}
+
 /**
  * Who reads the open sessions now: how many followers read, how many are starting, and of how many sessions;
  * with what is wrong, when something is: a follower that looks stuck or stopped, an open session nobody follows.
  */
-export function followerSummary(paths: Paths, now: number): { live: number; starting: number; total: number; details: string[] } {
+export function followerSummary(paths: Paths, now: number, installed?: string | null): { live: number; starting: number; total: number; details: string[] } {
   const sessions = Object.values(loadRegistry(paths).sessions)
     .filter(isFollowed)
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -127,6 +180,7 @@ export function followerSummary(paths: Paths, now: number): { live: number; star
   const starting = sessions.filter((s) => !live.has(s.id) && (handover.has(s.id) || followerMayBeStarting(s, now)));
   const nobody = sessions.filter((s) => !live.has(s.id) && !handover.has(s.id) && !followerMayBeStarting(s, now)).map((s) => s.id);
   if (nobody.length) details.push(`no follower reads ${nobody.join(', ')}: the next turn end of a Claude Code session with kharos starts a follower process for each, or kharos follow <id> --detach does now.`);
+  for (const n of versionNotes(paths, now, installed)) details.push(`${n.detail}.${n.fix ? ` ${n.fix}` : ''}`);
   return { live: live.size, starting: starting.length, total: sessions.length, details };
 }
 
@@ -136,7 +190,7 @@ export function followerSummary(paths: Paths, now: number): { live: number; star
  * line with the slots in use and the followers, and below it only what is wrong or waiting: the queue, a
  * follower that stopped, events not delivered.
  */
-export function listModel(paths: Paths, opts: { all: boolean; now: number }): ListModel {
+export function listModel(paths: Paths, opts: { all: boolean; now: number; installed?: string | null }): ListModel {
   const reg = loadRegistry(paths);
   const rows = Object.values(reg.sessions)
     .filter((s) => opts.all || (s.step !== 'closed' && s.step !== 'refused'))
@@ -144,7 +198,7 @@ export function listModel(paths: Paths, opts: { all: boolean; now: number }): Li
     .map((s) => listRow(s, opts.now));
   const used = activeCount(reg);
   const max = watchConfig(paths).max_open;
-  const followers = followerSummary(paths, opts.now);
+  const followers = followerSummary(paths, opts.now, 'installed' in opts ? opts.installed : undefined);
   const details: string[] = [];
   if (used > max) details.push(`over the watch.max_open cap: messages ran stopped sessions again; in use: ${slotHolders(reg)}`);
   details.push(...queueLines(paths, opts.now), ...followers.details);

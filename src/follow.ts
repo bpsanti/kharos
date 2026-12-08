@@ -12,7 +12,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { CommandError, sendMessage } from './commands.ts';
 import { loadConfig, type OutputConfig } from './config.ts';
 import { buildEvent, enqueue } from './events.ts';
-import { claimFollower, followerMayBeStarting, LEASE_STALE_MS, liveFollowers, releaseLease, takeLease } from './lease.ts';
+import { launcherAt, type Handover, type HandoverSeams } from './handover.ts';
+import { claimFollower, followerMayBeStarting, LEASE_STALE_MS, liveFollowers, passLease, releaseLease, takeLease } from './lease.ts';
 import { childEnv } from './outputs/env.ts';
 import { clean } from './body.ts';
 import { deliver, filePath } from './outputs/index.ts';
@@ -37,8 +38,12 @@ function settled(o: WaitOutcome): boolean {
 /** How long the follower waits before it tries again after a failed wait: about 15 minutes in all. */
 export const RETRY_DELAYS_MS = [60_000, 120_000, 240_000, 480_000] as const;
 
-export interface FollowLoopOptions {
+export interface FollowLoopOptions extends HandoverSeams {
   id: string;
+  /** Goes on from this key, which a follower that handed the session over already reported. */
+  since?: string | null;
+  /** Starts the follower of a newer kharos when this one hands over; the launcher of its folder, detached or as a child. */
+  relay?: Relay;
   env: NodeJS.ProcessEnv;
   write: (line: string) => void;
   wait?: typeof wait;
@@ -81,7 +86,7 @@ async function holdLease(paths: Paths, id: string, ms: number, sleep: (ms: numbe
 export async function followLoop(paths: Paths, opts: FollowLoopOptions): Promise<number> {
   const run = opts.wait ?? wait;
   const sleep = opts.sleep ?? ((ms: number) => delay(ms));
-  let since: string | null = null;
+  let since: string | null = opts.since ?? null;
   let retries = 0;
   let held: string | null = null;
   // Events a follower that stopped left queued go to the outputs first.
@@ -96,8 +101,14 @@ export async function followLoop(paths: Paths, opts: FollowLoopOptions): Promise
         maxIntervalMs: WAIT_DEFAULTS.maxIntervalS * 1000,
         env: opts.env,
         follower: 'shell',
+        ...('version' in opts ? { version: opts.version } : {}),
+        ...(opts.installed ? { installed: opts.installed } : {}),
         ...opts.waitOptions,
       });
+      if (o.handover) {
+        opts.write(JSON.stringify(o));
+        return await handOver(paths, opts, o.handover, o.key);
+      }
       if (o.changed || o.error || settled(o)) {
         opts.write(JSON.stringify(o));
         acknowledge(paths, o, 'shell', Date.now());
@@ -121,18 +132,64 @@ export async function followLoop(paths: Paths, opts: FollowLoopOptions): Promise
   }
 }
 
+/** A process started for a handover: its pid, and what it exits with (at once for a detached one). */
+export type Relay = (root: string, args: string[], log: string, env: NodeJS.ProcessEnv, detached: boolean) => { pid: number; exit: Promise<number> } | null;
+
+/** The newer kharos's follower: detached, in the follower's log, or as a child with this process's stdio. */
+export const launcherRelay: Relay = (root, args, log, env, detached) => {
+  if (detached) {
+    const pid = detachedSpawner(args, log, env, root);
+    return pid === null ? null : { pid, exit: Promise.resolve(0) };
+  }
+  const child = spawn('/bin/sh', [launcherAt(root), ...args], { stdio: 'inherit', env });
+  if (child.pid === undefined) return null;
+  const exit = new Promise<number>((resolve) => {
+    child.on('error', () => resolve(1));
+    child.on('exit', (code) => resolve(code ?? 1));
+  });
+  return { pid: child.pid, exit };
+};
+
+/**
+ * The follower of a kharos that is no longer the installed one stops reading and starts the installed
+ * one's follower on the same session and key, under the lease's lock (passLease): the lease goes from
+ * process to process with no gap, so no read is lost or done twice. A detached follower exits once the
+ * next runs; one in a terminal stays as its parent and exits with its status. Returns the exit status;
+ * when the next could not be started, 1, and the handed-over lease expires so the next turn end starts a follower.
+ */
+async function handOver(paths: Paths, opts: FollowLoopOptions, to: Handover, key: string): Promise<number> {
+  const relay = opts.relay ?? launcherRelay;
+  const detached = opts.env[ROLE_ENV] === 'follower';
+  let child: { pid: number; exit: Promise<number> } | null = null;
+  const r = passLease(
+    paths,
+    opts.id,
+    Date.now(),
+    () => {
+      child = relay(to.root, ['follow', opts.id, '--since', key], followerLog(paths, opts.id), opts.env, detached);
+      return child?.pid ?? null;
+    },
+    to.to,
+  );
+  if ('lost' in r) return 0;
+  if ('failed' in r || !child) return 1;
+  return await (child as { exit: Promise<number> }).exit;
+}
+
 /** Starts `kharos follow <id>` in a process of its own, with its output in `log`; returns its pid. */
-export type Spawner = (args: string[], log: string, env: NodeJS.ProcessEnv) => number | null;
+export type Spawner = (args: string[], log: string, env: NodeJS.ProcessEnv, root?: string) => number | null;
 
 const CLI = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './cli.ts' : './cli.js', import.meta.url));
 
-export const detachedSpawner: Spawner = (args, log, env) => {
+export const detachedSpawner: Spawner = (args, log, env, root) => {
   fs.mkdirSync(path.dirname(log), { recursive: true });
   const fd = fs.openSync(log, 'a', 0o600);
   try {
     // A session of its own (setsid), so closing the Claude Code that started it, or its process group, leaves it running.
     // The plugin's options (such as the Slack webhook) reach hooks only, never a process that outlives one.
-    const child = spawn(process.execPath, [...process.execArgv, CLI, ...args], { detached: true, stdio: ['ignore', fd, fd], env: { ...childEnv(env), [ROLE_ENV]: 'follower' } });
+    // With a folder, the launcher of that kharos starts it: a newer one than this process's own code.
+    const [cmd, argv] = root ? ['/bin/sh', [launcherAt(root), ...args]] : [process.execPath, [...process.execArgv, CLI, ...args]];
+    const child = spawn(cmd as string, argv as string[], { detached: true, stdio: ['ignore', fd, fd], env: { ...childEnv(env), [ROLE_ENV]: 'follower' } });
     child.on('error', () => {});
     child.unref();
     return child.pid ?? null;

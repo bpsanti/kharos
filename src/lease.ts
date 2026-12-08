@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isObject, readState, withLock, writeJsonAtomic } from './fsutil.ts';
+import { RUNNING_VERSION } from './handover.ts';
 import type { Paths } from './paths.ts';
 
 /**
@@ -30,6 +31,8 @@ export interface Lease {
   beat: string;
   since: string;
   kind?: FollowerKind;
+  /** The kharos version the holder runs; absent on a lease written by kharos 0.6.1 or older. */
+  version?: string;
   /** The holder returned for the next follower to go on; the lease is free, and still counts as followed for HANDOVER_MS. */
   handover_at?: string;
 }
@@ -62,7 +65,7 @@ function inHandover(l: Lease | null, now: number): boolean {
 }
 
 /** Takes or renews the lease of a session for this process; false when another live process holds it. */
-export function takeLease(paths: Paths, id: string, now: number, pid = process.pid, kind?: FollowerKind): boolean {
+export function takeLease(paths: Paths, id: string, now: number, pid = process.pid, kind?: FollowerKind, version: string | null = RUNNING_VERSION): boolean {
   const file = leasePath(paths, id);
   return withLock(file, () => {
     let cur: Lease | null = null;
@@ -75,7 +78,7 @@ export function takeLease(paths: Paths, id: string, now: number, pid = process.p
     const iso = new Date(now).toISOString();
     const mine = cur?.pid === pid;
     const k = kind ?? (mine ? cur?.kind : undefined);
-    writeJsonAtomic(file, { pid, beat: iso, since: mine ? (cur as Lease).since : iso, ...(k ? { kind: k } : {}) } satisfies Lease);
+    writeJsonAtomic(file, { pid, beat: iso, since: mine ? (cur as Lease).since : iso, ...(k ? { kind: k } : {}), ...(version ? { version } : {}) } satisfies Lease);
     return true;
   });
 }
@@ -114,7 +117,7 @@ export function expectFollower(paths: Paths, id: string, now: number): void {
     }
     if (isLive(cur, now)) return;
     const iso = new Date(now).toISOString();
-    writeJsonAtomic(file, { pid: process.pid, beat: iso, since: iso, kind: 'agent', handover_at: iso } satisfies Lease);
+    writeJsonAtomic(file, { pid: process.pid, beat: iso, since: iso, kind: 'agent', ...(RUNNING_VERSION ? { version: RUNNING_VERSION } : {}), handover_at: iso } satisfies Lease);
   });
 }
 
@@ -136,8 +139,33 @@ export function claimFollower(paths: Paths, id: string, now: number, spawn: () =
     const pid = spawn();
     if (pid === null) return { failed: true as const };
     const iso = new Date(now).toISOString();
-    writeJsonAtomic(file, { pid, beat: iso, since: iso, kind: 'shell' } satisfies Lease);
+    writeJsonAtomic(file, { pid, beat: iso, since: iso, kind: 'shell', ...(RUNNING_VERSION ? { version: RUNNING_VERSION } : {}) } satisfies Lease);
     return { started: pid };
+  });
+}
+
+/**
+ * A follower process that hands its session over to a newer kharos: under the lease's lock, only while
+ * the lease still has this pid (held, or handed over and not taken since), starts the next process and
+ * writes the lease with its pid and version. No other follower can take the lease in between, so no read
+ * is lost or done twice, and two versions never hold it at once. `lost` when another process took the
+ * lease: that one reads the session, and there is nothing to hand over.
+ */
+export function passLease(paths: Paths, id: string, now: number, spawn: () => number | null, version: string, pid = process.pid): { passed: number } | { lost: true } | { failed: true } {
+  const file = leasePath(paths, id);
+  return withLock(file, () => {
+    let cur: Lease | null = null;
+    try {
+      cur = readLease(paths, id);
+    } catch {
+      // an unreadable lease is not this process's
+    }
+    if (cur?.pid !== pid) return { lost: true as const };
+    const next = spawn();
+    if (next === null) return { failed: true as const };
+    const iso = new Date(now).toISOString();
+    writeJsonAtomic(file, { pid: next, beat: iso, since: cur.since, kind: 'shell', version } satisfies Lease);
+    return { passed: next };
   });
 }
 
@@ -162,6 +190,8 @@ export interface FollowerInfo {
   id: string;
   pid: number;
   kind: FollowerKind | null;
+  /** The kharos version it runs; null for a lease of kharos 0.6.1 or older. */
+  version: string | null;
   beat: string;
   state: FollowerState;
 }
@@ -193,7 +223,7 @@ export function followerReport(paths: Paths, now: number): FollowerInfo[] {
     }
     if (!l) continue;
     const state = stateOf(l, now);
-    if (state) out.push({ id, pid: l.pid, kind: l.kind ?? null, beat: l.beat, state });
+    if (state) out.push({ id, pid: l.pid, kind: l.kind ?? null, version: l.version ?? null, beat: l.beat, state });
   }
   return out;
 }
