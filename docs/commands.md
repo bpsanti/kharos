@@ -47,7 +47,7 @@ Where the mod does not draw, `/kharos:list` and `/kharos:setup` work as before, 
 - when the mod fails (the CLI errs, prints no data, or the mod throws), which Claude Code then skips.
 
 `/kharos:list` with an argument other than `--all` also goes to the skill, which says what the CLI accepts.
-After `/reload-plugins` or a restart, a list drawn before it shows as text.
+After a restart, or a `/reload-plugins` that loads a changed kharos, a list drawn before it shows as text.
 To turn the mod off for yourself, set `"disableAllHooks": true` in your Claude Code settings: that also stops kharos's other hooks, such as the follower started at each turn end.
 
 `claude plugin validate` lists what the mod hooks and calls, as the plugin's install page does: `hooks: command.run{command=kharos:list}, ui.render{component=CommandOutput}, tool.call{tool=Bash}, ui.render{component=Placed}` and `calls: $.process.run (via kharos), $.session.surfaces, $.ui.place, $.ui.resolve`.
