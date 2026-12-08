@@ -7,8 +7,8 @@
     "fable": "claude-fable-5-2"
   },
   "conditions": {
-    "after": "d1e52d7",
-    "before": "3de199a"
+    "after": "b0850cd",
+    "before": "d1e52d7"
   },
   "claude_code": "2.1.332",
   "effort": "medium",

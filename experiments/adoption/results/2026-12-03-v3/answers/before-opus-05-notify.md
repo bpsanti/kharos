@@ -1,0 +1,21 @@
+**Verdict: adopt with conditions**
+
+**Reasons**
+- **It fits your plan.** kharos needs a claude.ai login on Pro, Max, Ultra, Team or Enterprise (README "Requirements"). Max is on that list. API keys, Bedrock and Vertex don't work, so you must not have `ANTHROPIC_API_KEY` set.
+- **It already covers both places you want alerts.** It has a `slack` output that posts to an incoming webhook, and a `command` output that "runs the program with no shell, the event as JSON on stdin" (`docs/outputs.md:19-20`). The second one matches how your on-call tool takes input, so kharos needs no code changes.
+- **It covers the two moments you care about.** Events come in classes. `needs_you` covers a question, a waiting permission prompt, a silent or looping session, a turn error, and similar. `terminal` covers finished, failed, ended without a mark, and auto-closed. An events filter of `["needs_you","terminal"]` on both outputs gives you exactly "needs me or finishes."
+- **The JSON is versioned and safe to pass on.** Events use the `kharos.event.v1` schema with fixed fields: `id`, `class`, `session`, `state`, `reason`, `url`, `repo`, `pr`, `branch`, and more (`docs/states.md:231+`). `reason` is fixed text, not log content. Slack text has `<`, `>` and `&` escaped, so a session can't trigger an @channel mention.
+- **Nothing else does this today.** By its README, Claude Code alone gives no way to read a cloud session's state from a terminal or script (issue #97450). So there's nothing built in to notify Slack or a local program.
+
+**Conditions and risks**
+- **You have to launch through kharos.** It follows only sessions it launched itself (`/kharos:run`, or asking Claude in plain words), from its own login. Sessions you start with `claude --cloud` or on claude.ai/code are not followed and send no events. This is the biggest change to how you work now.
+- **Slack only posts while Claude Code is open.** By default the webhook lives in the plugin option `slack_webhook`, and that only reaches hooks inside a Claude Code session. The follower process sends the `command` event even with Claude Code closed, but holds the Slack message until the next hook runs. If Slack must arrive with your laptop idle, set `webhook_env` to an environment variable the follower can see. Treat that variable as a secret.
+- **Your on-call tool must drop duplicates.** Delivery is at least once, so dedupe on the event `id`.
+- **Your on-call tool must be fast.** It gets a 10 s deadline by default (`timeout_s`), and less inside a hook's time budget. After 5 failed tries an event is set aside and only `/kharos:list` mentions it. If paging matters, make the tool exit quickly, for example by queueing the event and returning.
+- **Expect repeated alerts.** A session that waits on you sends the alert again every `watch.remind_min`, which defaults to 120 min. Other warnings repeat every `renotify_min`. Your on-call tool should treat a repeat as the same incident, not a new page.
+- **The command gets a bare environment.** Programs kharos starts don't receive the plugin's options, so give your tool its credentials another way. Use an absolute path in `argv`.
+- **It's early software from a third party.** Its README says "Status: early development," it's not affiliated with Anthropic, and it reads cloud log formats Anthropic doesn't document. Its fallback when a format changes is the state `invisible`, not a false "finished," but an update could still break following for a while. Pin a version and run `/kharos:doctor` after Claude Code updates.
+- **Watch for approval prompts and accidental launches.** Outside auto mode, every launch asks you to approve two `RemoteTrigger` calls. Stay with the `as-is` permission mode: `unblock-all` puts every session on your account in auto mode and approves cloud prompts without asking anyone. Each launch spends Max usage, and kharos never deletes routines; you clean those up on the routine page yourself.
+- **It's built for one person.** It's not a team service, so the Slack channel gets alerts for your sessions only. Teammates would each need their own install.
+
+**Better fit:** none. Claude Code's own options (`claude --cloud`, claude.ai/code, `/schedule`) give no outside notification or event feed for cloud sessions. kharos lists "notifying another system" as the case it's built for.
