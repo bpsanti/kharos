@@ -294,7 +294,10 @@ The session is asked to take the commit out before it opens a pull request; thre
    Past the launch's expiry the guard says nothing.
 3. A launch never trusts what the launch branch carries: the preset, mirrored rules and broad rules come only from this launch's confirmation, and a branch that carries the hook's files is named as such at launch and in `/kharos:doctor`.
 
-Not done yet: kharos does not read the files of the pull requests a session opens, so it does not alert when one carries kharos's hook files; that check is left for a later change.
+A pull request opened outside the session, on github.com from a branch the session pushed, can still carry the commit, so kharos also looks at the files of the pull requests it sees, with `gh pr view <url> --json files`, and warns when one carries a kharos hook file: `.claude/hooks/kharos-*.mjs`, `.claude/kharos-permissions.json`, `.claude/kharos-setup.json`, or `.claude/settings.json` when its diff adds the kharos hook entry (that diff is read with `gh pr diff`).
+The warning names the files and says to remove them before merging.
+It comes from the follower when a session reports a pull request (once per pull request, as a `session.pr_hook_files` event), in `/kharos:result`, in the reason a session is closed with when the pull requests it opened ended (`src/pr-close.ts`), and in `/kharos:doctor`, for the pull requests of sessions still open.
+It only warns: kharos never blocks or closes the pull request, and a pull request gh cannot read is skipped, and tried again at the next read.
 
 Not done yet either: dropping the commit from the session's history as the session starts, with the files left in the working tree and kept out of commits by `.git/info/exclude`, so no branch the session pushes ever carries it.
 It needs a `SessionStart` hook that rewrites the clone's history, and that can only be checked in a real cloud session: that Claude Code runs it before the session's first git command and keeps the hooks it read at start, that the platform does not check out or push the starting branch itself afterwards, that the clone has the launch commit's parent (it may be shallow), that a resumed or restored session finds the same state, and what happens to a `.claude/settings.json` the launch branch already tracks, which stays a modified file.

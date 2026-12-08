@@ -7,6 +7,7 @@ import { cannotPush as cannotPushText, pasteTip } from './setup-hook.ts';
 import { liveDraft, profileKey, whenLaunchesUse } from './env-pr.ts';
 import { draftedInTheWay, effective, loadLocal, localLabel, readOnce, scriptOf, sessionSetupAppliedLocal, shownFile } from './local-env.ts';
 import { sha256 } from './body.ts';
+import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import { pullRequestRestReader, realGh, type PullRequestReader } from './forge.ts';
 import { DECLARATION_PATH, LEVEL, manualParts, openNeeds, readNeeds, scriptPathOf, type Declaration } from './declaration.ts';
 import { ConfigError, loadConfig, otherAccount, repoSlug, retiredKeys, type Config, type Profile } from './config.ts';
@@ -78,6 +79,8 @@ export interface DoctorDeps {
   authIn?: (env: NodeJS.ProcessEnv) => AuthStatus | null;
   /** Where a pull request stands, through the person's gh; without this, its state counts as not checked. */
   pullRequest?: PullRequestReader;
+  /** The kharos hook files a pull request carries, through the person's gh; without this, pull requests are not checked for them. */
+  pullRequestFiles?: PullRequestFiles;
 }
 
 export function realDeps(env: NodeJS.ProcessEnv): DoctorDeps {
@@ -97,6 +100,7 @@ export function realDeps(env: NodeJS.ProcessEnv): DoctorDeps {
     repoRole: (repo) => readRepoRole(repo, env),
     authIn: (other) => readAuthStatus(other),
     pullRequest: pullRequestRestReader(realGh(env)),
+    pullRequestFiles: pullRequestFilesReader(realGh(env)),
   };
 }
 
@@ -287,6 +291,14 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
     const hourAgo = opts.now - 3600_000;
     const fires = Object.values(reg.sessions).filter((s) => s.fired_at && Date.parse(s.fired_at) > hourAgo).length;
     add('info', 'limits', `${activeCount(reg)} running of watch.max_open ${config.watch.max_open}; ${fires} fire(s) in the last hour (the service allows about 100 per account per hour, 30 per routine)`);
+  }
+  if (reg && deps.pullRequestFiles) {
+    // The pull requests of sessions still open, at most the last ten recorded: each is one gh call.
+    const urls = Object.values(reg.sessions).filter((s) => s.step !== 'closed').flatMap((s) => s.prs_opened ?? []).slice(-10);
+    for (const url of new Set(urls)) {
+      const warn = hookFilesLine(deps.pullRequestFiles, url);
+      if (warn) add('warn', 'pull request files', warn, ['Remove those files from the pull request before merging it.']);
+    }
   }
   if (reg) {
     const problems = followerProblems(paths, opts.now);

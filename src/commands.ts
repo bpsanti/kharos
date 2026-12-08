@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { claudeBin } from './account.ts';
 import { clean, DONE_MARK } from './body.ts';
 import { defaultConfig, loadConfig, parseProfile, saveConfig, isValidProfileName, repoSlug, ConfigError, type PermissionChoice } from './config.ts';
-import type { Forge } from './forge.ts';
+import { realGh, type Forge } from './forge.ts';
+import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import type { Paths } from './paths.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
 import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, routineUrl, sideBranch, slotHolders, TERMINAL_STATES, updateRegistry, waitsOnYou, type Session } from './registry.ts';
@@ -409,7 +410,7 @@ export function sendMessage(paths: Paths, ref: string, text: string, env: NodeJS
 }
 
 /** `claude` is how the person starts Claude Code on the session's account. */
-export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv, claude = 'claude'): string {
+export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv, claude = 'claude', files: PullRequestFiles = pullRequestFilesReader(realGh(env, 20_000))): string {
   const s = need(paths, ref);
   const lines: string[] = [];
   const r = s.result;
@@ -426,6 +427,8 @@ export function result(paths: Paths, ref: string, env: NodeJS.ProcessEnv, claude
     lines.push(`PR: ${r.pr}`);
     const v = spawnSync('gh', ['pr', 'view', r.pr, '--json', 'state,isDraft,title', '--jq', '"\\(.state) draft=\\(.isDraft) \\(.title)"'], { encoding: 'utf8', timeout: 20_000, env });
     if (!v.error && v.status === 0) lines.push(`     ${v.stdout.trim().slice(0, 200)}`);
+    const warn = hookFilesLine(files, r.pr);
+    if (warn) lines.push(`warning: ${warn}`);
   }
   if (r.branch) {
     const slug = repoSlug(s.repo);

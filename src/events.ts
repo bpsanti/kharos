@@ -15,7 +15,7 @@ export const MARK_SCHEMA = 'kharos.mark.v1';
 
 export type EventClass = 'progress' | 'needs_you' | 'terminal';
 
-export type EventName = `session.${NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked' | 'closed'}`;
+export type EventName = `session.${NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'pr_hook_files' | 'end_asked' | 'closed'}`;
 
 export interface KharosEvent {
   schema: typeof EVENT_SCHEMA;
@@ -50,9 +50,9 @@ export interface KharosEvent {
 const TERMINAL: ReadonlySet<NoticeKind> = new Set(['finished', 'failed', 'ended_unmarked', 'auto_closed']);
 
 export function classOf(name: EventName): EventClass {
-  const kind = name.slice('session.'.length) as NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'end_asked' | 'closed';
+  const kind = name.slice('session.'.length) as NoticeKind | 'opened' | 'back' | 'unfollowed' | 'queued' | 'not_fired' | 'pr_opened' | 'pr_hook_files' | 'end_asked' | 'closed';
   if (kind === 'opened' || kind === 'back' || kind === 'queued' || kind === 'pr_opened' || kind === 'end_asked' || kind === 'closed') return 'progress';
-  if (kind === 'unfollowed' || kind === 'not_fired') return 'needs_you';
+  if (kind === 'unfollowed' || kind === 'not_fired' || kind === 'pr_hook_files') return 'needs_you';
   return TERMINAL.has(kind) ? 'terminal' : 'needs_you';
 }
 
@@ -201,7 +201,7 @@ export interface AlertRef {
 /** The most alerts kept per session; older ones are only in the journal. */
 export const UNACKED_MAX = 20;
 
-function remember(s: Session, events: readonly KharosEvent[]): void {
+export function remember(s: Session, events: readonly KharosEvent[]): void {
   const alerts = events.filter(isAlert).map((e) => ({ id: e.id, event: e.event, at: e.at, reason: e.reason }));
   if (alerts.length === 0) return;
   s.unacked = [...(s.unacked ?? []), ...alerts].slice(-UNACKED_MAX);

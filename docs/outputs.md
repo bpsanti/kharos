@@ -65,7 +65,7 @@ The adapter writes one line per event to one status file, given at launch and ne
 | queued | `note` | `note` |
 | pr_opened | `note`, with the pull request | same |
 | waiting_answer | `needs-decision [key=...]` | same |
-| waiting_permission, silent, looping, usage_limit, invisible, quiet_unmarked, turn_error, provisioning_slow, unfollowed, not_fired | `blocked [key=...]` | same |
+| waiting_permission, silent, looping, usage_limit, invisible, quiet_unmarked, turn_error, provisioning_slow, unfollowed, not_fired, pr_hook_files | `blocked [key=...]` | same |
 | end_asked | `note`: kharos asked the session whether it finished | same |
 | back | `resolved [key=...]` | same |
 | closed | `resolved [key=...]` if the file's last line with that key is still open, otherwise nothing | same |
