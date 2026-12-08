@@ -85,7 +85,7 @@ A cloud session spends your plan usage like any other session, and its work come
 
 ## Requirements
 
-- Claude Code 2.1.323 or newer (`claude --version`).
+- Claude Code 2.1.326 or newer (`claude --version`).
 - A claude.ai login (`claude auth status`) on a Pro, Max, Ultra, Team or Enterprise plan.
   API keys, Bedrock and Vertex do not work, and `ANTHROPIC_API_KEY` must not be set, because it takes precedence over the login.
   On Team and Enterprise, an owner can turn off cloud sessions or scheduled tasks; then the `RemoteTrigger` tool does not appear.
