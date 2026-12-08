@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { readAuthStatus } from '../src/account.ts';
 import { followerSummary, listModel, versionNotes } from '../src/commands.ts';
-import { readDispatch } from '../src/dispatch-mark.ts';
+import { readDispatch, writeMark } from '../src/dispatch-mark.ts';
 import { runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import { formatChecks } from '../src/doctor.ts';
 import { followLoop, type Relay } from '../src/follow.ts';
@@ -360,28 +360,48 @@ const DEPS: Deps = {
   repoRole: () => 'admin',
 };
 
+const at = (version: string) => () => ({ version, root: NEW_ROOT });
+
 test('handover: the list and the doctor say which live process runs an older kharos than the installed one', () => {
   const sb = sandbox();
   const id = openOne(sb);
   takeLease(sb.paths, id, T0 + 30_000, process.pid, 'shell', OLD);
   const now = T0 + 40_000;
-  const notes = versionNotes(sb.paths, now, NEW);
+  const notes = versionNotes(sb.paths, now, at(NEW));
   assert.equal(notes.length, 1);
   assert.match(notes[0]!.detail, /^the follower of k-0001 \(process \d+\) runs kharos 0\.6\.1 and 0\.7\.0 is installed: it hands over to it by itself/);
   assert.equal(notes[0]!.fix, null);
-  assert.match(followerSummary(sb.paths, now, NEW).details.join('\n'), /hands over to it by itself/);
-  assert.match(listModel(sb.paths, { all: false, now, installed: NEW }).details.join('\n'), /runs kharos 0\.6\.1/);
+  assert.match(followerSummary(sb.paths, now, at(NEW)).details.join('\n'), /hands over to it by itself/);
+  assert.match(listModel(sb.paths, { all: false, now, installed: at(NEW) }).details.join('\n'), /runs kharos 0\.6\.1/);
   // On the installed version, nothing is said.
-  assert.deepEqual(versionNotes(sb.paths, now, OLD), []);
-  assert.equal(listModel(sb.paths, { all: false, now, installed: null }).details.some((d) => /kharos 0\.6\.1/.test(d)), false);
+  assert.deepEqual(versionNotes(sb.paths, now, at(OLD)), []);
+  assert.equal(listModel(sb.paths, { all: false, now, installed: () => null }).details.some((d) => /kharos 0\.6\.1/.test(d)), false);
 
   // A lease from 0.6.1 or older has no version: it cannot hand over, and says how to move it.
   fs.writeFileSync(leasePath(sb.paths, id), JSON.stringify({ pid: process.pid, beat: new Date(now).toISOString(), since: new Date(now).toISOString(), kind: 'shell' }));
-  const old = versionNotes(sb.paths, now, NEW)[0]!;
+  const old = versionNotes(sb.paths, now, at(NEW))[0]!;
   assert.match(old.detail, /runs kharos 0\.6\.1 or older, which cannot hand over: it keeps that version until it ends, and nothing is lost/);
   assert.match(old.fix ?? '', new RegExp(`kill ${process.pid}`));
-  const text = formatChecks(runDoctor(sb.paths, { now, env: sb.env, installed: NEW }, DEPS), { look: WIDE, verbose: true });
+  const text = formatChecks(runDoctor(sb.paths, { now, env: sb.env, installed: at(NEW) }, DEPS), { look: WIDE, verbose: true });
   assert.match(text, /^  info  kharos processes: the follower of k-0001 \(process \d+\) runs kharos 0\.6\.1 or older/m);
   assert.match(text, /kill \d+/);
-  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now, env: sb.env, installed: OLD }, DEPS), { look: WIDE, verbose: true }), /kharos processes/);
+  assert.doesNotMatch(formatChecks(runDoctor(sb.paths, { now, env: sb.env, installed: at(OLD) }, DEPS), { look: WIDE, verbose: true }), /kharos processes/);
+});
+
+test('handover: a process from another install is judged by that install, not by the one that lists it', () => {
+  const sb = sandbox();
+  const id = openOne(sb);
+  const now = T0 + 40_000;
+  const other = path.join(sb.dir, 'npm', 'node_modules', 'kharos');
+  takeLease(sb.paths, id, T0 + 30_000, process.pid, 'shell', OLD, other);
+  writeMark(sb.paths, process.pid, now, OLD, other);
+  // The lister's own install has NEW; the other install still has OLD, so neither process hands over and nothing is promised.
+  const lister = (root?: string) => ({ version: root === other ? OLD : NEW, root: root ?? NEW_ROOT });
+  assert.deepEqual(versionNotes(sb.paths, now, lister), []);
+  assert.equal(listModel(sb.paths, { all: false, now, installed: lister }).details.some((d) => /hands over/.test(d)), false);
+  // Once the other install has NEW too, both hand over by themselves.
+  const updated = versionNotes(sb.paths, now, () => ({ version: NEW, root: other }));
+  assert.equal(updated.length, 2);
+  assert.match(updated[0]!.detail, /^the follower of k-0001 .* runs kharos 0\.6\.1 and 0\.7\.0 is installed: it hands over to it by itself/);
+  assert.match(updated[1]!.detail, /^the queue dispatcher .* runs kharos 0\.6\.1 and 0\.7\.0 is installed: it hands over to it by itself/);
 });

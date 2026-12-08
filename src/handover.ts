@@ -19,6 +19,9 @@ export interface Installed {
   root: string;
 }
 
+/** What is installed for the kharos in a folder (its own install when none is given). */
+export type InstalledAt = (root?: string) => Installed | null;
+
 /** What a process says when it hands over: from the version it runs to the installed one, whose folder starts the next. */
 export interface Handover {
   from: string;

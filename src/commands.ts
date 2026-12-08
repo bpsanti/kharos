@@ -9,7 +9,7 @@ import { realGh, type Forge, type PullRequestState } from './forge.ts';
 import { hookFilesLine, pullRequestFilesReader, type PullRequestFiles } from './pr-files.ts';
 import type { Paths } from './paths.ts';
 import { dispatcherRuns, readDispatch } from './dispatch-mark.ts';
-import { installedNow } from './handover.ts';
+import { installedNow, newerThan, type InstalledAt } from './handover.ts';
 import { compareVersions } from './release.ts';
 import { followerMayBeStarting, followerReport, type FollowerInfo } from './lease.ts';
 import { activeCount, findSession, isFollowed, leftToPerson, loadRegistry, logPath, MAX_FIRE_TRIES, queuedLaunches, routineUrl, sideBranch, slotHolders, TERMINAL_STATES, updateRegistry, waitsOnYou, type Session } from './registry.ts';
@@ -134,16 +134,24 @@ function olderThan(version: string | null | undefined, installed: string): boole
 
 /**
  * The followers and the dispatcher that run while an older kharos than the installed one is the one they
- * run. One that records its version hands over by itself at its next turn; one that does not (kharos 0.6.1
- * and older) keeps its version until its session ends, which loses nothing.
+ * run. One that records its folder is judged by that folder's install, the one it hands over to by itself
+ * at its next turn; one that does not (kharos 0.6.1 and older) keeps its version until its session ends,
+ * which loses nothing, and is judged by this process's install.
  */
-export function versionNotes(paths: Paths, now: number, installed: string | null = installedNow()?.version ?? null): VersionNote[] {
-  if (!installed) return [];
+export function versionNotes(paths: Paths, now: number, installedAt: InstalledAt = installedNow): VersionNote[] {
+  const newer = (version: string | null | undefined, root: string | null | undefined): string | null => {
+    const installed = installedAt(root ?? undefined)?.version;
+    if (!installed) return null;
+    if (root) return newerThan(version, installed) ? installed : null;
+    return olderThan(version, installed) ? installed : null;
+  };
   const open = new Set(Object.values(loadRegistry(paths).sessions).filter(isFollowed).map((s) => s.id));
   const notes: VersionNote[] = [];
   const old = 'kharos 0.6.1 or older, which cannot hand over: it keeps that version until it ends, and nothing is lost';
   for (const f of followerReport(paths, now)) {
-    if (!open.has(f.id) || (f.state !== 'live' && f.state !== 'stale') || !olderThan(f.version, installed)) continue;
+    if (!open.has(f.id) || (f.state !== 'live' && f.state !== 'stale')) continue;
+    const installed = newer(f.version, f.root);
+    if (!installed) continue;
     const who = `the follower of ${f.id} (${whoFollows(f)})`;
     notes.push(
       f.version
@@ -152,7 +160,8 @@ export function versionNotes(paths: Paths, now: number, installed: string | null
     );
   }
   const mark = readDispatch(paths);
-  if (mark && dispatcherRuns(mark, now) && olderThan(mark.version, installed)) {
+  const installed = mark && dispatcherRuns(mark, now) ? newer(mark.version, mark.root) : null;
+  if (mark && installed) {
     const who = `the queue dispatcher (pid ${mark.pid})`;
     notes.push(
       mark.version
@@ -167,7 +176,7 @@ export function versionNotes(paths: Paths, now: number, installed: string | null
  * Who reads the open sessions now: how many followers read, how many are starting, and of how many sessions;
  * with what is wrong, when something is: a follower that looks stuck or stopped, an open session nobody follows.
  */
-export function followerSummary(paths: Paths, now: number, installed?: string | null): { live: number; starting: number; total: number; details: string[] } {
+export function followerSummary(paths: Paths, now: number, installed?: InstalledAt): { live: number; starting: number; total: number; details: string[] } {
   const sessions = Object.values(loadRegistry(paths).sessions)
     .filter(isFollowed)
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -190,7 +199,7 @@ export function followerSummary(paths: Paths, now: number, installed?: string | 
  * line with the slots in use and the followers, and below it only what is wrong or waiting: the queue, a
  * follower that stopped, events not delivered.
  */
-export function listModel(paths: Paths, opts: { all: boolean; now: number; installed?: string | null }): ListModel {
+export function listModel(paths: Paths, opts: { all: boolean; now: number; installed?: InstalledAt }): ListModel {
   const reg = loadRegistry(paths);
   const rows = Object.values(reg.sessions)
     .filter((s) => opts.all || (s.step !== 'closed' && s.step !== 'refused'))
@@ -198,7 +207,7 @@ export function listModel(paths: Paths, opts: { all: boolean; now: number; insta
     .map((s) => listRow(s, opts.now));
   const used = activeCount(reg);
   const max = watchConfig(paths).max_open;
-  const followers = followerSummary(paths, opts.now, 'installed' in opts ? opts.installed : undefined);
+  const followers = followerSummary(paths, opts.now, opts.installed);
   const details: string[] = [];
   if (used > max) details.push(`over the watch.max_open cap: messages ran stopped sessions again; in use: ${slotHolders(reg)}`);
   details.push(...queueLines(paths, opts.now), ...followers.details);

@@ -289,7 +289,7 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
       // There is work left, and a newer kharos is installed: it goes on with it, the retries included. No fire is in progress here.
       const newer = newerInstalled(opts);
       if (newer && newer.version !== handoverFailed) {
-        const r = passMark(paths, t, () => (opts.spawner ?? detachedSpawner)(['dispatch', ...(failed.size ? ['--retry', [...failed].join(',')] : [])], path.join(paths.logs, 'dispatch.log'), opts.env, newer.root), newer.version);
+        const r = passMark(paths, t, () => (opts.spawner ?? detachedSpawner)(['dispatch', ...(failed.size ? ['--retry', [...failed].join(',')] : [])], path.join(paths.logs, 'dispatch.log'), opts.env, newer.root), newer);
         if ('passed' in r) {
           say(`handed over to kharos ${newer.version} (pid ${r.passed})`);
           return out;

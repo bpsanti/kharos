@@ -169,7 +169,7 @@ async function handOver(paths: Paths, opts: FollowLoopOptions, to: Handover, key
       child = relay(to.root, ['follow', opts.id, '--since', key], followerLog(paths, opts.id), opts.env, detached);
       return child?.pid ?? null;
     },
-    to.to,
+    { version: to.to, root: to.root },
   );
   if ('lost' in r) return 0;
   if ('failed' in r || !child) return 1;
