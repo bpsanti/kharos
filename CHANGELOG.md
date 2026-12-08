@@ -5,10 +5,11 @@
 ### Updating
 
 After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough: followers and the queue dispatcher already running hand over to the new version by themselves, and nothing is lost.
-This corrects the 0.6.1 upgrade note, which asks you to restart every open Claude Code session. Be exact about what that covers:
+This corrects the 0.6.1 upgrade note, which asks you to restart every open Claude Code session.
+What the handover covers:
 
 - Processes started by 0.6.1 or older record no version and have no handover, so they keep their version until their session ends.
-- 0.6.1 and the new version share the lock of [#82](https://github.com/bpsanti/kharos/issues/82), so that is safe.
+- 0.6.1 and the new version share the lock of [#82](https://github.com/bpsanti/kharos/pull/82), so that is safe.
 - An update straight from 0.6.0 still needs a restart for that lock.
 
 ### Changes

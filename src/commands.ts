@@ -157,7 +157,7 @@ export function versionNotes(paths: Paths, now: number, installed: string | null
     notes.push(
       mark.version
         ? { level: 'info', detail: `${who} runs kharos ${mark.version} and ${installed} is installed: it hands over to it by itself while it has launches to fire`, fix: null }
-        : { level: 'info', detail: `${who} runs ${old}`, fix: `To move it now, stop its process (kill ${mark.pid}); the next hook or command starts one of ${installed} when a launch is due.` },
+        : { level: 'info', detail: `${who} runs ${old}; it ends once it has no launch left to fire or try again, and the next one runs ${installed}`, fix: null },
     );
   }
   return notes;
