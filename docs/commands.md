@@ -75,8 +75,9 @@ It then asks once whether to update; on yes it runs `claude plugin marketplace u
 The followers and the queue dispatcher already running move to it by themselves ([Followers and the registry](follow.md#followers-and-the-registry)); nothing needs stopping.
 Nothing is updated without that yes.
 `kharos doctor --update <version>` makes the same update, with the version the doctor names, after you said yes.
-A `kharos` command installed from npm gets its own line with the `npm install -g` command to run; npm is asked about it at most once a day while it is current, and again on each doctor while it is outdated.
-Run from that npm command itself, `kharos doctor` and the daily line give that `npm install -g` command instead of the plugin update.
+A `kharos` command installed from npm gets its own line with the `npm install -g` command to run; npm is asked about it at most once a day while it is current, and again on each doctor while it is older than the latest release or than the plugin.
+When the plugin is installed too, the npm command hands its commands over to the plugin's copy ([scripts.md](scripts.md#install-the-command)), and the doctor warns when the two copies are on different versions, with the update command of the older one; when the older one is the npm command, that warning takes the place of its own line.
+Run from that npm command itself (without the plugin, or with `KHAROS_NO_DEFER=1`, which keeps it from handing over), `kharos doctor` and the daily line give that `npm install -g` command instead of the plugin update.
 
 `/kharos:run` and `/kharos:list` add one line when a newer release is out, such as `kharos <new> is available (you have <installed>); /kharos:doctor shows what changed and updates it.`, at most once a day.
 The release is read from GitHub at most once a day, in a background process, so it never slows a command; without a network it says nothing.

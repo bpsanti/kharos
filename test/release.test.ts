@@ -191,7 +191,9 @@ test('doctor: a newer release shows a warning, what changed and the update offer
   writeConfig(sb);
   const text = formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release: v }, DOCTOR_DEPS), { look: WIDE });
   assert.match(text, /^  warn  kharos: 0\.3\.1 installed; 0\.4\.0 is the latest release$/m);
-  assert.match(text, /^  warn  kharos npm: the kharos command installed from npm is 0\.3\.0\n {8}Run `npm install -g kharos@0\.4\.0` to update it\.$/m);
+  // The plugin and an older npm command: one warning with the npm update command, to the latest release.
+  assert.match(text, /^  warn  kharos copies: the plugin is 0\.3\.1 and the npm command is 0\.3\.0\n {8}Run `npm install -g kharos@0\.4\.0` to update the npm command\.$/m);
+  assert.doesNotMatch(text, /kharos npm:/, 'the same update command is not given twice');
   const changes = formatRelease(v);
   assert.match(changes, /What changed from 0\.3\.1 to 0\.4\.0/);
   assert.match(changes, /## 0\.4\.0[\s\S]*## 0\.3\.2/);
