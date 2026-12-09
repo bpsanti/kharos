@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || [ ! -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-setup.mjs\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-setup.mjs\"",
+            "timeout": 780
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__.*__create_pull_request.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || [ ! -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-guard.mjs\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-guard.mjs\" --launch k-0003 --base main --base-commit 649d9257958100de2bb2f8683dfc080a735fb4fe --expires 2026-12-12T11:55:08Z",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

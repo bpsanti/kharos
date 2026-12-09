@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "script": "tools/cloud/bootstrap.sh",
+  "sha256": "012bb69dd8121374b6a19b81a2dc3fd69b7fe8f2f3a875481610415fb5513551",
+  "variables": []
+}

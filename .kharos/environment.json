@@ -1,0 +1,6 @@
+{
+  "$schema": "https://raw.githubusercontent.com/bpsanti/kharos/main/schema/environment.schema.json",
+  "setup_script": "tools/cloud/bootstrap.sh",
+  "network": { "access": "limited", "hosts": [] },
+  "variables": []
+}
