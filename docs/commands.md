@@ -58,6 +58,7 @@ To turn the mod off for yourself, set `"disableAllHooks": true` in your Claude C
 The plugin runs `kharos` by itself; from a shell of your own, install it with `npm install -g kharos` ([scripts.md](scripts.md)).
 `kharos help` prints every command with its flags.
 A command refuses any flag it does not take.
+A flag that takes a value (`--session id`, `--profile p`, written with a space or with `=`) is refused when the value is missing, empty, or itself a flag word starting with `--`, and the error names the flag; so an empty `--session` followed by `--profile` never reads `--profile` as the session.
 
 `kharos list --json` prints the list as data, with the notice of a newer release, when there is one, as a field, and the text `kharos list` prints (the notice at its end) as `text`.
 The mod shows that text, in a code block, to an app beside the terminal that draws no list, such as a phone.
