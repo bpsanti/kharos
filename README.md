@@ -244,7 +244,7 @@ Type them in Claude Code; `/kharos <command>` is the short form of `/kharos:<com
 Every option is in [docs/commands.md](docs/commands.md), with the files kharos keeps, the configuration, and its limits.
 
 Commands that spend plan usage or change state can only be started by you.
-An agent launches a session only when your instructions explicitly authorize it.
+An agent launches a session only when your instructions explicitly authorize it, through the `kharos:launch` skill, which only an agent uses and which follows the steps of `/kharos:run`.
 
 ## Declaring the environment
 

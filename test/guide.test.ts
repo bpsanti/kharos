@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { action, actionNames } from '../src/actions.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -76,7 +77,7 @@ test('setup: it stays a command only the person types, and its steps ask the per
 test('strategy: the explicit-authorization exception covers setup, with its questions asked to the person', () => {
   assert.ok(
     read('STRATEGY.md').includes(
-      "on that explicit authorization, an agent follows a launch's steps itself, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.",
+      "on that explicit authorization, an agent follows a launch's steps itself, through the `kharos:launch` skill that points at the steps of `/kharos:run`, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.",
     ),
   );
 });
@@ -92,4 +93,25 @@ test('guide: after an install from the link, the person is told to reload the pl
     lines.findIndex((l) => l.startsWith('- After you install kharos')) < lines.findIndex((l) => l.startsWith('- Set kharos up')),
     'the reload comes before the setup steps',
   );
+});
+
+test('launch: the agent path is a model-invocable skill, and /kharos:run stays for the person', () => {
+  const fm = frontmatter(read('skills/launch/SKILL.md'));
+  assert.notEqual(fm['disable-model-invocation'], 'true', 'an agent can invoke it');
+  assert.equal(fm['user-invocable'], 'false', 'the person types /kharos:run, not this');
+  assert.equal(frontmatter(read('skills/run/SKILL.md'))['disable-model-invocation'], 'true', 'run is unchanged');
+  assert.ok(!actionNames(ROOT).includes('launch'), 'the short form /kharos does not offer it to the person');
+});
+
+test('launch: it can run the steps of run and none of the person-only commands', () => {
+  const tools = frontmatter(read('skills/launch/SKILL.md'))['allowed-tools'] ?? '';
+  assert.doesNotMatch(tools, /rearm|resume|rules decline/, 'it can run none of the person-only commands');
+  for (const cmd of ['action run --session', 'permissions preflight', 'prepare', 'show', 'followers']) assert.ok(tools.includes(`" ${cmd}:*`), `allows ${cmd}`);
+});
+
+test('launch: the steps it prints come with the plugin folder and the session id filled in', () => {
+  const steps = action('run', 'S1', ROOT);
+  assert.ok(!steps.includes('${CLAUDE_SESSION_ID}'), 'no session id placeholder is left');
+  assert.ok(!steps.includes('${CLAUDE_PLUGIN_ROOT}'), 'no plugin folder placeholder is left');
+  assert.ok(steps.includes(`/bin/sh "${ROOT}/scripts/kharos" prepare --session S1`), 'prepare runs from the real plugin folder for this session');
 });

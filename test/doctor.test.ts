@@ -223,7 +223,7 @@ test('plugin: /kharos is the short form of every action, with the same instructi
     const r = await run(argv);
     assert.equal(r.value, 0);
     for (const name of actionNames(ROOT)) assert.ok(r.stdout.includes(`  ${name}: ${frontmatter(skill(name)).description}`), `lists ${name}`);
-    assert.doesNotMatch(r.stdout, / (dispatch|kharos-guide): /);
+    assert.doesNotMatch(r.stdout, / (dispatch|kharos-guide|launch): /);
   }
   assert.match((await run(['nope'])).stdout, /there is no action "nope"/);
 });
@@ -257,7 +257,7 @@ test('plugin: skills call commands the CLI knows, and the manifest matches the p
       const r = await captured(() => main([command], sb.env, () => ''));
       assert.ok(!(r.value === 2 && /unknown command/.test(r.stderr)), `${name} calls kharos ${command}, which the CLI knows`);
     }
-    if (name !== 'kharos-guide' && name !== 'watch') assert.equal(fm['disable-model-invocation'], 'true', `${name} is for the person only`);
+    if (name !== 'kharos-guide' && name !== 'launch' && name !== 'watch') assert.equal(fm['disable-model-invocation'], 'true', `${name} is for the person only`);
   }
   assert.equal((await captured(() => main(['not-a-command'], sb.env, () => ''))).value, 2);
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin/plugin.json'), 'utf8'));

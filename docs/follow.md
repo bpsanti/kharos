@@ -2,6 +2,7 @@
 
 This is how kharos follows a launch.
 `/kharos:run` launches the cloud session and then starts the plugin's `kharos:follow` agent in the background, one per session.
+An agent that launches through the `kharos:launch` skill starts the follower the same way, and starts it again when its report says so.
 You go on working in the same Claude Code session.
 The follower reports back the way a local background subagent does, only when something needs you: the session asks a question, waits on a permission prompt, ends, fails, or raises another notice.
 

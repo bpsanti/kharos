@@ -24,7 +24,7 @@ Each step is recorded before the call that depends on it, and a second `run` is 
 Nothing launches that was not asked for: the person types the launch, or their instructions explicitly authorize an agent to make it.
 A launch queued on request fires by itself when a slot frees, and a queued fire that did not go through is tried again a bounded number of times, then left to the person.
 Neither repeats a `run` that may have started a session: a lost answer is recovered by reading, and only the person re-arms.
-The commands that spend usage or change state are typed by the person and never started by the model; on that explicit authorization, an agent follows a launch's steps itself, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.
+The commands that spend usage or change state are typed by the person and never started by the model; on that explicit authorization, an agent follows a launch's steps itself, through the `kharos:launch` skill that points at the steps of `/kharos:run`, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.
 
 ### Code decides, and doubt is never an end
 
