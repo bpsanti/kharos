@@ -28,6 +28,7 @@ import { ACCOUNT_AUTO_CAVEAT, autoModeRefusal, readAccountMode } from './account
 import { describeUnblockAll, readUnblockAll, UNBLOCK_ALL_SHOW, UNBLOCK_ALL_SKILL, UNBLOCK_ALL_UNDO, type Part } from './unblock-all.ts';
 import { accessFix, loadRepos, readOwnerType, readRemoteHeads, readRepoRole, type OwnerType, type RemoteHeads, type RepoBook, type RepoRole } from './repo.ts';
 import { environmentsOf, findSetup, loadEnvironments, loadSetups, type EnvironmentBook, type EnvironmentSetup } from './state.ts';
+import { NO_DEFER_ENV } from './defer.ts';
 import { compareVersions, manualUpdate, npmUpdate, updateAvailable, updateCommands, type ReleaseView } from './release.ts';
 import { PLAIN, renderChecklist, wrap, type Look, type Style } from './render.ts';
 
@@ -145,7 +146,7 @@ function checkAccount(a: Account, auth: AuthStatus | null, add: Add): void {
 }
 
 /** The installed kharos against its latest release on GitHub. */
-function checkRelease(v: ReleaseView, add: Add): void {
+function checkRelease(v: ReleaseView, env: NodeJS.ProcessEnv, add: Add): void {
   if (!v.installed) {
     add('info', 'kharos', 'the installed version could not be read from its package.json');
     return;
@@ -156,33 +157,36 @@ function checkRelease(v: ReleaseView, add: Add): void {
       v.install.kind === 'plugin' ? 'What changed is listed below, and /kharos:doctor offers to update it.' : `To update it, ${manualUpdate(v.install, v.latest)}.`,
     ]);
   } else add('ok', 'kharos', `${v.installed}, the latest release`);
-  checkCopies(v, add);
-  const npm = npmUpdate(v);
+  const npm = checkCopies(v, env, add) ? null : npmUpdate(v);
   if (npm) add('warn', 'kharos npm', `the kharos command installed from npm is ${v.npm}`, [`Run \`${npm}\` to update it.`]);
 }
 
 /**
  * The plugin and the npm command are two copies, updated by different paths; a difference in versions is a
  * warning with the update command of the older.
- * Only an npm command known to be no older than the plugin is said to hand over: an older one may not.
+ * Only an npm command known to be no older than the plugin is said to hand over: an older one may not, and
+ * none does while KHAROS_NO_DEFER=1 is set. Returns whether it warned that the npm command is older, which
+ * already gives its update command.
  */
-function checkCopies(v: ReleaseView, add: Add): void {
+function checkCopies(v: ReleaseView, env: NodeJS.ProcessEnv, add: Add): boolean {
   const plugin = v.install.kind === 'plugin' ? { version: v.installed, marketplace: v.install.marketplace } : (v.plugin ?? null);
   const npm = v.install.kind === 'npm' ? v.installed : v.npm;
-  if (!plugin?.version || !npm) return;
+  if (!plugin?.version || !npm) return false;
   const order = compareVersions(npm, plugin.version);
+  const handover = env[NO_DEFER_ENV] === '1' ? `${NO_DEFER_ENV}=1 keeps the npm command from handing over` : null;
   if (order === 0) {
-    add('info', 'kharos copies', `the plugin and the npm command are both ${npm}; the npm command hands over to the plugin`);
-    return;
+    add('info', 'kharos copies', `the plugin and the npm command are both ${npm}; ${handover ?? 'the npm command hands over to the plugin'}`);
+    return false;
   }
   const versions = `the plugin is ${plugin.version} and the npm command is ${npm}`;
   if (order < 0) {
     const target = v.latest && compareVersions(v.latest, plugin.version) > 0 ? v.latest : plugin.version;
     add('warn', 'kharos copies', versions, [`Run \`npm install -g kharos@${target}\` to update the npm command.`]);
-    return;
+    return true;
   }
   const update = updateCommands(plugin.marketplace).map((c) => `\`claude ${c.join(' ')}\``);
-  add('warn', 'kharos copies', `${versions}; the npm command hands over to the older plugin`, [`Update the plugin with ${update.join(' and ')}, then /reload-plugins.`]);
+  add('warn', 'kharos copies', `${versions}; ${handover ?? 'the npm command hands over to the older plugin'}`, [`Update the plugin with ${update.join(' and ')}, then /reload-plugins.`]);
+  return false;
 }
 
 /** Claude Code, the login, the plan and the RemoteTrigger tool: what every cloud launch needs first. */
@@ -221,7 +225,7 @@ export function runDoctor(paths: Paths, opts: DoctorOptions, deps: DoctorDeps): 
   const { checks, add } = collector();
   const auth = deps.auth();
   checks.push(...accountChecks(opts, deps, auth));
-  if (opts.release) checkRelease(opts.release, add);
+  if (opts.release) checkRelease(opts.release, opts.env, add);
   const declared = opts.declared ?? { accounts: [] };
   const dirNote = configDirNote(opts.env, declared);
   if (dirNote) add('warn', 'account folder', dirNote, ['Keep it when that is the account you mean; otherwise unset CLAUDE_CONFIG_DIR and start Claude Code again, or name a declared account with --account.']);

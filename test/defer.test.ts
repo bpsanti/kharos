@@ -114,9 +114,27 @@ test('defer: KHAROS_NO_DEFER=1 keeps the npm copy', () => {
   stayed(w, { env: { ...w.env, [NO_DEFER_ENV]: '1' } });
 });
 
+/** A usable kharos plugin copy of `version` under the cache of `marketplace`, returning its root. */
+function pluginCopy(w: World, marketplace: string, version: string): string {
+  const root = path.join(w.home, '.claude', 'plugins', 'cache', marketplace, 'kharos', version);
+  fs.cpSync(w.pluginRoot, root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'kharos', version }));
+  return root;
+}
+
 test('defer: the newest of the recorded plugin installs is the one used', () => {
   const w = world({ version: '0.6.1' });
-  assert.equal(findPlugin(w.env)?.version, '0.6.1');
+  const older = pluginCopy(w, 'kharos', '0.6.0');
+  const newest = pluginCopy(w, 'fork', '0.10.0');
+  const middle = pluginCopy(w, 'kharos', '0.9.0');
+  const entry = (installPath: string) => ({ scope: 'user', installPath });
+  fs.writeFileSync(
+    path.join(w.home, '.claude', 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'kharos@kharos': [entry(older), entry(w.pluginRoot), entry(middle)], 'kharos@fork': [entry(newest)] } }),
+  );
+  assert.deepEqual(findPlugin(w.env), { version: '0.10.0', root: newest, marketplace: 'fork' });
+  fs.rmSync(newest, { recursive: true });
+  assert.deepEqual(findPlugin(w.env), { version: '0.9.0', root: middle, marketplace: 'kharos' }, 'an unusable newer copy is skipped');
   assert.equal(findPlugin({ ...w.env, CLAUDE_CONFIG_DIR: path.join(w.home, 'elsewhere') }), null);
 });
 
@@ -124,7 +142,7 @@ function view(over: Partial<ReleaseView>): ReleaseView {
   return { installed: '0.6.1', install: { kind: 'plugin', marketplace: 'kharos' }, latest: '0.6.1', error: null, changes: null, npm: null, ...over };
 }
 
-function doctorText(release: ReleaseView): string {
+function doctorText(release: ReleaseView, env: NodeJS.ProcessEnv = {}): string {
   const sb = sandbox();
   writeConfig(sb);
   const deps: DoctorDeps = {
@@ -138,13 +156,14 @@ function doctorText(release: ReleaseView): string {
     setupScript: () => ({ status: 'absent' }),
     repoRole: () => 'admin',
   };
-  return formatChecks(runDoctor(sb.paths, { now: T0, env: sb.env, release }, deps), { verbose: true, look: WIDE });
+  return formatChecks(runDoctor(sb.paths, { now: T0, env: { ...sb.env, ...env }, release }, deps), { verbose: true, look: WIDE });
 }
 
 test('doctor: warns when the plugin and the npm command are on different versions, with the update command of the older', () => {
   const npmOlder = doctorText(view({ npm: '0.6.0' }));
   assert.match(npmOlder, /warn {2}kharos copies: the plugin is 0\.6\.1 and the npm command is 0\.6\.0/);
   assert.match(npmOlder, /npm install -g kharos@0\.6\.1/);
+  assert.doesNotMatch(npmOlder, /kharos npm/, 'the older npm command is told its update once');
   const pluginOlder = doctorText(view({ installed: '0.6.0', latest: '0.6.0', npm: '0.6.1' }));
   assert.match(pluginOlder, /warn {2}kharos copies: the plugin is 0\.6\.0 and the npm command is 0\.6\.1/);
   assert.match(pluginOlder, /claude plugin marketplace update kharos` and `claude plugin update kharos@kharos/);
@@ -164,4 +183,14 @@ test('doctor: an older npm command is told to update to the latest release, and 
 test('doctor: no warning when the versions agree or only one copy is installed', () => {
   assert.doesNotMatch(doctorText(view({ npm: '0.6.1' })), /warn {2}kharos copies/);
   assert.doesNotMatch(doctorText(view({})), /kharos copies/);
+});
+
+test('doctor: with KHAROS_NO_DEFER=1 the npm command is not said to hand over', () => {
+  const bypass = { [NO_DEFER_ENV]: '1' };
+  const same = doctorText(view({ npm: '0.6.1' }), bypass);
+  assert.match(same, /info {2}kharos copies: the plugin and the npm command are both 0\.6\.1; KHAROS_NO_DEFER=1 keeps the npm command from handing over/);
+  const pluginOlder = doctorText(view({ installed: '0.6.0', latest: '0.6.0', npm: '0.6.1' }), bypass);
+  assert.match(pluginOlder, /warn {2}kharos copies: the plugin is 0\.6\.0 and the npm command is 0\.6\.1; KHAROS_NO_DEFER=1 keeps/);
+  for (const text of [same, pluginOlder]) assert.doesNotMatch(text, /hands over/);
+  assert.match(doctorText(view({ npm: '0.6.1' })), /the npm command hands over to the plugin/, 'without the bypass it does hand over');
 });
