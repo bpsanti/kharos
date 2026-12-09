@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || [ ! -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-setup.mjs\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/kharos-setup.mjs\"",
+            "timeout": 780
+          }
+        ]
+      }
+    ]
+  }
+}
