@@ -14,7 +14,9 @@ What the handover covers:
 
 ### Changes
 
-- A flag that takes a value is refused, in every command, when its value is missing, empty, or a flag word starting with `--`, and the error names the flag. Before, `kharos prepare --session "" --profile kharos` read `--profile` as the session id, dropped the profile and launched on the default one. `--flag=value` still takes any value, and the default profile and your configuration are unchanged.
+- A flag that takes a value is refused, in every command, when its value is missing, empty, or a flag word starting with `--`, and the error names the flag.
+  Before, `kharos prepare --session "" --profile kharos` read `--profile` as the session id, dropped the profile and launched on the default one.
+  `--flag=value` still takes a value that starts with `--`, and the default profile and your configuration are unchanged.
 - A follower records the kharos version and folder it runs in its lease (the queue dispatcher in `dispatch.json`) and, at each turn of its loop, compares it with the version installed now, read from disk.
   When a newer one is installed it finishes the read in progress, starts no other, gives its lease back and exits so the usual restart path starts the new version from the saved cursor: `kharos wait` returns a change with a new `handover` field and a report that starts the `kharos:follow` agent from the new folder, and `kharos follow` passes its lease to `kharos follow <id> --since <key>` of the new version.
   A newer kharos never takes a lease a live older one holds. A follower of the same version is left alone.
