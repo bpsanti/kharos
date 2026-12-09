@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { claudeBin } from './account.ts';
 import { clean } from './body.ts';
 import { isObject, readState, withLock, writeJsonAtomic } from './fsutil.ts';
+import { RUNNING_VERSION } from './handover.ts';
 import { liveFollowers, pidAlive } from './lease.ts';
 import type { Paths } from './paths.ts';
 import { loadRegistry } from './registry.ts';
@@ -80,12 +81,12 @@ export function roundTimeout(reads: number): number {
 
 /**
  * The reader identity a round is for: only followers that would start the same reader (the same Claude
- * account folder and the same binary) share one.
+ * account folder, the same binary and the same kharos version, whose hooks the reader runs) share one.
  */
-export function readerGroup(env: NodeJS.ProcessEnv): string {
+export function readerGroup(env: NodeJS.ProcessEnv, version: string | null = RUNNING_VERSION): string {
   const home = env.HOME || os.homedir();
   const dir = env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR.replace(/^~(?=$|\/)/, home)) : path.join(home, '.claude');
-  return crypto.createHash('sha256').update(`${dir}\n${claudeBin(env)}`).digest('hex').slice(0, 16);
+  return crypto.createHash('sha256').update(`${dir}\n${claudeBin(env)}\n${version ?? ''}`).digest('hex').slice(0, 16);
 }
 
 interface Member {

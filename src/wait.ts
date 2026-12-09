@@ -9,6 +9,7 @@ import path from 'node:path';
 import { readAuthStatus } from './account.ts';
 import { clean, endProbe, reportAsk } from './body.ts';
 import { CommandError, deliverMessage } from './commands.ts';
+import { newerInstalled, runningOf, type Handover, type HandoverSeams } from './handover.ts';
 import { expectFollower, liveFollowers, releaseLease, takeLease } from './lease.ts';
 import type { Paths } from './paths.ts';
 import { findSession, isFollowed, loadRegistry, TERMINAL_STATES, updateRegistry, WAITS_ON_YOU, type Session } from './registry.ts';
@@ -83,7 +84,7 @@ function settled(key: string): boolean {
   return key.startsWith('end:') || key.startsWith('launch:');
 }
 
-export interface WaitOptions {
+export interface WaitOptions extends HandoverSeams {
   id: string;
   since: string | null;
   maxMs: number;
@@ -124,6 +125,12 @@ export interface WaitOutcome {
   permission?: { tool: string; category: PermissionCategory };
   result?: { status: string | null; pr: string | null; branch: string | null; summary: string | null };
   error?: string;
+  /**
+   * Set when a newer kharos is installed than the one this wait runs: the wait stopped before its next
+   * read, and its lease is handed over, so the newer one goes on from `key`. The outcome is `changed` so
+   * that a follower agent, which keeps the instructions it started with, stops and starts again.
+   */
+  handover?: Handover;
   /** Every alert of the session no follower handed on yet, this change included; acknowledged once printed. */
   alerts?: AlertRef[];
   waited_s: number;
@@ -186,6 +193,10 @@ function buildReport(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, f
 
 function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, follower: Follower): string {
   if (o.error) return [`kharos wait could not follow ${s.id}: ${o.error}`, `Show this to the person; once it is fixed, the next turn end of a Claude Code session with kharos starts a follower again, or kharos follow ${s.id} --detach does now.`].join('\n');
+  if (o.handover) {
+    const again = follower === 'agent' ? [relaunchLine(s.id, o.key, o.handover.root)] : [];
+    return [...sentence(`${s.id}: kharos ${o.handover.to} is installed (this follower runs ${o.handover.from}), so this follower stops and the installed one reads the session on from key ${o.key}; nothing is lost.`), ...again].join('\n');
+  }
   if (!o.changed) return `${s.id}: no change in ${o.waited_s} s (key ${o.key}).`;
   const by = s.last_notice?.event;
   if (o.key === 'end:closed' && by && CLOSED_BY_KHAROS.has(by)) {
@@ -236,7 +247,7 @@ function buildMain(s: Session, o: Omit<WaitOutcome, 'report'>, root: string, fol
   return [`${s.id} is ${words(s.state)} (${words(o.notice)}): ${o.url ?? 'no link'}`, ...again].join('\n');
 }
 
-export function outcome(s: Session, key: string, changed: boolean, extra: { waitedMs: number; reads: number; cost: number; error?: string; root?: string; follower?: Follower }): WaitOutcome {
+export function outcome(s: Session, key: string, changed: boolean, extra: { waitedMs: number; reads: number; cost: number; error?: string; root?: string; follower?: Follower; handover?: Handover }): WaitOutcome {
   const o: Omit<WaitOutcome, 'report'> = {
     kharos: 'wait',
     id: s.id,
@@ -250,6 +261,7 @@ export function outcome(s: Session, key: string, changed: boolean, extra: { wait
     reader_cost_usd: Math.round(extra.cost * 1e6) / 1e6,
   };
   if (extra.error) o.error = extra.error;
+  if (extra.handover) o.handover = extra.handover;
   if (changed && !extra.error && s.unacked?.length) o.alerts = s.unacked.map((a) => ({ ...a, reason: clean(a.reason, 300) }));
   if (changed && s.notice?.event === 'session.waiting_answer' && s.result.question) o.question = clean(s.result.question, 300);
   // The tool's name and a fixed category only: what it would run stays on the session page.
@@ -300,9 +312,11 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
   let leased = false;
   // A wait that returns for the next one to go on hands its lease over; an end or an error gives it back.
   let handover = false;
-  const done = (key: string, changed: boolean, error?: string) => {
+  const done = (key: string, changed: boolean, error?: string, hand?: Handover) => {
     handover = !error && !settled(key);
-    return outcome(s, key, changed, { waitedMs: now() - start, reads, cost, ...(error ? { error } : {}), ...(opts.follower ? { follower: opts.follower } : {}) });
+    // A report that tells the agent to start again names the newest installed folder: the prompt's own would start this version again.
+    const root = hand?.root ?? (changed && !error ? newerInstalled(opts)?.root : undefined);
+    return outcome(s, key, changed, { waitedMs: now() - start, reads, cost, ...(error ? { error } : {}), ...(opts.follower ? { follower: opts.follower } : {}), ...(root ? { root } : {}), ...(hand ? { handover: hand } : {}) });
   };
   try {
     for (;;) {
@@ -311,9 +325,18 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
       // An alert no follower handed on yet (raised while none followed, or not acknowledged by the last one) goes out at once.
       if ((key !== opts.since && key !== 'ok') || s.unacked?.length) return done(key, true);
       if (settled(key) || now() - start >= opts.maxMs) return done(key, false);
+      // A newer kharos is installed: no read starts here. The one in progress has finished, and the lease is
+      // handed over below, so the session stays followed until the newer one takes it.
+      const newer = newerInstalled(opts);
+      if (newer) {
+        // Taken first, so the lease this wait hands over is its own: a shell follower passes it on, and a
+        // lease a live process holds is left to that process.
+        leased ||= takeLease(paths, id, now(), process.pid, opts.follower ?? 'agent', runningOf(opts));
+        return done(key, true, undefined, { from: runningOf(opts) as string, to: newer.version, root: newer.root });
+      }
       const t = now();
       // The lease says this wait follows the session from its first look, not only from its first read.
-      const holds = takeLease(paths, id, t, process.pid, opts.follower ?? 'agent');
+      const holds = takeLease(paths, id, t, process.pid, opts.follower ?? 'agent', runningOf(opts));
       leased ||= holds;
       const lastRead = s.last_read_at ? Date.parse(s.last_read_at) : 0;
       const fresh = !s.last_read_at || (s.session_id !== null && s.reads === 0) || s.pending_cursor !== null;
@@ -330,7 +353,7 @@ export async function wait(paths: Paths, opts: WaitOptions): Promise<WaitOutcome
             const part = await readInRound(
               paths,
               { session: id, reads: planned, seen: s.last_read_at, deadline: start + opts.maxMs },
-              { env: opts.env, now, sleep, read, beat: (at) => takeLease(paths, id, at, process.pid, opts.follower ?? 'agent') },
+              { env: opts.env, now, sleep, read, beat: (at) => takeLease(paths, id, at, process.pid, opts.follower ?? 'agent', runningOf(opts)) },
             );
             ran = part.ran;
             if (ran) reads += planned.length;

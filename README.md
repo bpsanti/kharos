@@ -304,7 +304,7 @@ claude plugin install kharos@kharos
 ```
 
 The uninstall still clears the plugin's options, so set the Slack webhook again if you use it.
-Restart Claude Code after either one.
+Run `/reload-plugins` (or restart Claude Code) after either one: followers already running hand over to the new version by themselves.
 More about updates is in [docs/commands.md](docs/commands.md#updating).
 
 ## Documentation

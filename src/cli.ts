@@ -76,7 +76,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   send: NO_FLAGS,
   result: NO_FLAGS,
   close: { booleans: ['ask-stop'], values: [] },
-  dispatch: NO_FLAGS,
+  dispatch: { booleans: [], values: ['retry'] },
   environments: { booleans: [], values: ['session', 'repo'] },
   'env-check': NO_FLAGS,
   'env-draft': { booleans: ['from-reading'], values: ['repo', 'revision', 'expect'] },
@@ -95,7 +95,7 @@ export const COMMAND_FLAGS: Record<string, FlagSpec> = {
   'permissions rules': { booleans: [], values: ['account', 'repo', 'expect'] },
   wait: { booleans: [], values: ['since', 'max', 'min-interval', 'max-interval'] },
   followers: NO_FLAGS,
-  follow: { booleans: ['detach'], values: [] },
+  follow: { booleans: ['detach'], values: ['since'] },
   health: NO_FLAGS,
 };
 
@@ -220,8 +220,8 @@ const USAGE = `usage: kharos <command>
   permissions approvals [--all] [--session k-0001] [--limit n]   (what the permission hook allowed, as kharos read it from the session logs)
   permissions rules [--account a] [--repo owner/name] | permissions rules <confirm|decline> <rule> --repo owner/name [--account a] --expect <token> | permissions rules revoke <rule> --repo owner/name [--account a]   (the wide rules you confirmed or declined; the preflight prints the commands)
   wait <id> [--since key] [--max s] [--min-interval s] [--max-interval s] | followers [id] | health
-  follow <id> [--detach]   (the follower's loop without a model: one JSON line per change, until the session ends)
-  action [name] [--session id] | dispatch | release-check | hook <pre-tool-use|post-tool-use|post-tool-use-failure|permission-denied|session-start|stop>   (used by the plugin itself)`;
+  follow <id> [--detach] [--since key]   (the follower's loop without a model: one JSON line per change, until the session ends)
+  action [name] [--session id] | dispatch [--retry ids] | release-check | hook <pre-tool-use|post-tool-use|post-tool-use-failure|permission-denied|session-start|stop>   (used by the plugin itself)`;
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env, stdin: () => string = readStdin): Promise<number> {
   const paths = resolvePaths(env);
@@ -394,7 +394,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       case 'dispatch':
         // Started detached by kharos itself when a queued launch fits in a free slot.
         // Each line as it happens, with its time: the dispatcher's log is read after the fact.
-        if ((await dispatchQueued(paths, { env, say: (line) => out(`${new Date().toISOString()} ${line}`) })).length === 0) out('dispatch: nothing to fire');
+        if ((await dispatchQueued(paths, { env, retry: (flag(args, 'retry') ?? '').split(',').filter(Boolean), say: (line) => out(`${new Date().toISOString()} ${line}`) })).length === 0) out('dispatch: nothing to fire');
         return 0;
       case 'environments':
         addIntent(paths, { kind: 'environments', claude_session: flag(args, 'session') ?? '', account: readAuthStatus(env)?.account ?? null, repo: flag(args, 'repo') ?? null }, now);
@@ -604,7 +604,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           say(at, detachFollower(at.paths, at.ref, now, at.env));
           return 0;
         }
-        return await followLoop(at.paths, { id: at.ref, env: at.env, write: out });
+        const since = flag(args, 'since');
+        return await followLoop(at.paths, { id: at.ref, env: at.env, write: out, since: since === undefined || since === '' ? null : since });
       }
       case 'health': {
         const h = healthAll(paths, env, now);

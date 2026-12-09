@@ -267,7 +267,7 @@ test('update: refused, with nothing run, unless the version said yes to is the l
   assert.match(applyUpdate(view({ latest: null, error: 'GitHub answered 403' }), '0.3.2', never).lines[0] as string, /could not be read \(GitHub answered 403\)/);
 });
 
-test('update: runs the marketplace update, then the plugin update, and says to restart', () => {
+test('update: runs the marketplace update, then the plugin update, and says how to load it', () => {
   const ran: string[][] = [];
   const r = applyUpdate(view({ install: { kind: 'plugin', marketplace: 'team-tools' }, npm: '0.3.1' }), 'v0.3.2', (args) => {
     ran.push(args);
@@ -278,7 +278,7 @@ test('update: runs the marketplace update, then the plugin update, and says to r
     ['plugin', 'marketplace', 'update', 'team-tools'],
     ['plugin', 'update', 'kharos@team-tools'],
   ]);
-  assert.match(r.lines.join('\n'), /kharos 0\.3\.2 is installed: restart Claude Code to load it\.\nThe kharos command from npm is 0\.3\.1: run `npm install -g kharos@0\.3\.2` to update it too\./);
+  assert.match(r.lines.join('\n'), /kharos 0\.3\.2 is installed: \/reload-plugins \(or a restart of Claude Code\) loads it, and followers already running move to it by themselves\.\nThe kharos command from npm is 0\.3\.1: run `npm install -g kharos@0\.3\.2` to update it too\./);
 });
 
 test('update: a failed marketplace update stops before the plugin update', () => {
@@ -320,7 +320,7 @@ test('cli: kharos doctor reads the latest release and changes nothing; --update 
     const claude = recordingClaude(sb);
     const env = { ...claude.env, KHAROS_RELEASES_API: gh.api, PATH: '' };
     const r = await captured(() => main(['doctor'], env, () => ''));
-    assert.match(r.stdout, /^  warn  kharos: .* installed; 99\.0\.0 is the latest release\n {8}To update it, run `git pull` in its folder, then restart Claude Code\.$/m);
+    assert.match(r.stdout, /^  warn  kharos: .* installed; 99\.0\.0 is the latest release\n {8}To update it, run `git pull` in its folder, then \/reload-plugins loads it\.$/m);
     assert.match(r.stdout, /What changed from .* to 99\.0\.0 \(CHANGELOG\.md\):\n## 99\.0\.0\n\n- something new/);
     const u = await captured(() => main(['doctor', '--update', '99.0.0'], env, () => ''));
     assert.equal(u.value, 1);
@@ -338,7 +338,7 @@ test('cli: list adds the notice once, from the cache, and not when it is turned 
   const env = online(sb);
   writeCache(sb, { checked_at: new Date().toISOString(), latest: '99.0.0' });
   const first = await captured(() => main(['list'], env, () => ''));
-  assert.match(first.stdout, /^kharos 99\.0\.0 is available \(you have .*\); to update it, run `git pull` in its folder, then restart Claude Code\.$/m, 'this kharos runs from a git checkout');
+  assert.match(first.stdout, /^kharos 99\.0\.0 is available \(you have .*\); to update it, run `git pull` in its folder, then \/reload-plugins loads it\.$/m, 'this kharos runs from a git checkout');
   const second = await captured(() => main(['list'], env, () => ''));
   assert.doesNotMatch(second.stdout, /is available/);
   writeCache(sb, { checked_at: new Date().toISOString(), latest: '99.0.0' });

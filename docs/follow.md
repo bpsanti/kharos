@@ -124,6 +124,17 @@ Anthropic publishes no token size for plan limits, so kharos cannot say what sha
 - A wait that returns for the next follower to go on (a report your session starts the follower again for, or the next turn of a follower process) hands the lease over: for two minutes the session still counts as followed, so nothing starts a second follower while the next one starts.
   `kharos followers` does the same for each agent it asks your session to start.
   A follower process is started under the lease's lock, and gets the lease before it runs, so two callers never start two.
+- A lease also records the kharos version its holder runs and the folder it runs from.
+  A follower (`kharos wait` under the `kharos:follow` agent, or `kharos follow`) outlives the `/reload-plugins` that loads an update, so at the top of each turn of its loop it reads which version its own install has now, from `installed_plugins.json` for a plugin install and from `package.json` for an npm or git one, never from its own copy.
+  When that is newer it finishes the read in progress, starts no other, and hands over:
+  - a `kharos wait` returns a change with a `handover` field (`from`, `to`, the new folder) and the same key, so the agent ends with its report, whose last line starts the agent again from the new folder;
+  - a `kharos follow` passes the lease, under its lock, to `kharos follow <id> --since <key>` of the new version (detached and in the same log when it was detached, as its child when you run it in a terminal), so the session is read on from the saved cursor with no read lost or done twice.
+  A newer kharos never takes a lease a live older one holds; it waits for that handover, at most the lease timeouts.
+  If the new process cannot start, the follower exits 1 and the lease expires like any handover, so the next turn end starts a follower of the installed version.
+  The queue dispatcher does the same while it has launches left to fire or retry.
+  Followers share a reader only with followers of the same version, whose hooks it runs.
+  Processes started by kharos 0.6.1 or older record no version and cannot hand over: they keep their version until their session ends, which loses nothing, and `/kharos:list` and `/kharos:doctor` name them.
+  For such a follower they give the process to stop (`kill <pid>`) if you want the installed version at once; such a dispatcher ends by itself once it has no launch left to fire or try again.
 - `/kharos:list` counts the followers that read their session (`followers 3 of 3 live`), and `/kharos:list` and `/kharos:doctor` flag a follower of an open session whose heartbeat is older than 3 minutes: stuck, when its process still runs (stop it, and another starts), or stopped, when it ended without handing over.
 - `kharos health`, `/kharos:list` and the message at the start of a Claude Code session count a live follower as following its session.
   `kharos health` exits with 1 when an open session has no live follower, for launchd, cron or any other check.

@@ -69,7 +69,8 @@ The mod shows that text, in a code block, to an app beside the terminal that dra
 ## Updating
 
 `/kharos:doctor` shows the installed kharos and the latest release on GitHub, and when a newer one is out, what changed between them from `CHANGELOG.md`.
-It then asks once whether to update; on yes it runs `claude plugin marketplace update kharos` and `claude plugin update kharos@kharos` for the Claude account in use, and you restart Claude Code to load the new version.
+It then asks once whether to update; on yes it runs `claude plugin marketplace update kharos` and `claude plugin update kharos@kharos` for the Claude account in use, and `/reload-plugins` (or a restart of Claude Code) loads the new version.
+The followers and the queue dispatcher already running move to it by themselves ([Followers and the registry](follow.md#followers-and-the-registry)); nothing needs stopping.
 Nothing is updated without that yes.
 `kharos doctor --update <version>` makes the same update, with the version the doctor names, after you said yes.
 A `kharos` command installed from npm gets its own line with the `npm install -g` command to run; npm is asked about it at most once a day while it is current, and again on each doctor while it is outdated.
@@ -97,7 +98,7 @@ A profile's `session_setup`, which setup writes when you pick it, or when you sa
 | `~/.local/state/kharos/events.jsonl` | The journal: every event, with its `delivered` and `acknowledged` marks |
 | `~/.local/state/kharos/logs/<id>.jsonl` | The events read from each session, deleted 14 days after it is closed |
 | `~/.local/state/kharos/bodies/` | The routine body of each launch, as written to disk before it is created, deleted with the log |
-| `~/.local/state/kharos/followers/<id>.json` | The lease of the follower that reads a session now: its process id, its kind (agent or process) and a heartbeat, or a handover while the next follower starts |
+| `~/.local/state/kharos/followers/<id>.json` | The lease of the follower that reads a session now: its process id, its kind (agent or process), the kharos version and folder it runs, and a heartbeat, or a handover while the next follower starts |
 | `<file>.locks/` | Next to each file kharos writes under a lock (the registry, `accounts.json`, a lease, and others): the lock, with its owner; it stays on disk, and that of a lease is deleted with the session's log |
 | `~/.local/state/kharos/logs/<id>.follower.log` | The JSON lines of a follower process |
 | `~/.local/state/kharos/logs/dispatch.log` | The fires of queued launches, one timed line each |

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Updating
+
+After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough: followers and the queue dispatcher already running hand over to the new version by themselves, and nothing is lost.
+This corrects the 0.6.1 upgrade note, which asks you to restart every open Claude Code session.
+What the handover covers:
+
+- Processes started by 0.6.1 or older record no version and have no handover, so they keep their version until their session ends.
+- 0.6.1 and the new version share the lock of [#82](https://github.com/bpsanti/kharos/pull/82), so that is safe.
+- An update straight from 0.6.0 still needs a restart for that lock.
+
+### Changes
+
+- A follower records the kharos version and folder it runs in its lease (the queue dispatcher in `dispatch.json`) and, at each turn of its loop, compares it with the version installed now, read from disk.
+  When a newer one is installed it finishes the read in progress, starts no other, gives its lease back and exits so the usual restart path starts the new version from the saved cursor: `kharos wait` returns a change with a new `handover` field and a report that starts the `kharos:follow` agent from the new folder, and `kharos follow` passes its lease to `kharos follow <id> --since <key>` of the new version.
+  A newer kharos never takes a lease a live older one holds. A follower of the same version is left alone.
+- `kharos follow` takes `--since <key>`, and `kharos dispatch` takes `--retry <ids>`, which the handover uses.
+- Every report that tells a follower agent to start again names the newest installed folder, not the one the agent was started from.
+- Followers of different versions no longer share a read round.
+- `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself when its own install has a newer one, a follower from 0.6.1 or older keeps its version until its session ends and the line names the process to stop to move it now, and a dispatcher from 0.6.1 or older ends by itself once it has no launch left to fire.
+- `/kharos:doctor` and `kharos doctor --update` say that `/reload-plugins` (or a restart) loads an update, not only a restart.
+
 ## 0.6.1
 
 Released 2026-12-08.

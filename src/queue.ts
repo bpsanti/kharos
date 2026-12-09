@@ -24,9 +24,10 @@ import { claudeBin, readAuthStatus } from './account.ts';
 import { clean } from './body.ts';
 import { nextCall } from './commands.ts';
 import { detachedSpawner, detachFollower, type Spawner } from './follow.ts';
-import { isObject, readState, withLock, writeJsonAtomic } from './fsutil.ts';
+import { dispatchFile, dispatcherRuns, dropMark, passMark, readDispatch, writeMark } from './dispatch-mark.ts';
+import { isObject, withLock } from './fsutil.ts';
+import { newerInstalled, runningOf, type HandoverSeams } from './handover.ts';
 import { buildEvent, enqueue } from './events.ts';
-import { pidAlive } from './lease.ts';
 import { deliver } from './outputs/index.ts';
 import type { Paths } from './paths.ts';
 import { activeCount, CLASSIFIER_REFUSED, findSession, leftToPerson, loadRegistry, MAX_FIRE_TRIES, queuedLaunches, updateRegistry, type Session } from './registry.ts';
@@ -37,8 +38,6 @@ import { PLUGIN_ROOT, ROLE_ENV } from './wait.ts';
 export const RETRY_AFTER_MS = 10 * 60_000;
 /** How long one headless fire may run: a create, a run, and a list_runs at most. */
 export const FIRE_TIMEOUT_MS = 5 * 60_000;
-/** A dispatcher whose mark is older than this is gone, even when its pid was reused; a waiting one renews it. */
-const DISPATCH_STALE_MS = 30 * 60_000;
 /** How often a dispatcher that waits for a retry reads the registry: local files only. */
 export const DISPATCH_POLL_MS = 30_000;
 /** At most this much of what a failed `claude -p` printed is kept, its end, where the error is. */
@@ -163,27 +162,6 @@ export function whyNotFired(run: FireRun, s: Session): string {
   return `the fire made no RemoteTrigger call${said}`;
 }
 
-function dispatchFile(paths: Paths): string {
-  return path.join(paths.state, 'dispatch.json');
-}
-
-interface DispatchMark {
-  pid: number;
-  at: string;
-}
-
-function readDispatch(paths: Paths): DispatchMark | null {
-  try {
-    return readState<DispatchMark>(dispatchFile(paths), (v) => isObject(v) && typeof v.pid === 'number' && typeof v.at === 'string', 'a dispatcher mark') ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function dispatcherRuns(m: DispatchMark | null, now: number): boolean {
-  return m !== null && now - Date.parse(m.at) < DISPATCH_STALE_MS && pidAlive(m.pid);
-}
-
 /** Queued launches the dispatcher may take now: past their retry time, not blocked for good. */
 function ready(s: Session, now: number): boolean {
   const q = s.queue;
@@ -218,12 +196,14 @@ export function kickQueue(paths: Paths, now: number, env: NodeJS.ProcessEnv, spa
   return withLock(dispatchFile(paths), () => {
     if (dispatcherRuns(readDispatch(paths), now)) return null;
     const pid = spawner(['dispatch'], path.join(paths.logs, 'dispatch.log'), env);
-    if (pid !== null) writeJsonAtomic(dispatchFile(paths), { pid, at: new Date(now).toISOString() } satisfies DispatchMark);
+    if (pid !== null) writeMark(paths, pid, now);
     return pid;
   });
 }
 
-export interface DispatchOptions {
+export interface DispatchOptions extends HandoverSeams {
+  /** Launches the dispatcher that handed over to this one was waiting to try again. */
+  retry?: string[];
   env: NodeJS.ProcessEnv;
   now?: () => number;
   fire?: Fire;
@@ -286,14 +266,16 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
   };
   const mark = () => {
     try {
-      withLock(dispatchFile(paths), () => writeJsonAtomic(dispatchFile(paths), { pid: process.pid, at: new Date(now()).toISOString() } satisfies DispatchMark));
+      withLock(dispatchFile(paths), () => writeMark(paths, process.pid, now(), runningOf(opts)));
     } catch {
       // the mark only keeps a second dispatcher from starting
     }
   };
   const send = () => (opts.deliver ?? deliver)({ paths, env: opts.env, now: now(), platform: process.platform, inHook: false });
   // The launches this dispatcher fired and that did not go through: it waits for their retry.
-  const failed = new Set<string>();
+  const failed = new Set<string>(opts.retry ?? []);
+  // A newer kharos that could not be started is not tried again on every turn of the loop.
+  let handoverFailed: string | null = null;
   let waitingFor: number | 'slot' | null = null;
   try {
     for (;;) {
@@ -301,9 +283,22 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
       const t = now();
       const maxOpen = watchConfig(paths).max_open;
       const sessions = Object.values(loadRegistry(paths).sessions);
-      if (!nextToFire(sessions, maxOpen, t)) {
-        const due = nextRetry(sessions, failed);
-        if (due === null) break;
+      const next = nextToFire(sessions, maxOpen, t);
+      const due = next ? null : nextRetry(sessions, failed);
+      if (!next && due === null) break;
+      // There is work left, and a newer kharos is installed: it goes on with it, the retries included. No fire is in progress here.
+      const newer = newerInstalled(opts);
+      if (newer && newer.version !== handoverFailed) {
+        const r = passMark(paths, t, () => (opts.spawner ?? detachedSpawner)(['dispatch', ...(failed.size ? ['--retry', [...failed].join(',')] : [])], path.join(paths.logs, 'dispatch.log'), opts.env, newer.root), newer);
+        if ('passed' in r) {
+          say(`handed over to kharos ${newer.version} (pid ${r.passed})`);
+          return out;
+        }
+        if ('lost' in r) return out;
+        handoverFailed = newer.version;
+        say(`kharos ${newer.version} could not be started: going on with ${runningOf(opts) ?? 'this version'}`);
+      }
+      if (!next && due !== null) {
         const forSlot = due <= t;
         if ((forSlot ? 'slot' : due) !== waitingFor) {
           waitingFor = forSlot ? 'slot' : due;
@@ -393,9 +388,7 @@ export async function dispatchQueued(paths: Paths, opts: DispatchOptions): Promi
     }
   } finally {
     try {
-      withLock(dispatchFile(paths), () => {
-        if (readDispatch(paths)?.pid === process.pid) fs.rmSync(dispatchFile(paths), { force: true });
-      });
+      dropMark(paths);
     } catch {
       // a stale mark is ignored after DISPATCH_STALE_MS
     }
