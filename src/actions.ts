@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Skill folders that are not actions: the guide for agents, and the short form itself. */
-const NOT_ACTIONS = new Set(['kharos-guide', 'dispatch']);
+/** Skill folders that are not actions: the guide and the launch path for agents, and the short form itself. */
+const NOT_ACTIONS = new Set(['kharos-guide', 'launch', 'dispatch']);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

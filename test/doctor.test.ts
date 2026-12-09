@@ -223,7 +223,7 @@ test('plugin: /kharos is the short form of every action, with the same instructi
     const r = await run(argv);
     assert.equal(r.value, 0);
     for (const name of actionNames(ROOT)) assert.ok(r.stdout.includes(`  ${name}: ${frontmatter(skill(name)).description}`), `lists ${name}`);
-    assert.doesNotMatch(r.stdout, / (dispatch|kharos-guide): /);
+    assert.doesNotMatch(r.stdout, / (dispatch|kharos-guide|launch): /);
   }
   assert.match((await run(['nope'])).stdout, /there is no action "nope"/);
 });

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { actionNames } from '../src/actions.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -113,9 +114,12 @@ test('launch: it keeps one source of truth for the steps and the same guards', (
   assert.match(launch, /never call AskUserQuestion/i);
   assert.match(launch, /Never use `--resume`, `--rearm` or `rearm`/);
   assert.match(launch, /never pick one yourself/);
+  assert.match(launch, /^\/bin\/sh "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/kharos" action run --session \$\{CLAUDE_SESSION_ID\}$/m, 'the steps come with the plugin folder and the session id filled in');
   const tools = frontmatter(launch)['allowed-tools'] ?? '';
   assert.doesNotMatch(tools, /rearm|resume|rules decline/, 'it can run none of the person-only commands');
-  for (const cmd of ['permissions preflight', 'prepare', 'show', 'followers']) assert.ok(tools.includes(`" ${cmd}:*`), `allows ${cmd}`);
+  for (const cmd of ['action run --session', 'permissions preflight', 'prepare', 'show', 'followers']) assert.ok(tools.includes(`" ${cmd}:*`), `allows ${cmd}`);
+  assert.equal(frontmatter(launch)['user-invocable'], 'false', 'the person types /kharos:run, not this');
+  assert.ok(!actionNames(ROOT).includes('launch'), 'the short form /kharos does not offer it to the person');
 });
 
 test('guide: agents are pointed at kharos:launch, not at hand-followed steps', () => {
