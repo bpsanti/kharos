@@ -8,6 +8,7 @@ import { action } from './actions.ts';
 import { appendLine, StateError } from './fsutil.ts';
 import * as cmd from './commands.ts';
 import { ConfigError, loadConfig, normalizeRepo, pickProfile, repoSlug, type OutputConfig } from './config.ts';
+import { deferToPlugin } from './defer.ts';
 import { formatChecks, realDeps, runDoctor } from './doctor.ts';
 import {
   buildGuide,
@@ -793,5 +794,7 @@ export function launchOutputs(args: Args): { outputs: OutputConfig[]; footer: st
 
 // src/cli.ts in a git install, dist/src/cli.js in the npm package.
 if (/\/src\/cli\.[jt]s$/.test(process.argv[1] ?? '')) {
-  process.exitCode = await main(process.argv.slice(2));
+  // The npm copy hands over to the plugin before any work of its own (see defer.ts).
+  const deferred = deferToPlugin(process.argv.slice(2));
+  process.exitCode = deferred ?? (await main(process.argv.slice(2)));
 }

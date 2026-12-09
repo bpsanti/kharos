@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { claudeBin } from './account.ts';
+import { findPlugin } from './defer.ts';
 import { loadConfig } from './config.ts';
 import { isObject, writeJsonAtomic } from './fsutil.ts';
 import { childEnv } from './outputs/env.ts';
@@ -254,6 +255,8 @@ export interface ReleaseView {
   changes: string | null;
   /** The version of a kharos command installed globally from npm, besides this kharos, when there is one. */
   npm: string | null;
+  /** When this is the npm copy, the kharos plugin installed besides it; null otherwise or when none is usable. */
+  plugin?: { version: string; marketplace: string } | null;
 }
 
 /** The version of the `kharos` npm package installed globally, or null, also when npm does not answer in time. */
@@ -322,8 +325,9 @@ export async function readReleaseView(paths: Paths, env: NodeJS.ProcessEnv, now:
     const text = await readChangelog(env, latest, deps.fetcher, DOCTOR_TIMEOUT_MS);
     changes = text === null ? null : changesBetween(text, installed, latest) || null;
   }
-  const npm = latest && install.kind !== 'npm' ? npmVersionCached(paths, now, latest, deps.npmVersion) : null;
-  return { installed, install, latest, error: 'error' in r ? r.error : null, changes, npm };
+  const npm = install.kind !== 'npm' ? npmVersionCached(paths, now, latest ?? '0.0.0', deps.npmVersion) : null;
+  const found = install.kind === 'npm' ? findPlugin(env) : null;
+  return { installed, install, latest, error: 'error' in r ? r.error : null, changes, npm, plugin: found ? { version: found.version, marketplace: found.marketplace } : null };
 }
 
 /** Whether a newer release than the installed kharos is out. */
