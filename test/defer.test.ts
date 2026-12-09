@@ -9,9 +9,28 @@ import { formatChecks, runDoctor, type DoctorDeps } from '../src/doctor.ts';
 import type { ReleaseView } from '../src/release.ts';
 import { HEADS_OK, sandbox, T0, WIDE, writeConfig } from './helpers.ts';
 
-/** The real call with stdin from /dev/null, so the fake launcher's `cat` does not wait on the test runner's. */
-const quiet = ((cmd: string, args: string[], o: { env: NodeJS.ProcessEnv }) =>
-  spawnSync(cmd, args, { stdio: ['ignore', 'inherit', 'inherit'], env: o.env })) as unknown as typeof spawnSync;
+/**
+ * Runs deferToPlugin in a process of its own, since a hand-over replaces the process. When it returns instead,
+ * the process says so and exits 99.
+ */
+function handOver(w: World, argv: string[], opts: { env?: NodeJS.ProcessEnv; root?: string; input?: string } = {}) {
+  const module = new URL('../src/defer.ts', import.meta.url).href;
+  const script = `const { deferToPlugin } = await import(${JSON.stringify(module)});
+deferToPlugin(${JSON.stringify(argv)}, process.env, ${JSON.stringify(opts.root ?? w.npmRoot)});
+process.stdout.write('stayed guard:' + (process.env.${DEFERRED_ENV} ?? ''));
+process.exitCode = 99;`;
+  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], {
+    env: opts.env ?? w.env,
+    input: opts.input ?? '',
+    encoding: 'utf8',
+  });
+}
+
+function stayed(w: World, opts: Parameters<typeof handOver>[2] = {}, why?: string): void {
+  const r = handOver(w, ['list'], opts);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [99, 'stayed guard:', ''], why);
+  assert.equal(fs.existsSync(w.log), false, why);
+}
 
 interface World {
   home: string;
@@ -32,11 +51,13 @@ function world(opts: { plugin?: boolean; exit?: number; version?: string } = {})
   if (opts.plugin !== false) {
     fs.mkdirSync(path.join(pluginRoot, 'scripts'), { recursive: true });
     fs.mkdirSync(path.join(pluginRoot, '.claude-plugin'), { recursive: true });
+    fs.mkdirSync(path.join(pluginRoot, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(pluginRoot, 'src', 'cli.ts'), '');
     fs.writeFileSync(path.join(pluginRoot, 'package.json'), JSON.stringify({ name: 'kharos', version: opts.version ?? '0.6.1' }));
     fs.writeFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'kharos' }));
     fs.writeFileSync(
       path.join(pluginRoot, 'scripts', 'kharos'),
-      `#!/bin/sh\n{ echo "args:$*"; echo "deferred:\${${DEFERRED_ENV}:-}"; echo "marker:\${MARKER:-}"; echo "stdin:$(cat)"; } > "${log}"\nexit ${opts.exit ?? 0}\n`,
+      `#!/bin/sh\n{ echo "pid:$$"; echo "args:$#:$*"; echo "deferred:\${${DEFERRED_ENV}:-}"; echo "marker:\${MARKER:-}"; echo "stdin:$(cat)"; } > "${log}"\nexit ${opts.exit ?? 0}\n`,
       { mode: 0o755 },
     );
     fs.writeFileSync(
@@ -47,61 +68,50 @@ function world(opts: { plugin?: boolean; exit?: number; version?: string } = {})
   return { home, npmRoot, pluginRoot, env: { HOME: home, PATH: process.env.PATH, MARKER: 'kept' }, log };
 }
 
-test('defer: the npm copy hands over to the plugin with the same arguments, environment, stdin and exit code', () => {
+test('defer: the npm copy becomes the plugin copy, with the same arguments, environment, stdin and exit code', () => {
   const w = world({ exit: 3 });
-  const code = deferToPlugin(['list', '--json'], w.env, w.npmRoot, quiet);
-  assert.equal(code, 3);
+  const r = handOver(w, ['send', 'two words'], { input: 'hello' });
+  assert.equal(r.status, 3);
+  assert.equal(r.stdout, '');
   const log = fs.readFileSync(w.log, 'utf8');
-  assert.match(log, /^args:list --json$/m);
+  assert.match(log, new RegExp(`^pid:${r.pid}$`, 'm'), 'the same process, so signals reach it');
+  assert.match(log, /^args:2:send two words$/m);
   assert.match(log, /^marker:kept$/m);
-  assert.match(log, new RegExp(`^deferred:1$`, 'm'));
+  assert.match(log, /^deferred:1$/m);
+  assert.match(log, /^stdin:hello$/m);
 });
 
-test('defer: stdin reaches the plugin copy', () => {
-  const w = world();
-  const input = path.join(w.home, 'in');
-  fs.writeFileSync(input, 'hello');
-  const fd = fs.openSync(input, 'r');
-  // The same call as the real one, with a file as stdin where the process would hand its own down.
-  const run = ((cmd: string, args: string[], o: { env: NodeJS.ProcessEnv }) => spawnSync(cmd, args, { stdio: [fd, 'inherit', 'inherit'], env: o.env })) as unknown as typeof spawnSync;
-  const r = deferToPlugin(['x'], w.env, w.npmRoot, run);
-  fs.closeSync(fd);
-  assert.equal(r, 0);
-  assert.match(fs.readFileSync(w.log, 'utf8'), /^stdin:hello$/m);
+test('defer: a launcher that lost its executable bit still runs', () => {
+  const w = world({ exit: 4 });
+  fs.chmodSync(path.join(w.pluginRoot, 'scripts', 'kharos'), 0o644);
+  assert.equal(handOver(w, ['list']).status, 4);
 });
 
-test('defer: without the plugin, or with one that is not kharos or has no launcher, the npm copy runs itself, silently', () => {
-  const none = world({ plugin: false });
-  assert.equal(deferToPlugin(['list'], none.env, none.npmRoot, quiet), null);
-  const broken = world();
-  fs.writeFileSync(path.join(broken.pluginRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other' }));
-  assert.equal(deferToPlugin(['list'], broken.env, broken.npmRoot, quiet), null);
+test('defer: without a usable plugin the npm copy runs itself, silently', () => {
+  stayed(world({ plugin: false }), {}, 'no plugin');
+  const other = world();
+  fs.writeFileSync(path.join(other.pluginRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other' }));
+  stayed(other, {}, 'not kharos');
   const noLauncher = world();
   fs.rmSync(path.join(noLauncher.pluginRoot, 'scripts'), { recursive: true });
-  assert.equal(deferToPlugin(['list'], noLauncher.env, noLauncher.npmRoot, quiet), null);
+  stayed(noLauncher, {}, 'no launcher');
+  const noCli = world();
+  fs.rmSync(path.join(noCli.pluginRoot, 'src'), { recursive: true });
+  stayed(noCli, {}, 'no CLI');
   const garbage = world();
   fs.writeFileSync(path.join(garbage.home, '.claude', 'plugins', 'installed_plugins.json'), '{nope');
-  assert.equal(deferToPlugin(['list'], garbage.env, garbage.npmRoot, quiet), null);
-  assert.equal(fs.existsSync(none.log), false);
+  stayed(garbage, {}, 'unreadable record');
 });
 
-test('defer: the plugin copy and a git install never hand over, and a hand-over never loops', () => {
+test('defer: the plugin copy never hands over, and a handed-over command drops the guard', () => {
   const w = world();
-  assert.equal(deferToPlugin(['list'], w.env, w.pluginRoot, quiet), null, 'the plugin copy is not the npm copy');
-  assert.equal(deferToPlugin(['list'], { ...w.env, [DEFERRED_ENV]: '1' }, w.npmRoot, quiet), null, 'the guard stops a second hand-over');
+  stayed(w, { root: w.pluginRoot }, 'the plugin copy is not the npm copy');
+  stayed(w, { env: { ...w.env, [DEFERRED_ENV]: '1' } }, 'the guard stops a second hand-over');
 });
 
 test('defer: KHAROS_NO_DEFER=1 keeps the npm copy', () => {
   const w = world();
-  assert.equal(deferToPlugin(['list'], { ...w.env, [NO_DEFER_ENV]: '1' }, w.npmRoot, quiet), null);
-  assert.equal(fs.existsSync(w.log), false);
-  assert.equal(deferToPlugin(['list'], w.env, w.npmRoot, quiet), 0, 'unset, it hands over');
-});
-
-test('defer: a launcher that cannot start falls back to the npm copy', () => {
-  const w = world();
-  fs.chmodSync(path.join(w.pluginRoot, 'scripts', 'kharos'), 0o644);
-  assert.equal(deferToPlugin(['list'], w.env, w.npmRoot, quiet), null);
+  stayed(w, { env: { ...w.env, [NO_DEFER_ENV]: '1' } });
 });
 
 test('defer: the newest of the recorded plugin installs is the one used', () => {
@@ -143,6 +153,12 @@ test('doctor: warns when the plugin and the npm command are on different version
 test('doctor: from the npm command, the plugin found on disk is the other copy', () => {
   const text = doctorText(view({ installed: '0.6.0', latest: '0.6.0', install: { kind: 'npm' }, plugin: { version: '0.6.1', marketplace: 'kharos' } }));
   assert.match(text, /warn {2}kharos copies: the plugin is 0\.6\.1 and the npm command is 0\.6\.0/);
+});
+
+test('doctor: an older npm command is told to update to the latest release, and is not said to hand over', () => {
+  const text = doctorText(view({ latest: '0.7.0', npm: '0.6.0' }));
+  assert.match(text, /npm install -g kharos@0\.7\.0/);
+  assert.doesNotMatch(text, /hands over/);
 });
 
 test('doctor: no warning when the versions agree or only one copy is installed', () => {

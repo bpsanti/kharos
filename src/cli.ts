@@ -798,6 +798,6 @@ export function launchOutputs(args: Args): { outputs: OutputConfig[]; footer: st
 // src/cli.ts in a git install, dist/src/cli.js in the npm package.
 if (/\/src\/cli\.[jt]s$/.test(process.argv[1] ?? '')) {
   // The npm copy hands over to the plugin before any work of its own (see defer.ts).
-  const deferred = deferToPlugin(process.argv.slice(2));
-  process.exitCode = deferred ?? (await main(process.argv.slice(2)));
+  deferToPlugin(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 }

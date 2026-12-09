@@ -156,31 +156,33 @@ function checkRelease(v: ReleaseView, add: Add): void {
       v.install.kind === 'plugin' ? 'What changed is listed below, and /kharos:doctor offers to update it.' : `To update it, ${manualUpdate(v.install, v.latest)}.`,
     ]);
   } else add('ok', 'kharos', `${v.installed}, the latest release`);
-  const npm = npmUpdate(v);
   checkCopies(v, add);
+  const npm = npmUpdate(v);
   if (npm) add('warn', 'kharos npm', `the kharos command installed from npm is ${v.npm}`, [`Run \`${npm}\` to update it.`]);
 }
 
 /**
- * The plugin and the npm command are two copies. The npm one hands its commands over to the plugin, so a
- * difference in versions matters only for a copy that is run by itself (KHAROS_NO_DEFER=1) or a person who
- * wonders which one runs; it is a warning, with the update command of the older.
+ * The plugin and the npm command are two copies, updated by different paths; a difference in versions is a
+ * warning with the update command of the older.
+ * Only an npm command known to be no older than the plugin is said to hand over: an older one may not.
  */
 function checkCopies(v: ReleaseView, add: Add): void {
   const plugin = v.install.kind === 'plugin' ? { version: v.installed, marketplace: v.install.marketplace } : (v.plugin ?? null);
   const npm = v.install.kind === 'npm' ? v.installed : v.npm;
   if (!plugin?.version || !npm) return;
-  const same = compareVersions(plugin.version, npm) === 0;
-  if (same) {
+  const order = compareVersions(npm, plugin.version);
+  if (order === 0) {
     add('info', 'kharos copies', `the plugin and the npm command are both ${npm}; the npm command hands over to the plugin`);
     return;
   }
-  const older = compareVersions(plugin.version, npm) < 0 ? 'plugin' : 'npm';
-  const fix =
-    older === 'npm'
-      ? `Run \`npm install -g kharos@${plugin.version}\` to update the npm command.`
-      : `Update the plugin with \`claude ${updateCommands(plugin.marketplace).map((c) => c.join(' ')).join('\` and \`claude ')}\`, then /reload-plugins.`;
-  add('warn', 'kharos copies', `the plugin is ${plugin.version} and the npm command is ${npm}: two versions are installed; the npm command hands its commands over to the plugin unless KHAROS_NO_DEFER=1`, [fix]);
+  const versions = `the plugin is ${plugin.version} and the npm command is ${npm}`;
+  if (order < 0) {
+    const target = v.latest && compareVersions(v.latest, plugin.version) > 0 ? v.latest : plugin.version;
+    add('warn', 'kharos copies', versions, [`Run \`npm install -g kharos@${target}\` to update the npm command.`]);
+    return;
+  }
+  const update = updateCommands(plugin.marketplace).map((c) => `\`claude ${c.join(' ')}\``);
+  add('warn', 'kharos copies', `${versions}; the npm command hands over to the older plugin`, [`Update the plugin with ${update.join(' and ')}, then /reload-plugins.`]);
 }
 
 /** Claude Code, the login, the plan and the RemoteTrigger tool: what every cloud launch needs first. */

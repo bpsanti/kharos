@@ -3,11 +3,11 @@
 // copy would never move to a newer plugin. The plugin is found where Claude Code records it
 // (<config dir>/plugins/installed_plugins.json); anything missing, unreadable or not kharos means no hand-over.
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isObject } from './fsutil.ts';
+import { configDirOf } from './paths.ts';
 import { compareVersions, installedVersion, installOf, kharosRoot } from './release.ts';
 
 /** Set to 1 to run the npm copy as it is, without handing over to the plugin (for debugging). */
@@ -22,10 +22,25 @@ export interface PluginInstall {
   marketplace: string;
 }
 
+function readable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.R_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The launcher exits quietly when it finds no CLI beside it, so a copy without one is not usable either. */
 function isKharosPlugin(root: string): boolean {
   try {
     const manifest: unknown = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
-    return isObject(manifest) && manifest.name === 'kharos' && fs.statSync(path.join(root, 'scripts', 'kharos')).isFile();
+    return (
+      isObject(manifest) &&
+      manifest.name === 'kharos' &&
+      readable(path.join(root, 'scripts', 'kharos')) &&
+      ['src/cli.ts', 'dist/src/cli.js'].some((cli) => readable(path.join(root, cli)))
+    );
   } catch {
     return false;
   }
@@ -33,8 +48,7 @@ function isKharosPlugin(root: string): boolean {
 
 /** The newest kharos plugin install the Claude account of `env` records, or null when none is usable. */
 export function findPlugin(env: NodeJS.ProcessEnv): PluginInstall | null {
-  const home = env.HOME || os.homedir();
-  const dir = env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR.replace(/^~(?=$|\/)/, home)) : path.join(home, '.claude');
+  const dir = configDirOf(env) ?? path.join(env.HOME || os.homedir(), '.claude');
   let file: unknown;
   try {
     file = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', 'installed_plugins.json'), 'utf8'));
@@ -60,26 +74,18 @@ export function findPlugin(env: NodeJS.ProcessEnv): PluginInstall | null {
 }
 
 /**
- * Runs the plugin's launcher with the same arguments, environment, stdin and exit code and returns that exit
- * code, or null when this copy should run itself: it is not the npm copy, the bypass is set, this is already
- * the hand-over, or no usable plugin is installed. Nothing is printed in those cases.
+ * Replaces this process with the plugin's launcher, so the arguments, environment, standard streams, process
+ * id, signals and exit code are the command's own, and never returns then. It returns, having printed
+ * nothing, when this copy should run itself: it is not the npm copy, the bypass is set, this is already the
+ * hand-over, or no usable plugin is installed.
  */
-export function deferToPlugin(
-  argv: string[],
-  env: NodeJS.ProcessEnv = process.env,
-  root: string = kharosRoot(),
-  run: typeof spawnSync = spawnSync,
-): number | null {
-  try {
-    if (env[NO_DEFER_ENV] === '1' || env[DEFERRED_ENV]) return null;
-    if (installOf(root).kind !== 'npm') return null;
-    const plugin = findPlugin(env);
-    if (!plugin) return null;
-    const r = run(path.join(plugin.root, 'scripts', 'kharos'), argv, { stdio: 'inherit', env: { ...env, [DEFERRED_ENV]: '1' } });
-    if (r.error) return null;
-    if (r.status !== null) return r.status;
-    return r.signal ? 128 + (os.constants.signals[r.signal] ?? 0) : 1;
-  } catch {
-    return null;
-  }
+export function deferToPlugin(argv: string[], env: NodeJS.ProcessEnv = process.env, root: string = kharosRoot()): void {
+  // The guard is for this one hand-over: kept, it would reach every process the command starts.
+  const handedOver = env[DEFERRED_ENV] !== undefined;
+  delete env[DEFERRED_ENV];
+  if (handedOver || env[NO_DEFER_ENV] === '1' || installOf(root).kind !== 'npm') return;
+  const plugin = findPlugin(env);
+  if (!plugin) return;
+  // Through /bin/sh, as the skills run it, so a launcher that lost its executable bit still starts.
+  process.execve?.('/bin/sh', ['/bin/sh', path.join(plugin.root, 'scripts', 'kharos'), ...argv], { ...env, [DEFERRED_ENV]: '1' });
 }

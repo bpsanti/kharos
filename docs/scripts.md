@@ -13,10 +13,11 @@ npm install -g kharos
 kharos help
 ```
 
-When the kharos plugin is installed too, the npm command hands every command over to the plugin's copy, with the same arguments, environment, standard input and exit code, so only one version runs.
+When the kharos plugin is installed too, the npm command hands every command over to the plugin's copy, so only one version runs.
+The plugin's launcher takes the place of the npm command's process, so the arguments, environment, standard input, signals and exit code are the command's own.
 It looks for the plugin where Claude Code records it (`installed_plugins.json` in the `CLAUDE_CONFIG_DIR` it runs with, `~/.claude` by default), and uses the newest kharos install listed there.
 Without the plugin, or when the plugin's copy is missing, unreadable or not kharos, the npm copy runs itself and says nothing.
-The command it hands over has `KHAROS_DEFERRED=1` set, so the plugin's copy never hands over again.
+It sets `KHAROS_DEFERRED=1` for the plugin's copy, which then never hands over again and removes the variable before it starts anything.
 `KHAROS_NO_DEFER=1` keeps the npm copy for a command, for debugging.
 `kharos doctor` warns when the two copies are on different versions, with the update command of the older one.
 
