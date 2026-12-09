@@ -152,13 +152,16 @@ export function parseArgs(argv: string[], spec: FlagSpec, command: string): Args
         if (eq > 0) throw new cmd.CommandError(`--${name} takes no value`);
         flags[name] = true;
       } else if (spec.values.includes(name)) {
-        if (eq > 0) flags[name] = a.slice(eq + 1);
+        let v: string | undefined;
+        if (eq > 0) v = a.slice(eq + 1);
         else {
-          const v = argv[i + 1];
+          v = argv[i + 1];
           if (v === undefined) throw new cmd.CommandError(`--${name} needs a value`);
-          flags[name] = v;
+          if (v.startsWith('--')) throw new cmd.CommandError(`--${name} needs a value, but the next argument is ${v}`);
           i++;
         }
+        if (v === '') throw new cmd.CommandError(`--${name} needs a value, but it is empty`);
+        flags[name] = v;
       } else refuse(name);
       continue;
     }
