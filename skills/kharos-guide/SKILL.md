@@ -18,7 +18,8 @@ When something else fits better, say so:
 Rules for an agent:
 
 - Launch a cloud session only when your instructions explicitly authorize launching one: each launch spends the person's plan usage.
-  When they do, follow the steps of /kharos:run yourself, which are in `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md`: `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" prepare` with the instruction on stdin, RemoteTrigger `create` with body `{"kharos_launch":"<id>"}`, then RemoteTrigger `run` once with the trigger id the answer names, then `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" followers <id>`, starting a `kharos:follow` agent for each line of it that starts with `The kharos command is:`.
+  When they do, start it with the `kharos:launch` skill, whose request is the options and the instruction as `/kharos:run` takes them: it follows the steps of `/kharos:run` (`${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md`) for you, with the same guards, so do not copy those steps by hand.
+  It is for this authorization only, never for a person's ordinary request.
 - After you install kharos from its repository link, tell the person to run /reload-plugins, or restart Claude Code, so the plugin loads, and end your turn: only they can run it, and until then the plugin is not loaded in the session.
   Once they tell you it is done, when the request was to install and set it up, go on into the setup steps below.
   When the request was only to install kharos, finish there and offer the next step as one question, "Want me to set it up now?"; follow the setup steps only on a yes to it, never without asking.

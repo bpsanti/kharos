@@ -257,7 +257,7 @@ test('plugin: skills call commands the CLI knows, and the manifest matches the p
       const r = await captured(() => main([command], sb.env, () => ''));
       assert.ok(!(r.value === 2 && /unknown command/.test(r.stderr)), `${name} calls kharos ${command}, which the CLI knows`);
     }
-    if (name !== 'kharos-guide' && name !== 'watch') assert.equal(fm['disable-model-invocation'], 'true', `${name} is for the person only`);
+    if (name !== 'kharos-guide' && name !== 'launch' && name !== 'watch') assert.equal(fm['disable-model-invocation'], 'true', `${name} is for the person only`);
   }
   assert.equal((await captured(() => main(['not-a-command'], sb.env, () => ''))).value, 2);
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin/plugin.json'), 'utf8'));
