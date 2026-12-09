@@ -842,3 +842,19 @@ test('launch: each launch deletes the files of sessions closed 14 days ago or mo
   for (const f of files(old)) assert.equal(fs.existsSync(f), false, `${f} is deleted`);
   for (const f of files(recent)) assert.equal(fs.existsSync(f), true, `${f} is kept`);
 });
+
+test('prepare: a value flag followed by a flag word, or an empty value, is refused and nothing is prepared', async () => {
+  const sb = sandbox();
+  writeConfig(sb);
+  recordAccess(sb.paths, 'https://github.com/example/demo', 'ok', null, T0);
+  for (const argv of [['--session', '--profile', 'kharos'], ['--session', ''], ['--session='], ['--profile']]) {
+    const r = await captured(() => main(['prepare', ...argv], { ...sb.env }, () => 'Fix the typo.'));
+    assert.notEqual(r.value, 0, argv.join(' '));
+    assert.match(r.stderr + r.stdout, new RegExp(`--${argv[0]!.slice(2).split('=')[0]} needs a value`));
+    assert.deepEqual(Object.keys(loadRegistry(sb.paths).sessions), []);
+  }
+  for (const argv of [['--session', CLAUDE], [`--session=${CLAUDE}`]]) {
+    const r = await captured(() => main(['prepare', '--no-push', ...argv], { ...sb.env }, () => 'Fix the typo.'));
+    assert.equal(r.value, 0);
+  }
+});
