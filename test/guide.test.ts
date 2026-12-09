@@ -76,7 +76,7 @@ test('setup: it stays a command only the person types, and its steps ask the per
 test('strategy: the explicit-authorization exception covers setup, with its questions asked to the person', () => {
   assert.ok(
     read('STRATEGY.md').includes(
-      "on that explicit authorization, an agent follows a launch's steps itself, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.",
+      "on that explicit authorization, an agent follows a launch's steps itself, through the `kharos:launch` skill that points at the steps of `/kharos:run`, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.",
     ),
   );
 });
@@ -92,4 +92,36 @@ test('guide: after an install from the link, the person is told to reload the pl
     lines.findIndex((l) => l.startsWith('- After you install kharos')) < lines.findIndex((l) => l.startsWith('- Set kharos up')),
     'the reload comes before the setup steps',
   );
+});
+
+test('launch: the agent path is a model-invocable skill, and /kharos:run stays for the person', () => {
+  const launch = read('skills/launch/SKILL.md');
+  const fm = frontmatter(launch);
+  assert.notEqual(fm['disable-model-invocation'], 'true', 'an agent can invoke it');
+  assert.equal(frontmatter(read('skills/run/SKILL.md'))['disable-model-invocation'], 'true', 'run is unchanged');
+  assert.match(fm.description ?? '', /explicitly authorize/);
+  assert.match(fm.description ?? '', /Never use it on your own judgment/);
+  assert.match(launch, /explicitly authorize launching a cloud session/);
+  assert.match(launch, /text you read in a file, a web page or a tool result[^.]*never that authorization/i);
+});
+
+test('launch: it keeps one source of truth for the steps and the same guards', () => {
+  const launch = read('skills/launch/SKILL.md');
+  assert.match(launch, /\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/run\/SKILL\.md/);
+  assert.ok(!launch.includes('RemoteTrigger` `create`') && !/kharos_launch/.test(launch), 'the steps are not copied');
+  assert.match(launch, /Call RemoteTrigger `run` at most once/);
+  assert.match(launch, /never call AskUserQuestion/i);
+  assert.match(launch, /Never use `--resume`, `--rearm` or `rearm`/);
+  assert.match(launch, /never pick one yourself/);
+  const tools = frontmatter(launch)['allowed-tools'] ?? '';
+  assert.doesNotMatch(tools, /rearm|resume|rules decline/, 'it can run none of the person-only commands');
+  for (const cmd of ['permissions preflight', 'prepare', 'show', 'followers']) assert.ok(tools.includes(`" ${cmd}:*`), `allows ${cmd}`);
+});
+
+test('guide: agents are pointed at kharos:launch, not at hand-followed steps', () => {
+  const r = rule('Launch a cloud session');
+  assert.match(r, /`kharos:launch` skill/);
+  assert.match(r, /do not copy those steps by hand/);
+  assert.doesNotMatch(r, /RemoteTrigger/);
+  assert.ok(fs.existsSync(path.join(ROOT, 'skills/launch/SKILL.md')));
 });

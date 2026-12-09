@@ -21,6 +21,9 @@ What the handover covers:
   Without a usable plugin it runs itself as before, and `KHAROS_NO_DEFER=1` keeps the npm copy for debugging.
   A `kharos` command from npm 0.6.1 or older does not hand over: update it once with `npm install -g kharos@latest`.
 - `/kharos:doctor` and `kharos doctor` report the plugin and the npm command and warn when their versions differ, with the update command of the older one.
+- A new skill, `kharos:launch`, lets an agent whose instructions explicitly authorize a launch (for example a worker started with `--output firstmate`) start a cloud session without hand-copying steps.
+  It follows the steps of `/kharos:run`, which stay in one file, asks no question, and never resumes or re-arms a launch; the permission hook still allows one `run` per launch.
+  `/kharos:run` is unchanged and stays typed by the person, and the guide now points agents at `kharos:launch`.
 - A follower records the kharos version and folder it runs in its lease (the queue dispatcher in `dispatch.json`) and, at each turn of its loop, compares it with the version installed now, read from disk.
   When a newer one is installed it finishes the read in progress, starts no other, gives its lease back and exits so the usual restart path starts the new version from the saved cursor: `kharos wait` returns a change with a new `handover` field and a report that starts the `kharos:follow` agent from the new folder, and `kharos follow` passes its lease to `kharos follow <id> --since <key>` of the new version.
   A newer kharos never takes a lease a live older one holds. A follower of the same version is left alone.
