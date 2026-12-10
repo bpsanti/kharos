@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.7.2
+
+Released 2026-12-10.
+This release changes the description of kharos and the main sentence of the README to "Send work to Claude Code in the cloud, and never lose track of it."; nothing in how kharos runs changed.
+
+### Upgrading from 0.7.1
+
+There is nothing to do beyond the update itself: after updating the plugin, `/reload-plugins` (or a restart of Claude Code) loads it.
+Update a `kharos` command installed from npm with `npm install -g kharos@latest`.
+
+### Changes
+
+- The description of the npm package, of the plugin and of the marketplace entry is now "Send work to Claude Code in the cloud, and never lose track of it."
+- The marketplace's own description says the same.
+- The line under the tagline in the README is now the same sentence.
+
 ## 0.7.1
 
 Released 2026-12-10.

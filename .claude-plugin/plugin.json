@@ -1,7 +1,7 @@
 {
   "name": "kharos",
-  "version": "0.7.1",
-  "description": "Launch cloud sessions of Claude Code from the terminal, follow them, message them mid-run, and get notified when one needs you, is stuck, or is done.",
+  "version": "0.7.2",
+  "description": "Send work to Claude Code in the cloud, and never lose track of it.",
   "author": {
     "name": "Bruno Santi"
   },

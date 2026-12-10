@@ -10,7 +10,7 @@
 
 **Your agents, on the other shore.**
 
-Launch Claude Code cloud sessions in parallel, and hear back when one needs you or is done.
+Send work to Claude Code in the cloud, and never lose track of it.
 
 [Watch the 60-second video](https://www.youtube.com/watch?v=dAzIxA8HbUU)
 

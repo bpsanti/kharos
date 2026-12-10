@@ -3,12 +3,12 @@
   "owner": {
     "name": "Bruno Santi"
   },
-  "description": "Launch and follow cloud sessions of Claude Code from the terminal.",
+  "description": "Send work to Claude Code in the cloud, and never lose track of it.",
   "plugins": [
     {
       "name": "kharos",
       "source": "./",
-      "description": "Launch cloud sessions from the terminal, follow them, message them mid-run, and get notified when one needs you, is stuck, or is done.",
+      "description": "Send work to Claude Code in the cloud, and never lose track of it.",
       "category": "productivity"
     }
   ]
