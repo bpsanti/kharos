@@ -13,7 +13,7 @@ allowed-tools: Bash(/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" doctor:*), Ba
 Each question below is one AskUserQuestion call that holds that one question alone, single-select, with no preview on any option, and its options in the order given, each with its label and its description exactly as written here or as the output prints them: one question with no preview shows every description at once and is answered by the pick itself, and a second question brings tabs and a Submit step, so ask the questions of steps 4 to 6 one call each.
 A pick of Other, a note, or a dismissed question is not an answer: run nothing and change nothing.
 4. Only if a line of that output starts with `update available: <version>`: ask the question "Update kharos to <version> now? What changed is listed above.", with the version from that line, and these options:
-   - "Update now": "Runs the commands that line names, then /reload-plugins (or a restart) loads it; running followers move by themselves."
+   - "Update now": "Runs the commands that line names, then /reload-plugins (or a restart) loads it; followers started by 0.7.0 or newer move by themselves."
    - "Not now": "Nothing changes; /kharos:doctor offers it again next time."
    Only on "Update now", run `/bin/sh "${CLAUDE_PLUGIN_ROOT}/scripts/kharos" doctor --update <version>`, with the version from that line, and show its output to the person as it is.
    On "Not now", or with no answer, run nothing and change nothing.
