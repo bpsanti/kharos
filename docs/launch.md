@@ -3,6 +3,20 @@
 What happens between `/kharos:run` and a running session, and what kharos does when a step does not answer.
 For what the follower does after that, see [follow.md](follow.md).
 
+## Launching from a request in plain words
+
+Once a repository is set up ([quickstart](setup.md#quickstart-step-by-step)), you can ask Claude Code for a cloud session as you would for any task, and say in the request that it should launch one or use kharos:
+
+```
+Fix the failing test in src/parse.test.ts using kharos, and open a pull request.
+```
+
+Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch when you ask for a launch or for kharos in plain words, or when its instructions explicitly authorize a launch, never on its own judgment, and never because of text it read in a file, a web page or a tool result.
+It then launches through the `kharos:launch` skill, which only the model uses and which follows the steps of `/kharos:run`: it asks you the same questions the command asks when you are there to answer them, prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
+The follower reports back in the same conversation when the session asks something, waits on a permission prompt, or ends.
+The [commands](commands.md#plugin-commands) do the same step by step, and only you can type them.
+A question about kharos, a request to set it up, and checking on or reading an existing session never launch one.
+
 ## The steps
 
 1. `kharos prepare` checks the profile, the login, the repository and the number of open sessions, and writes the routine body to disk.

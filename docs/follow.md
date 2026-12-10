@@ -82,6 +82,9 @@ The key is the open notice and when it opened, or `end:<state>` at the end, so t
 
 ### What following costs
 
+In short, following one session takes about 0.6 to 1.8 million Haiku tokens an hour, and each extra one about 0.1 to 0.4 million more, since sessions read at the same moment share a reader.
+At Haiku 5.5 API prices that is about $0.01 to $0.10 an hour, plus $0.005 to $0.02 per extra session.
+
 Reads use the plan of the account that launched the session.
 Every due read is made, whether or not the session did anything since the last one, until the session ends or you close it; a session that waits on you is still read.
 

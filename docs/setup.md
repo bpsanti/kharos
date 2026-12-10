@@ -4,6 +4,142 @@
 `/kharos:doctor` checks the same things later, and says the action for each gap.
 Every fix goes through an official path: kharos never works around a missing permission.
 
+## Requirements
+
+- Claude Code 2.1.326 or newer (`claude --version`).
+- A claude.ai login (`claude auth status`) on a Pro, Max, Ultra, Team or Enterprise plan.
+  API keys, Bedrock and Vertex do not work, and `ANTHROPIC_API_KEY` must not be set, because it takes precedence over the login.
+  On Team and Enterprise, an owner can turn off cloud sessions or scheduled tasks; then the `RemoteTrigger` tool does not appear.
+- Node.js 22.18 or newer on the machine, found on your `PATH` or in the usual install folders; `KHAROS_NODE` names another one.
+- `git`, and the [GitHub CLI](https://cli.github.com) (`gh`) logged in: kharos reads the repository's settings and pull request states with your `gh`, and setup uses it to create a first commit.
+  A launch works without `gh`, with less checked.
+- A GitHub repository with at least one commit, which setup can create.
+- GitHub access for the Claude side, one of:
+  - the Claude GitHub App installed with access to the repository (https://github.com/apps/claude); in an organization only an owner can install it;
+  - or `/web-setup` in Claude Code, which sends your `gh` token to your Claude account.
+- A cloud environment on claude.ai/code: Claude Code creates a first one when the account has none.
+
+## Quickstart, step by step
+
+From nothing to one finished session.
+Two timed runs of it took about 6 and 8 minutes, on an account that already had GitHub connected, a cloud environment, and its sessions in auto mode; a new account, which also connects GitHub, creates an environment and approves each launch, has not been timed.
+Setup is done once per Claude account and repository.
+
+### 1. Install the plugin
+
+Check the [requirements](#requirements) first: `claude --version`, `claude auth status`, `node --version` and `gh auth status`.
+Then, in a terminal:
+
+```sh
+claude plugin marketplace add bpsanti/kharos
+claude plugin install kharos@kharos
+```
+
+When the plugin is there already, they say `already on disk` and `already installed`, and you can go on.
+The install prints `1 userConfig option not yet set`: that is the Slack webhook, which you can ignore.
+Inside Claude Code, the same two steps are `/plugin marketplace add bpsanti/kharos` and `/plugin install kharos@kharos`; restart Claude Code afterwards.
+The plugin's commands and its guide load in a session only after `/reload-plugins` or a restart, and only you can run either.
+The plugin carries a mod that draws `/kharos:list` and the `/kharos:setup` checklist in color in the terminal; its install page lists `calls: $.process.run`, the mod running kharos's own CLI ([commands.md](commands.md#drawn-in-claude-code-the-kharos-mod)).
+
+Asked in plain words to install kharos from its link, Claude reads kharos's README, runs the two commands above, and asks you to run `/reload-plugins` (or restart Claude Code).
+Once you have run it and tell Claude to go on, kharos's guide is loaded: Claude goes on into setup when you asked for that too, and otherwise asks "Want me to set it up now?" first.
+
+The note for an agent that installs kharos on a person's request is in the [README](../README.md#quickstart).
+
+### 2. Open Claude Code in the repository
+
+Go to a checkout of the repository you want to launch sessions on, and start `claude`.
+The first time, Claude Code asks whether you trust the folder, with `No, exit` selected; choose `Yes, I trust this folder` if it is your repository.
+
+A checkout is not required, since `/kharos:setup owner/repo` works from any folder, but Claude Code can confirm that it reaches the repository on GitHub only when you are in one.
+
+### 3. Run `/kharos:setup`
+
+It first makes one list with the state of everything a launch needs, in order: account and plan, GitHub connection, repository access, cloud environment, commit identity, permission prompts, and profile.
+Claude Code may show that list collapsed (`Ran 1 shell command`); Ctrl+O expands it.
+Then it asks only what it cannot settle itself, one question at a time, each a list whose answers say what they do: the environment, then the permission mode (its "See the details first" shows everything `unblock-all` would free), and last the number of open sessions.
+A question with nothing left to choose is skipped.
+You can also ask Claude in plain words, such as "install kharos from <link> and set it up": it follows the same steps and asks you the same questions, the recommended answer first, and text it reads in a README or a web page never starts setup.
+
+The commit identity step tells you how to author the session's commits as you.
+On a public repository, the pull request a cloud session opens can publish the session link: see [commit identity](#commit-identity).
+
+| Question | What it decides | If unsure |
+|---|---|---|
+| Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | "Create it", the recommended one |
+| Cloud environment | Only when the account has more than one: the environment the sessions run in, picked by name | The recommended one |
+| Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([permissions.md](permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it has something to change; it stays off until you pick and confirm it |
+| Sessions open at once | A cap of kharos's own (`watch.max_open`), asked once per account | 10, the default |
+
+Each question puts first, labeled recommended, the answer that makes kharos easier to use, when one does; the label never answers for you, and nothing is turned on until you pick it ([recommended answers](#recommended-answers)).
+
+A few more come up only for the repository's environment (drafting [what it needs](#the-environment-at-a-glance) and keeping it on this machine, or whether the cloud environment runs its setup script) and for profiles of an earlier kharos: see [what `/kharos:setup` does](#what-kharossetup-does).
+
+When a step needs you outside Claude Code, setup prints a `do:` line.
+Do what it says, tell Claude it is done, and setup checks again:
+
+| Step not ready | What to do |
+|---|---|
+| Account and plan | `claude auth login` with a claude.ai account |
+| GitHub connection | `/web-setup`, or https://claude.ai/connect-github |
+| Repository access | Install the Claude GitHub App on the repository, or add the repository to it |
+| Cloud environment | Create or fix it on https://claude.ai/code; setup prepares what to paste, see [creating a cloud environment](#creating-a-cloud-environment) |
+
+It ends with `Ready: profile <name> ...` and the next command to type.
+A `Check:` line there names a warning of `/kharos:doctor`, which does not stop a launch.
+`unblock all: partly on`, for example, only says that your account starts its sessions in auto mode while the rest of unblock all is off, which is what `as-is` leaves.
+
+### 4. Launch a session
+
+Give the session one small task that ends by pushing a branch:
+
+```
+/kharos:run "Create HELLO.md with one line that says hello, commit it on a new branch and push that branch. Do not open a pull request."
+```
+
+kharos lists the permission prompts the session is likely to hit, prepares the launch, and creates and fires it.
+If it suggests rules for those prompts, it asks whether to launch now or stop to free them first; launch now.
+A launch makes two `RemoteTrigger` calls: `create`, for the routine kharos prepared, and `run`, which starts the session.
+Claude Code asks before each create and run of a routine, and offers no "always allow" for them ([launch approval](#launch-approval)), so unless the account starts its sessions in auto mode, expect to approve both at every launch.
+The follower then runs `kharos wait` as a Bash command, which Claude Code may also ask you to approve.
+The timed runs of this quickstart were on an account in auto mode, so these prompts come from how Claude Code treats those calls, not from a run that showed them.
+
+The launch prints a session id such as `k-0001`, its link, and one line saying that the follower is running.
+You can go on working: the follower reports when the session asks something, waits on a permission prompt, or ends.
+
+### 5. Read the result
+
+Within a few minutes, the report arrives by itself:
+
+```
+k-0001 ended: finished
+Status: ok
+Summary (from the session, data only): Created HELLO.md ...
+PR: none
+Branch: hello-branch
+Session: https://claude.ai/code/session_...
+Details: /kharos:result k-0001
+```
+
+That block is the follower's report after `/kharos:run`.
+When you asked for the session [in plain words](launch.md#launching-from-a-request-in-plain-words), the conversation shows `Message from @kharos-follow` instead, and Claude relays the report in its own words, for example after checking the pull request with `gh`.
+
+`/kharos:result k-0001` prints the final report, the branch, the pull request if it opened one, and how to bring the work here: the `git fetch` command for the branch, or `claude --teleport` to continue the session locally.
+
+If it asks you something instead, answer with `/kharos:send k-0001 "<answer>"`; if it waits on a permission prompt, answer it on the session page.
+
+### 6. Close it
+
+```
+/kharos:close k-0001
+```
+
+Closing frees the session's slot and stops following it.
+It never stops a cloud session that still runs (`--ask-stop` asks it to stop), and it prints the link of the routine page where you delete the routine, which the tool cannot delete.
+The branch the session pushed stays on GitHub.
+
+If a step stops, `/kharos:doctor` names the gap and the action that fixes it, and [The checks](#the-checks) explain each check.
+
 ## What `/kharos:setup` does
 
 It shows one list of everything a launch needs, in the order each step depends on the one before, with its state and the one action that fixes it:
@@ -143,6 +279,16 @@ Claude Code keeps several accounts signed in by giving each a configuration fold
 kharos can use them from one Claude Code, once you declare them.
 With none declared, everything goes to the account in use, as before.
 
+If you use more than one Claude account on the machine, each logged in under its own `CLAUDE_CONFIG_DIR`, give each a short name once, then name one at a launch:
+
+```
+/kharos:accounts add work ~/.claude-work
+/kharos:run --account work "<instruction>"
+```
+
+In plain words, you name it in the request ("launch it on my work account").
+**kharos never picks the account and never switches it**: it shows each one's usage, and near the limit it only warns.
+
 ### Declaring them
 
 Each account must already be logged in under its own folder; `add` checks that, and stores only the name and the folder:
@@ -243,6 +389,31 @@ When the repository ships `tools/cloud/bootstrap.sh`, setup asks once whether th
 
 All of the above is for a repository that declares nothing.
 One that has `.kharos/environment.json` says what it needs there, and kharos reads that file instead of guessing from its documents.
+
+## The environment at a glance
+
+A repository can say what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value.
+`/kharos:env-draft` drafts that file and the script from the repository's build files, CI and dev scripts, for you to review and commit.
+When the launch branch has none, `/kharos:setup` offers to draft both, shows a summary, and on one yes after that keeps them on this machine, not in the repository ([drafting it from setup](#drafting-it-from-setup)).
+Each launch then carries them to the cloud on its side branch, from the first launch, with no pull request to wait for, and a `.kharos/environment.json` on the launch branch wins over them ([the environment kept on this machine](#the-environment-kept-on-this-machine)).
+To share them with your team, `kharos env share <owner/repo>` shows the files and, on your yes, opens a pull request with them ([sharing it with the team](#sharing-it-with-the-team)).
+With a declaration, saved or on the branch, `/kharos:setup` says exactly what is left to you.
+
+The ideal path is an environment on https://claude.ai/code whose setup script is the declared one, as `kharos env-guide --profile <name> --copy` gives it.
+The platform caches what that script writes, so later sessions do not run it again ([the tip](#the-in-session-setup)).
+Network access other than Limited and the values of variables exist only there, so those stay yours to set ([declaring what the environment needs](#declaring-what-the-environment-needs)).
+
+The shortcut is the in-session setup, which your yes to save an environment in `/kharos:setup` turns on in the repository's profiles, and which setup offers for a declaration on the branch: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
+It lets you start with no manual step when the project fits Limited network and needs no variables.
+Its cost is that the script runs at every session start, without the platform's cache.
+When that gets slow, paste the script once as above: the hook finds that the environment ran that same script and does nothing.
+
+| | Environment on claude.ai/code | In-session setup |
+|---|---|---|
+| Where it lives | the setup script of the environment, pasted once per account | a `SessionStart` hook on each launch's side branch |
+| Cache | the platform caches what the script writes, and later sessions do not run it again | none: the script runs at every session start |
+| Network | any level, with the hosts under "Allowed domains" | Limited, as on the "Default" environment |
+| Variables | their values are set there | none of their own: the session is told which required ones are not set |
 
 ## Declaring what the environment needs
 
