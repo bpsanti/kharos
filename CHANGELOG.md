@@ -5,6 +5,7 @@
 ### Changes
 
 - The kharos repository declares its own cloud environment in `.kharos/environment.json`, with the setup script `tools/cloud/bootstrap.sh`, so a contributor who can push to it can run the no-mistakes pipeline inside a Claude Code cloud session ([CONTRIBUTING.md](CONTRIBUTING.md#validating-in-a-cloud-session)).
+- The README no longer says kharos is in early development.
 
 ## 0.7.0
 
