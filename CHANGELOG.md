@@ -15,7 +15,8 @@ Update a `kharos` command installed from npm with `npm install -g kharos@latest`
 ### Changes
 
 - The README has a section, "What it runs and sends": what each hook does and the one call it approves, what the mod draws, the programs kharos starts and why, and what goes over the network and where.
-- The plugin manifest no longer has a `network` field. It listed the hosts kharos reaches, but Claude Code does not read it, so it suggested a restriction that does not exist; the README section now says where kharos connects.
+- The plugin manifest no longer has a `network` field.
+  It listed the hosts kharos reaches, but Claude Code does not read it, so it suggested a restriction that does not exist; the README section now says where kharos connects.
 
 ## 0.7.2
 
