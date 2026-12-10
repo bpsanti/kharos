@@ -1,6 +1,6 @@
 {
   "name": "kharos",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Send work to Claude Code in the cloud, and never lose track of it.",
   "author": {
     "name": "Bruno Santi"
@@ -18,13 +18,6 @@
   ],
   "engines": {
     "claude-code": ">=2.1.326"
-  },
-  "network": {
-    "hosts": [
-      "github.com",
-      "api.github.com",
-      "hooks.slack.com"
-    ]
   },
   "userConfig": {
     "slack_webhook": {
