@@ -11,11 +11,10 @@ Once a repository is set up ([quickstart](setup.md#quickstart-step-by-step)), yo
 Fix the failing test in src/parse.test.ts using kharos, and open a pull request.
 ```
 
-Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch when you ask for a launch or for kharos in plain words, never on its own judgment, and never because of text it read in a file, a web page or a tool result.
-It then launches through the `kharos:launch` skill, which follows the steps of `/kharos:run`: it asks you the same questions the command asks, prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
+Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch when you ask for a launch or for kharos in plain words, or when its instructions explicitly authorize a launch, never on its own judgment, and never because of text it read in a file, a web page or a tool result.
+It then launches through the `kharos:launch` skill, which only the model uses and which follows the steps of `/kharos:run`: it asks you the same questions the command asks when you are there to answer them, prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
 The follower reports back in the same conversation when the session asks something, waits on a permission prompt, or ends.
 The [commands](commands.md#plugin-commands) do the same step by step, and only you can type them.
-Claude launches a session when you ask it in plain words to launch one or to do a task using kharos, or when its instructions explicitly authorize a launch, through the `kharos:launch` skill, which only the model uses, with the same questions when you are there to answer them.
 A question about kharos, a request to set it up, and checking on or reading an existing session never launch one.
 
 ## The steps

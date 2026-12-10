@@ -19,7 +19,6 @@ Every fix goes through an official path: kharos never works around a missing per
   - or `/web-setup` in Claude Code, which sends your `gh` token to your Claude account.
 - A cloud environment on claude.ai/code: Claude Code creates a first one when the account has none.
 
-
 ## Quickstart, step by step
 
 From nothing to one finished session.
@@ -42,7 +41,7 @@ Inside Claude Code, the same two steps are `/plugin marketplace add bpsanti/khar
 The plugin's commands and its guide load in a session only after `/reload-plugins` or a restart, and only you can run either.
 The plugin carries a mod that draws `/kharos:list` and the `/kharos:setup` checklist in color in the terminal; its install page lists `calls: $.process.run`, the mod running kharos's own CLI ([commands.md](commands.md#drawn-in-claude-code-the-kharos-mod)).
 
-Asked in plain words to install kharos from its link, Claude reads this README, runs the two commands above, and asks you to run `/reload-plugins` (or restart Claude Code).
+Asked in plain words to install kharos from its link, Claude reads kharos's README, runs the two commands above, and asks you to run `/reload-plugins` (or restart Claude Code).
 Once you have run it and tell Claude to go on, kharos's guide is loaded: Claude goes on into setup when you asked for that too, and otherwise asks "Want me to set it up now?" first.
 
 The note for an agent that installs kharos on a person's request is in the [README](../README.md#quickstart).
@@ -69,12 +68,12 @@ On a public repository, the pull request a cloud session opens can publish the s
 |---|---|---|
 | Create an initial commit | Only when the repository has none: a commit with a `README.md`, written only on your yes | "Create it", the recommended one |
 | Cloud environment | Only when the account has more than one: the environment the sessions run in, picked by name | The recommended one |
-| Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([docs/permissions.md](permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it has something to change; it stays off until you pick and confirm it |
+| Permission mode | `unblock-all` frees every prompt kharos can free, and starts every session of the account in auto mode, after one confirmation of everything it frees ([permissions.md](permissions.md#unblock-all)). `as-is` changes nothing: kharos tells you when a prompt waits, and you answer it on the session page | `unblock-all`, the recommended one whenever it has something to change; it stays off until you pick and confirm it |
 | Sessions open at once | A cap of kharos's own (`watch.max_open`), asked once per account | 10, the default |
 
 Each question puts first, labeled recommended, the answer that makes kharos easier to use, when one does; the label never answers for you, and nothing is turned on until you pick it ([recommended answers](#recommended-answers)).
 
-A few more come up only for the repository's environment (drafting [what it needs](#the-environment-at-a-glance) and keeping it on this machine, or whether the cloud environment runs its setup script) and for profiles of an earlier kharos: see [docs/setup.md](setup.md).
+A few more come up only for the repository's environment (drafting [what it needs](#the-environment-at-a-glance) and keeping it on this machine, or whether the cloud environment runs its setup script) and for profiles of an earlier kharos: see [what `/kharos:setup` does](#what-kharossetup-does).
 
 When a step needs you outside Claude Code, setup prints a `do:` line.
 Do what it says, tell Claude it is done, and setup checks again:
@@ -287,10 +286,8 @@ If you use more than one Claude account on the machine, each logged in under its
 /kharos:run --account work "<instruction>"
 ```
 
-`/kharos:setup` also finds the Claude Code folders of your home directory, asks each who is logged in, and offers to declare the accounts it finds, each labeled recommended, under names you confirm; only the ones you pick are declared (`/kharos:accounts detect`).
-A profile can also pin an account (`/kharos:accounts pin work`), and in plain words you name it ("launch it on my work account").
-**kharos never picks the account and never switches it**: it shows each one's weekly usage in `/kharos:list` and before a launch, and near the limit it only warns.
-A session stays on the account that launched it, and with no account declared everything goes to the one in use ([docs/setup.md](#several-accounts-on-one-machine)).
+In plain words, you name it in the request ("launch it on my work account").
+**kharos never picks the account and never switches it**: it shows each one's usage, and near the limit it only warns.
 
 ### Declaring them
 
@@ -397,14 +394,14 @@ One that has `.kharos/environment.json` says what it needs there, and kharos rea
 
 A repository can say what its cloud environment needs in `.kharos/environment.json`: the setup script, the network level, the hosts and the names of the variables, never a value.
 `/kharos:env-draft` drafts that file and the script from the repository's build files, CI and dev scripts, for you to review and commit.
-When the launch branch has none, `/kharos:setup` offers to draft both, shows a summary, and on one yes after that keeps them on this machine, not in the repository ([docs/setup.md](#drafting-it-from-setup)).
-Each launch then carries them to the cloud on its side branch, from the first launch, with no pull request to wait for, and a `.kharos/environment.json` on the launch branch wins over them ([docs/setup.md](#the-environment-kept-on-this-machine)).
-To share them with your team, `kharos env share <owner/repo>` shows the files and, on your yes, opens a pull request with them ([docs/setup.md](#sharing-it-with-the-team)).
+When the launch branch has none, `/kharos:setup` offers to draft both, shows a summary, and on one yes after that keeps them on this machine, not in the repository ([drafting it from setup](#drafting-it-from-setup)).
+Each launch then carries them to the cloud on its side branch, from the first launch, with no pull request to wait for, and a `.kharos/environment.json` on the launch branch wins over them ([the environment kept on this machine](#the-environment-kept-on-this-machine)).
+To share them with your team, `kharos env share <owner/repo>` shows the files and, on your yes, opens a pull request with them ([sharing it with the team](#sharing-it-with-the-team)).
 With a declaration, saved or on the branch, `/kharos:setup` says exactly what is left to you.
 
 The ideal path is an environment on https://claude.ai/code whose setup script is the declared one, as `kharos env-guide --profile <name> --copy` gives it.
 The platform caches what that script writes, so later sessions do not run it again ([the tip](#the-in-session-setup)).
-Network access other than Limited and the values of variables exist only there, so those stay yours to set ([docs/setup.md](#declaring-what-the-environment-needs)).
+Network access other than Limited and the values of variables exist only there, so those stay yours to set ([declaring what the environment needs](#declaring-what-the-environment-needs)).
 
 The shortcut is the in-session setup, which your yes to save an environment in `/kharos:setup` turns on in the repository's profiles, and which setup offers for a declaration on the branch: a hook on each launch's side branch runs the script as the session starts, so nothing is pasted and a first launch works on the "Default" environment.
 It lets you start with no manual step when the project fits Limited network and needs no variables.
