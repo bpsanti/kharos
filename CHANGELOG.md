@@ -48,7 +48,7 @@ This corrects the 0.6.1 upgrade note, which asks you to restart every open Claud
 - Followers of different versions no longer share a read round.
 - `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself when its own install has a newer one, a follower from 0.6.1 or older keeps its version until its session ends and the line names the process to stop to move it now, and a dispatcher from 0.6.1 or older ends by itself once it has no launch left to fire.
 - `/kharos:doctor` and `kharos doctor --update` say that `/reload-plugins` (or a restart) loads an update, not only a restart.
-- The guard that keeps kharos's hook files out of a pull request or a push to the launch branch works with git 2.43: since 0.6.1, with that git, it found no commit and refused nothing.
+- The guard that keeps kharos's hook files out of a pull request or a push to the launch branch no longer misses kharos's commits with git 2.43 and other versions: the guard of 0.6.1 found no commit and refused nothing with any of the nine versions tested from git 2.36.0 to 2.50.0.
 - The README now starts with the install and a short quickstart, and the detail on setup, launching, commands and following moved to [setup.md](docs/setup.md), [launch.md](docs/launch.md), [commands.md](docs/commands.md) and [follow.md](docs/follow.md).
 
 ## 0.6.1
@@ -114,6 +114,18 @@ Update a `kharos` command installed from npm with `npm install -g kharos@0.6.1`.
   - `kharos result` stays as it is: it carries long text from the session that must stay whole.
   - `kharos accounts` and `kharos env` stay as they are: short lists, with no state column and no waiting group.
   - The launch lines of `kharos prepare` stay as they are: they are instructions the model acts on.
+- Automatic preflight no longer applies a rule wider than one command on its own ([#60](https://github.com/bpsanti/kharos/issues/60)).
+  A prefix rule such as `Bash(find:*)` allows the program with any arguments, and most programs take an argument that runs another command or writes any file, so it amounted to allowing any command.
+  On its own, automatic preflight now applies only commands the repository runs, written out in full, and prefix rules for a short list of programs that only read and print (`cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`).
+  Every other prefix rule, and every pattern with a `*` learned from the repository's files, is a wide rule: it is applied only once you confirm it, and otherwise listed as `review, never applied on its own`, with why.
+- Wide rules are confirmed once per repository: while automatic preflight is on, `/kharos:run` asks about each wide rule you have not answered (at most 4 per launch), with a warning that it allows any command it covers.
+  A confirmed rule is applied at every later launch of that repository and marked `confirmed` in the rules file of the side branch; a declined one stays for review and is not asked again.
+  A headless launch, or one whose output goes to firstmate, asks nothing and never confirms.
+  With unblock all on and confirmed, nothing is asked either: the unblock preset the launch adds answers every prompt, and the preflight says so under `wide rules not asked`.
+  `kharos permissions rules` lists your answers, and `kharos permissions rules revoke <rule> --repo owner/name` forgets one.
+- A prefix rule of that short list learned from an earlier session is applied only when the log shows the call ran after its prompt; a prompt nobody answered, a refusal or a failed call no longer teaches a rule for the next launch.
+- The permission hook script is now version 6: it ignores a prefix rule off that short list unless its rules file lists it under `confirmed` or says `"broad": true`, so a rules file an older kharos wrote stops allowing such calls, and `/kharos:doctor` lists the rules it ignores.
+  With the unblock preset the hook still allows every prompt, so unblock all works as before.
 - The commit of a launch's side branch `kharos/<id>` can no longer act for long, or reach a pull request unnoticed in the session ([#59](https://github.com/bpsanti/kharos/issues/59)).
   Its permission rules now name the launch and expire three days after it: past that, or in a rules file with no expiry, the hook makes no decision, even in a cloud session and with the unblock preset, so a copy merged into a branch by mistake stops acting by itself.
   The hook cannot tell which session it runs in, so it relies on the expiry alone.
@@ -152,18 +164,6 @@ Setup also reads the environment list of the current Claude Code.
   On Team, Enterprise, Ultra, or a plan kharos cannot read, the statement stays an answer of its own, "No organization settings", after the others and never recommended.
 - When unblock all has nothing it can turn on for the account, setup no longer asks the permission question with a single answer: the profile records `unblock-all` only when all of it is on, and `as-is` otherwise, and setup says it was set without a question, since there was nothing to choose.
   The open sessions question is no longer asked in the same call as the permission question; it comes right after it.
-- Automatic preflight no longer applies a rule wider than one command on its own ([#60](https://github.com/bpsanti/kharos/issues/60)).
-  A prefix rule such as `Bash(find:*)` allows the program with any arguments, and most programs take an argument that runs another command or writes any file, so it amounted to allowing any command.
-  On its own, automatic preflight now applies only commands the repository runs, written out in full, and prefix rules for a short list of programs that only read and print (`cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`).
-  Every other prefix rule, and every pattern with a `*` learned from the repository's files, is a wide rule: it is applied only once you confirm it, and otherwise listed as `review, never applied on its own`, with why.
-- Wide rules are confirmed once per repository: while automatic preflight is on, `/kharos:run` asks about each wide rule you have not answered (at most 4 per launch), with a warning that it allows any command it covers.
-  A confirmed rule is applied at every later launch of that repository and marked `confirmed` in the rules file of the side branch; a declined one stays for review and is not asked again.
-  A headless launch, or one whose output goes to firstmate, asks nothing and never confirms.
-  With unblock all on and confirmed, nothing is asked either: the unblock preset the launch adds answers every prompt, and the preflight says so under `wide rules not asked`.
-  `kharos permissions rules` lists your answers, and `kharos permissions rules revoke <rule> --repo owner/name` forgets one.
-- A prefix rule of that short list learned from an earlier session is applied only when the log shows the call ran after its prompt; a prompt nobody answered, a refusal or a failed call no longer teaches a rule for the next launch.
-- The permission hook script is now version 6: it ignores a prefix rule off that short list unless its rules file lists it under `confirmed` or says `"broad": true`, so a rules file an older kharos wrote stops allowing such calls, and `/kharos:doctor` lists the rules it ignores.
-  With the unblock preset the hook still allows every prompt, so unblock all works as before.
 
 ## 0.5.0
 
