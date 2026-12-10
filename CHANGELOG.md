@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
-### Updating
+Released 2026-12-10.
+You can now ask Claude in plain words to launch a cloud session, such as "fix the failing test using kharos", and the new `kharos:launch` skill starts it.
+The `kharos` command from npm hands over to the installed plugin, and running followers and the queue dispatcher hand over to a newer installed kharos by themselves.
+A flag that takes a value is now refused when its value is missing.
+
+### Upgrading from 0.6.1
 
 After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough: followers and the queue dispatcher already running hand over to the new version by themselves, and nothing is lost.
 This corrects the 0.6.1 upgrade note, which asks you to restart every open Claude Code session.
