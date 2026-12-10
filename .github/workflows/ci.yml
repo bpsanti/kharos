@@ -33,20 +33,29 @@ jobs:
     env:
       GIT_TARBALL: https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.43.0.tar.xz
       GIT_SHA256: 5446603e73d911781d259e565750dcd277a42836c8e392cac91cf137aa9b76ec
+      GIT_BUILD_OPTIONS: CC='gcc -std=gnu17' NO_CURL=1 NO_EXPAT=1 NO_GETTEXT=1 NO_OPENSSL=1 NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      # The key names everything the build depends on, so a change to any of it builds again.
+      - name: Restore the built git 2.43.0
+        id: git-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/git-2.43
+          key: git-ubuntu-24.04-${{ runner.arch }}-${{ env.GIT_SHA256 }}-${{ env.GIT_BUILD_OPTIONS }}
       - name: Build git 2.43.0
+        if: steps.git-cache.outputs.cache-hit != 'true'
         run: |
           mkdir "$RUNNER_TEMP/git-src"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/git.tar.xz" "$GIT_TARBALL"
+          # --retry alone does not retry a connection reset; --retry-all-errors does.
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$RUNNER_TEMP/git.tar.xz" "$GIT_TARBALL"
           echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.xz" | sha256sum --check
           tar -xJf "$RUNNER_TEMP/git.tar.xz" -C "$RUNNER_TEMP/git-src" --strip-components=1
-          make -C "$RUNNER_TEMP/git-src" -j"$(nproc)" prefix="$RUNNER_TEMP/git-2.43" CC='gcc -std=gnu17' \
-            NO_CURL=1 NO_EXPAT=1 NO_GETTEXT=1 NO_OPENSSL=1 NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 install
-          echo "$RUNNER_TEMP/git-2.43/bin" >> "$GITHUB_PATH"
+          make -C "$RUNNER_TEMP/git-src" -j"$(nproc)" prefix="$RUNNER_TEMP/git-2.43" ${{ env.GIT_BUILD_OPTIONS }} install
+      - run: echo "$RUNNER_TEMP/git-2.43/bin" >> "$GITHUB_PATH"
       - name: Check that git is 2.43
         run: |
           git --version
