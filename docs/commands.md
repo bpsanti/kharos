@@ -3,6 +3,38 @@
 The reference: every command with its options, the CLI, the configuration, the files kharos keeps, and its limits.
 For a first session, follow the [quickstart](../README.md#quickstart).
 
+## What kharos adds
+
+Use kharos when a session or a script has to hand work to the cloud and hear back: Claude Code starts a cloud session with `claude --cloud "<task>"` in an interactive terminal or through a routine's HTTP trigger, but has no supported way to read a cloud session's state or replies from a terminal or a script ([anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450)).
+kharos is not an orchestrator: it gives the one you already use (you, a Claude Code session, or a script) what Claude Code on the web lacks, a way to launch many cloud sessions, follow each one, message it mid-run, and hear back when it needs you or is done.
+
+| To | Claude Code alone | With kharos |
+|---|---|---|
+| Launch a cloud session from a session or a script | `claude --cloud "<task>"`, in an interactive terminal only (with `-p` it is refused); or an HTTP POST to the fire endpoint of a routine that has an API trigger, one routine and one token per saved prompt, which returns the session link but no way to read the session | `/kharos:run "<instruction>"` in any Claude Code session, interactive or headless ([docs/scripts.md](scripts.md#launch)) |
+| See the sessions you launched | The list on claude.ai/code; a local session cannot list them | `/kharos:list`, the ones waiting on you first |
+| Read what a session did | The session page; no supported way from a terminal or a script | `/kharos:log <id>` for the last lines, `/kharos:result <id>` for the final report, the branch and the pull request |
+| Be told when a session needs you or ends | Nothing in a terminal or a script, which cannot read the session | The follower's report in your Claude Code session, and the outputs you configure ([docs/outputs.md](outputs.md)) |
+| Wait for a free slot instead of starting now | No such option | `/kharos:run --queue "<instruction>"` fires when one of the `watch.max_open` slots frees ([docs/launch.md](launch.md#queued-launches)) |
+| Know that a session waits on a permission prompt | The prompt on the session page | The follower reports it with the tool name; you answer it on the session page |
+| Send a message mid-run | `claude -p "<message>" --cloud <session-id>` | `/kharos:send <id> "<message>"` |
+
+The middle column is Claude Code 2.1.332 (`claude --help`), the [routines docs](https://code.claude.com/docs/en/routines), and what [anthropics/claude-code#97450](https://github.com/anthropics/claude-code/issues/97450) reports, an open request for a supported headless read and stop of cloud sessions, and for starting one straight from `claude -p`.
+A desktop notification, a file and a command go out from a follower process even with no Claude Code open; a Slack message with the default webhook option goes out only from inside a Claude Code session ([docs/outputs.md](outputs.md#slack)).
+
+## When to use something else
+
+| You want | Use |
+|---|---|
+| A stream of related tasks with shared context, followed on the web, desktop or phone | Claude Projects |
+| One goal across several repositories, with a pull request each | Claude Projects |
+| A task that repeats on a schedule | A scheduled task (`/schedule`) |
+| Launching and following from the terminal, or notifying another system | kharos |
+| A repository whose own hooks and `.claude/settings.json` must load in the session | Any cloud session on that one repository: `claude --cloud`, claude.ai/code or kharos, since all of them load what is in the clone |
+
+A cloud session spends your plan usage like any other session, and its work comes back as a branch or a pull request, not as files in your checkout.
+Following spends plan usage too: about 0.6 to 1.8 million Haiku tokens an hour for the reader that follows one session, plus about 0.1 to 0.4 million for each extra one, since sessions read at the same moment share a reader.
+At Haiku 5.5 API prices that is about $0.01 to $0.10 an hour, plus $0.005 to $0.02 per extra session; Anthropic publishes no token size for plan limits, so there is no percentage of a plan to give ([what following costs](follow.md#what-following-costs)).
+
 ## Plugin commands
 
 `/kharos:<command>` and `/kharos <command>` are the same; `/kharos` alone lists them.
@@ -86,6 +118,26 @@ Run from that npm command itself (without the plugin, or with `KHAROS_NO_DEFER=1
 `/kharos:run` and `/kharos:list` add one line when a newer release is out, such as `kharos <new> is available (you have <installed>); /kharos:doctor shows what changed and updates it.`, at most once a day.
 The release is read from GitHub at most once a day, in a background process, so it never slows a command; without a network it says nothing.
 Set `"update": { "notify": false }` in the configuration to turn the line off.
+
+The two commands the doctor runs are the ones to type yourself:
+
+```sh
+claude plugin marketplace update kharos
+claude plugin update kharos@kharos
+```
+
+Between releases the version stays the same, so `claude plugin update` says `already at the latest version` and does not bring new commits of `main`.
+To get them, update the marketplace and reinstall the plugin:
+
+```sh
+claude plugin marketplace update kharos
+claude plugin uninstall kharos@kharos --keep-data
+claude plugin install kharos@kharos
+```
+
+The uninstall still clears the plugin's options, so set the Slack webhook again if you use it.
+Run `/reload-plugins` (or restart Claude Code) after either one: followers already running hand over to the new version by themselves.
+Each release bumps the version, so `/kharos:doctor` offers it.
 
 ## Configuration
 

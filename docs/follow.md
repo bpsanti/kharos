@@ -114,6 +114,10 @@ The upper price assumes about 2,000 input tokens of each round are written to th
 Reads come a minute apart or less and the reader writes 1-hour cache entries, so the cache stays warm between them; a read with nothing cached, such as the first one, costs several times more.
 The `kharos:follow` agent of each session adds about 50,000 Haiku tokens, under one cent, in a quiet hour; `kharos follow` has no agent.
 
+In short: about 0.6 to 1.8 million Haiku tokens an hour for the reader that follows one session, plus about 0.1 to 0.4 million for each extra one, since sessions read at the same moment share a reader.
+At Haiku 5.5 API prices that is about $0.01 to $0.10 an hour, plus $0.005 to $0.02 per extra session.
+A cloud session itself spends your plan usage like any other session, and its work comes back as a branch or a pull request, not as files in your checkout.
+
 The dollar figures are what the same tokens would cost on the API, by [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for Haiku 5.5 (prompts up to 100,000 tokens); a subscription is not billed per token.
 Anthropic publishes no token size for plan limits, so kharos cannot say what share of a plan this is.
 
