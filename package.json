@@ -37,7 +37,8 @@
     "skills",
     "assets/brand/png/icon-512.png",
     "assets/brand/wordmark.svg",
-    "assets/brand/wordmark-dark-card.svg"
+    "assets/brand/wordmark-dark-card.svg",
+    "assets/video-cover.jpg"
   ],
   "publishConfig": {
     "access": "public"
