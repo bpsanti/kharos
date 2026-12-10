@@ -77,6 +77,7 @@ It sets up cloud machines only: run on your own machine, it stops and changes no
 1. Have the script run, in one of two ways: launch with kharos from a profile with the [in-session setup](docs/setup.md#the-in-session-setup) on, or paste the script into your environment on https://claude.ai/code (`kharos env-guide --repo bpsanti/kharos --copy` copies it).
 2. Tell the session, in its first instruction, to:
    - work on a branch made from `origin/main`, so the commit kharos adds to its side branch is never in the pull request;
+   - run `git fetch --unshallow origin` when the clone is shallow, because no-mistakes cannot take a push from a shallow clone;
    - commit the change, run `no-mistakes init`, and then run the pipeline with `no-mistakes axi run --intent "<what the change is for>"`;
    - ask you about every finding that needs a decision, and never pass `--yes`, which accepts them all;
    - stay with the run until it reports `checks-passed`, because the pipeline stops when the cloud machine does;

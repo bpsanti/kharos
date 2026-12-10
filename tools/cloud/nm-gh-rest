@@ -43,12 +43,12 @@ def gh(method, path, payload=None):
         raise RuntimeError(f"{what}: the answer is not JSON") from None
 
 
-def every(path, key):
+def every(path, key, query=""):
     """Every item of a paginated list that says its total, so a later page never hides a failure."""
     items = []
     page = 1
     while True:
-        data = gh("GET", f"{path}?per_page=100&page={page}")
+        data = gh("GET", f"{path}?{query}per_page=100&page={page}")
         items += data[key]
         if len(items) >= data["total_count"]:
             return items
@@ -114,11 +114,30 @@ def view(repo, number):
     }
 
 
+def current_runs(repo, sha):
+    """The check runs of a commit, without those that a later run of the same workflow, for the same event, replaced.
+
+    GitHub keeps both, and counts the later one, as `gh pr checks` does. Two jobs of one workflow run that share a
+    name both stay, and a check run of no known workflow is never taken for a replaced one.
+    """
+    runs = every(f"repos/{repo}/commits/{sha}/check-runs", "check_runs")
+    # Read after the check runs, so the workflow of one that started in between is known.
+    workflows = {
+        run["check_suite_id"]: (run["workflow_id"], run["event"])
+        for run in every(f"repos/{repo}/actions/runs", "workflow_runs", f"head_sha={sha}&")
+    }
+    # A check suite is one workflow run: of each name, workflow and event, the suite with the newest check run counts.
+    suite = lambda run: run["check_suite"]["id"]
+    key = lambda run: (run["name"], workflows.get(suite(run), suite(run)))
+    latest = {key(run): suite(run) for run in sorted(runs, key=lambda run: run["id"])}
+    return [run for run in runs if latest[key(run)] == suite(run)]
+
+
 def checks(repo, number, head_sha):
     """The check runs and the commit statuses of the head, as `gh pr checks` lists both."""
     sha = head_sha or gh("GET", f"repos/{repo}/pulls/{number}")["head"]["sha"]
     out = []
-    for run in every(f"repos/{repo}/commits/{sha}/check-runs", "check_runs"):
+    for run in current_runs(repo, sha):
         done = run["status"] == "completed"
         item = {
             "name": run["name"],

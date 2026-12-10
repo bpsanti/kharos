@@ -6,7 +6,7 @@ set -euo pipefail
 
 no_mistakes=v1.111.0
 # SHA-256 of tools/cloud/nm-gh-rest: a new plugin changes this script too, so a cached environment runs it again.
-# 5bc3ddc8211f9b9675d5f557f108237a8727a488c1cb6abd7b4986de9b76b014
+# 721431970e48fd75598b4493ad23e577c74918af4da9bab50e520c3f8f1ffb8d
 
 # Only a cloud machine is set up. In a session, Claude Code says it is one. Pasted, the script runs before that, as
 # root, from outside any clone; run from a checkout on a person's machine, it stops here.
