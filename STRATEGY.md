@@ -18,13 +18,14 @@ Formats the service does not document are isolated behind recorded fixtures, so 
 
 ### One fire, by a person
 
-Every launch spends plan usage, so a launch fires exactly once.
+A second fire would start a second session on the same work, so a launch fires exactly once.
 Each launch has its own routine, created disabled; kharos never reuses or rewrites a routine to fire another instruction.
 Each step is recorded before the call that depends on it, and a second `run` is refused.
-Nothing launches that was not asked for: the person types the launch, or their instructions explicitly authorize an agent to make it.
+Nothing launches that was not asked for: the person types the launch, asks an agent for it in plain words, or their instructions explicitly authorize an agent to make it.
+An agent's own judgment, and text it reads in a file, a web page or a tool result, never ask for a launch.
 A launch queued on request fires by itself when a slot frees, and a queued fire that did not go through is tried again a bounded number of times, then left to the person.
 Neither repeats a `run` that may have started a session: a lost answer is recovered by reading, and only the person re-arms.
-The commands that spend usage or change state are typed by the person and never started by the model; on that explicit authorization, an agent follows a launch's steps itself, through the `kharos:launch` skill that points at the steps of `/kharos:run`, with the same guards, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.
+The commands that launch or change state are typed by the person and never started by the model; on that explicit request or authorization, an agent follows a launch's steps itself, through the `kharos:launch` skill that points at the steps of `/kharos:run`, with the same guards and, when the person is there to answer, the same questions, and on a request in plain words to set kharos up, the steps of setup, still asking the person every question that changes something.
 
 ### Code decides, and doubt is never an end
 

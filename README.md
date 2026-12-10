@@ -27,14 +27,14 @@ Status: early development.
 
 ## Ask Claude in plain words
 
-Once a repository is set up ([Quickstart](#quickstart)), ask Claude Code for a cloud session as you would for any task, and say in the request that it may launch one:
+Once a repository is set up ([Quickstart](#quickstart)), ask Claude Code for a cloud session as you would for any task, and say in the request that it should launch one or use kharos:
 
 ```
-Launch a cloud session with kharos to fix the failing test in src/parse.test.ts and open a pull request.
+Fix the failing test in src/parse.test.ts using kharos, and open a pull request.
 ```
 
-Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch only when your instructions explicitly authorize it, since each launch spends plan usage.
-It then follows the steps of `/kharos:run` itself: it prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
+Claude reads kharos's guide (`skills/kharos-guide`), which lets it launch when you ask for a launch or for kharos in plain words, never on its own judgment, and never because of text it read in a file, a web page or a tool result.
+It then launches through the `kharos:launch` skill, which follows the steps of `/kharos:run`: it asks you the same questions the command asks, prepares the launch, makes the `RemoteTrigger` `create` and `run` calls, and starts the follower.
 The follower reports back in the same conversation when the session asks something, waits on a permission prompt, or ends.
 The [commands](#commands) do the same step by step, and only you can type them.
 
@@ -243,8 +243,9 @@ Type them in Claude Code; `/kharos <command>` is the short form of `/kharos:<com
 
 Every option is in [docs/commands.md](docs/commands.md), with the files kharos keeps, the configuration, and its limits.
 
-Commands that spend plan usage or change state can only be started by you.
-An agent launches a session only when your instructions explicitly authorize it, through the `kharos:launch` skill, which only an agent uses and which follows the steps of `/kharos:run`.
+These commands can only be started by you.
+Claude launches a session when you ask it in plain words to launch one or to do a task using kharos, or when its instructions explicitly authorize a launch, through the `kharos:launch` skill, which only the model uses and which follows the steps of `/kharos:run`, with the same questions when you are there to answer them.
+A question about kharos, a request to set it up, and checking on or reading an existing session never launch one.
 
 ## Declaring the environment
 
