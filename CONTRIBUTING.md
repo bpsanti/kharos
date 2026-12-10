@@ -65,6 +65,24 @@ The tests run offline: they use a fake `claude` binary and a temporary `KHAROS_H
 Do not edit the part of the pull request body that no-mistakes writes (the signature line and the attestation comment), and do not push to the branch another way afterwards: a new head needs a new run of the pipeline.
 If the check fails, its log says what is missing; usually `git push no-mistakes` again is the fix.
 
+## Validating in a cloud session
+
+This is optional, and only for people who can push to this repository: the pipeline can run inside a Claude Code cloud session instead of on your machine.
+With a fork, use the steps above: in a cloud session no-mistakes reaches GitHub through a provider plugin, and it skips the pull request and CI steps for a fork.
+
+[`.kharos/environment.json`](.kharos/environment.json) declares the environment: Limited network, no variable and no secret, and the setup script [`tools/cloud/bootstrap.sh`](tools/cloud/bootstrap.sh).
+The script runs `npm ci`, installs a pinned no-mistakes, and configures [`tools/cloud/nm-gh-rest`](tools/cloud/nm-gh-rest), a plugin that uses only the REST API, because the GitHub proxy of a cloud session refuses the GraphQL calls no-mistakes makes by default.
+It sets up cloud machines only: run on your own machine, it stops and changes nothing.
+
+1. Have the script run, in one of two ways: launch with kharos from a profile with the [in-session setup](docs/setup.md#the-in-session-setup) on, or paste the script into your environment on https://claude.ai/code (`kharos env-guide --repo bpsanti/kharos --copy` copies it).
+2. Tell the session, in its first instruction, to:
+   - work on a branch made from `origin/main`, so the commit kharos adds to its side branch is never in the pull request;
+   - commit the change, run `no-mistakes init`, and then run the pipeline with `no-mistakes axi run --intent "<what the change is for>"`;
+   - ask you about every finding that needs a decision, and never pass `--yes`, which accepts them all;
+   - stay with the run until it reports `checks-passed`, because the pipeline stops when the cloud machine does;
+   - never merge, and never push the branch another way.
+3. Answer its questions, then review the pull request it opened as you would any other.
+
 ## Conventions
 
 - Write the pull request title and every commit message in English, in the form the history already uses: `feat(setup): ask every question as one list`, `fix(permissions): ...`, `docs: ...`, `chore: ...` or `test: ...`.

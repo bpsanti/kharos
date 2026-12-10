@@ -238,8 +238,9 @@ test('unblock-all: a part that fails stops the rest, and the error says which pa
   const sb = account();
   writeConfig(sb);
   const shown = await kharos(sb, 'permissions', 'unblock-all', 'show');
-  const dir = path.dirname(sb.settingsFile);
-  fs.chmodSync(dir, 0o500);
+  // A folder where the new settings are written first stops that write for any user; root ignores a read-only mode.
+  const inTheWay = `${sb.settingsFile}.kharos-${process.pid}.tmp`;
+  fs.mkdirSync(inTheWay);
   try {
     const r = await kharos(sb, 'permissions', 'unblock-all', 'on', '--expect', tokenOf(shown.out));
     assert.equal(r.code, 1);
@@ -249,7 +250,7 @@ test('unblock-all: a part that fails stops the rest, and the error says which pa
     assert.match(r.err, /stopped there; the parts after it were not touched\. Now partly on: on: the confirmation of the unblock preset, automatic unblock; missing: auto mode for the account/);
     assert.match(r.err, /`kharos permissions unblock-all show off` to take back what is on/);
   } finally {
-    fs.chmodSync(dir, 0o700);
+    fs.rmdirSync(inTheWay);
   }
   assert.equal(mode(sb), 'acceptEdits');
   // Running it again finishes what is left.
