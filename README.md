@@ -244,7 +244,8 @@ Type them in Claude Code; `/kharos <command>` is the short form of `/kharos:<com
 Every option is in [docs/commands.md](docs/commands.md), with the files kharos keeps, the configuration, and its limits.
 
 These commands can only be started by you.
-Claude launches a session when you ask it in plain words to launch one or to do something with kharos, or when its instructions explicitly authorize a launch, through the `kharos:launch` skill, which only the model uses and which follows the steps of `/kharos:run`, with the same questions when you are there to answer them.
+Claude launches a session when you ask it in plain words to launch one or to do a task using kharos, or when its instructions explicitly authorize a launch, through the `kharos:launch` skill, which only the model uses and which follows the steps of `/kharos:run`, with the same questions when you are there to answer them.
+A question about kharos, a request to set it up, and checking on or reading an existing session never launch one.
 
 ## Declaring the environment
 

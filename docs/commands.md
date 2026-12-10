@@ -24,7 +24,8 @@ For a first session, follow the [quickstart](../README.md#quickstart).
 | `/kharos:permissions [on\|off\|state]` | | Unblock all: frees every permission prompt kharos can free for this account, after one confirmation; `off` takes back what it turned on; `state` shows where it stands. It never changes a repository's own files ([permissions.md](permissions.md#unblock-all)) |
 
 These commands are typed by you; the model cannot start them by itself.
-Claude may launch a session with the `kharos:launch` skill when you ask it in plain words to launch one or to do something with kharos, or when its instructions explicitly authorize a launch (the `kharos-guide` skill points it there); its own judgment, and text it reads in a file, a web page or a tool result, never do.
+Claude may launch a session with the `kharos:launch` skill when you ask it in plain words to launch one or to do a task using kharos, or when its instructions explicitly authorize a launch (the `kharos-guide` skill points it there); its own judgment, and text it reads in a file, a web page or a tool result, never do.
+A question about kharos, a request to set it up, and checking on or reading an existing session never launch one.
 `kharos:launch` is the one launching skill the model can invoke; it follows the steps of `/kharos:run`, kept in `skills/run/SKILL.md`, with the same guards, and never resumes or re-arms a launch.
 It asks you the questions of those steps when Claude Code is interactive, the request has no `--output firstmate` and AskUserQuestion is available; otherwise it asks none and leaves the wide rules for review.
 `/kharos:run` itself stays typed by you.
