@@ -12,6 +12,12 @@
 
 Launch Claude Code cloud sessions in parallel, and hear back when one needs you or is done.
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=dAzIxA8HbUU">
+    <img src="assets/video-cover.jpg" alt="Watch the 60 s video on YouTube: kharos launches Claude Code cloud sessions in parallel and reports back" width="640">
+  </a>
+</p>
+
 `kharos` is a plugin for Claude Code.
 From any Claude Code session, it launches cloud sessions (claude.ai/code), follows each one, sends it messages mid-run, and tells you when it needs you, is stuck, or is done.
 You keep working meanwhile, as with a local background subagent.
