@@ -45,6 +45,7 @@ This corrects the 0.6.1 upgrade note, which asks you to restart every open Claud
 - `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself when its own install has a newer one, a follower from 0.6.1 or older keeps its version until its session ends and the line names the process to stop to move it now, and a dispatcher from 0.6.1 or older ends by itself once it has no launch left to fire.
 - `/kharos:doctor` and `kharos doctor --update` say that `/reload-plugins` (or a restart) loads an update, not only a restart.
 - The guard that keeps kharos's hook files out of a pull request or a push to the launch branch works with git 2.43: since 0.6.1, with that git, it found no commit and refused nothing.
+- The README now starts with the install and a short quickstart, and the detail on setup, launching, commands and following moved to [setup.md](docs/setup.md), [launch.md](docs/launch.md), [commands.md](docs/commands.md) and [follow.md](docs/follow.md).
 
 ## 0.6.1
 
