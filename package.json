@@ -1,7 +1,7 @@
 {
   "name": "kharos",
-  "version": "0.7.1",
-  "description": "Launch Claude Code cloud sessions in parallel, and hear back when one needs you or is done.",
+  "version": "0.7.2",
+  "description": "Send work to Claude Code in the cloud, and never lose track of it.",
   "keywords": [
     "claude",
     "claude-code",
