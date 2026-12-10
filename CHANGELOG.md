@@ -2,11 +2,22 @@
 
 ## Unreleased
 
+## 0.7.1
+
+Released 2026-12-10.
+This release updates the README and the short description shown on npm; nothing in how kharos runs changed.
+
+### Upgrading from 0.7.0
+
+There is nothing to do beyond the update itself: after updating the plugin, `/reload-plugins` (or a restart of Claude Code) loads it, and followers and a queue dispatcher started by 0.7.0 move to it by themselves.
+Update a `kharos` command installed from npm with `npm install -g kharos@latest`.
+
 ### Changes
 
+- The description of the npm package is now "Launch Claude Code cloud sessions in parallel, and hear back when one needs you or is done."
 - The kharos repository declares its own cloud environment in `.kharos/environment.json`, with the setup script `tools/cloud/bootstrap.sh`, so a contributor who can push to it can run the no-mistakes pipeline inside a Claude Code cloud session ([CONTRIBUTING.md](CONTRIBUTING.md#validating-in-a-cloud-session)).
 - The README no longer says kharos is in early development.
-- The README shows the cover of a 60 s video about kharos, which links to it on YouTube.
+- The README links to a 60 s video about kharos.
 
 ## 0.7.0
 
