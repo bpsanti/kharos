@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.7.3
+
+Released 2026-12-10.
+This release adds a section to the README on what kharos runs and sends, and removes an unused field from the plugin manifest; nothing in how kharos runs changed.
+
+### Upgrading from 0.7.2
+
+There is nothing to do beyond the update itself: after updating the plugin, `/reload-plugins` (or a restart of Claude Code) loads it.
+Update a `kharos` command installed from npm with `npm install -g kharos@latest`.
+
+### Changes
+
+- The README has a section, "What it runs and sends": what each hook does and the one call it approves, what the mod draws, the programs kharos starts and why, and what goes over the network and where.
+- The plugin manifest no longer has a `network` field. It listed the hosts kharos reaches, but Claude Code does not read it, so it suggested a restriction that does not exist; the README section now says where kharos connects.
+
 ## 0.7.2
 
 Released 2026-12-10.

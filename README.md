@@ -21,7 +21,7 @@ kharos is not an orchestrator: it gives the one you already use (you, a Claude C
 
 You need a paid claude.ai plan with cloud sessions, a GitHub repository, and Node.js 22.18 or newer.
 Launching and following sessions spend your plan usage.
-kharos uses only official surfaces, and reads no token of your Claude or GitHub account ([the details](#what-it-needs-and-what-it-costs)).
+kharos uses only official surfaces, and reads no token of your Claude or GitHub account ([what it runs and sends](#what-it-runs-and-sends)).
 
 ## Quickstart
 
@@ -76,9 +76,49 @@ Every requirement, with how to meet it, is in [docs/setup.md](docs/setup.md#requ
 A cloud session spends your plan usage like any other session, and its work comes back as a branch or a pull request, not as files in your checkout.
 Following spends plan usage too: about 0.6 to 1.8 million Haiku tokens an hour for one session, and less for each extra one ([what following costs](docs/follow.md#what-following-costs)).
 
+## What it runs and sends
+
 kharos uses only official surfaces: the `RemoteTrigger` tool built into Claude Code, the unmodified `claude` binary, and your own `git` and `gh`.
-It never reads, stores, or relays a token or credential of your Claude or GitHub account; it asks `claude auth status` which account is logged in, and stores only a hash of it (and, for accounts you declare, their names and folders).
-The one secret it reads is the Slack webhook URL, when you set one for the Slack output, and it uses that URL only to post to the webhook ([docs/outputs.md](docs/outputs.md#slack)).
+Everything here runs on your machine, with your own logins, unless it says a cloud session.
+
+The hooks in `hooks/hooks.json` each run `scripts/kharos hook <event>`, kharos's own CLI on Node.js:
+
+- `PreToolUse` on `RemoteTrigger` is the only hook that approves anything: the `create` of a launch that `/kharos:run` prepared, whose body it replaces with the stored one.
+  Creating that routine starts nothing and costs nothing; the `run` that starts the paid session keeps Claude Code's own permission check, and a second `run` of the same launch is denied.
+  A kharos reader is denied any call that would create, fire or change a kharos routine, and every other `RemoteTrigger` call passes untouched.
+- `PostToolUse` and `PostToolUseFailure` on `RemoteTrigger` record the answers about kharos's own routines and sessions, and give the model a short line in place of each such answer, so text from a session never reaches it as tool output.
+  They also deliver pending events to your outputs.
+- `PermissionDenied` on `RemoteTrigger`: when the auto mode classifier refused a launch's `run`, the launch goes back to not fired, so `/kharos:run --resume` can fire it once.
+- `SessionStart` prints one line when an open session has no live follower.
+- `Stop`, at each turn end, starts a follower process for an open session that nothing follows, and never holds the turn ([the Stop hook](docs/follow.md#the-stop-hook)).
+- After a `RemoteTrigger` call and at each turn end, the queue dispatcher starts when a queued launch fits in a free slot.
+
+The mod in `hooks/mod/` draws `/kharos:list` and the `/kharos:setup` checklist in the transcript.
+It runs only kharos's CLI, with `list --json` or `setup --last --json`, and reads the session's Bash calls only to find a `kharos setup` one ([the mod](docs/commands.md#drawn-in-claude-code-the-kharos-mod)).
+
+The programs kharos starts:
+
+- `claude -p` readers, because a session's log is readable only through `RemoteTrigger`, which only a model calls.
+  Each runs the model of `watch.model` (Haiku by default) with the `RemoteTrigger` tool alone, and none of your settings files, MCP servers or slash commands ([how a read works](docs/follow.md#how-kharos-wait-reads)).
+  The queue dispatcher fires a queued launch the same way, in auto mode.
+- `claude` for the rest: `claude -p --cloud` to send a message into a session, `claude -p "/usage"` for the usage of declared accounts, `claude auth status` to know the account, and `claude plugin update` only after you say yes in `/kharos:doctor`.
+- The `kharos:follow` agent (Haiku, with Bash alone), which runs `kharos wait` in a loop.
+  Follower processes and the queue dispatcher are Node.js processes of kharos's CLI, which go on after Claude Code exits.
+- `git` and `gh`, to read the repository, and to make and delete a launch's side branch ([the side branch](docs/launch.md#the-side-branch)).
+- `osascript` or `notify-send` for the notification output, the program of a `command` output, `npm ls -g` in `/kharos:doctor`, and a clipboard tool for `kharos env-guide --copy`.
+
+What goes over the network, and where:
+
+- To Anthropic, only through Claude Code: the `RemoteTrigger` tool and the `claude` binary.
+  The kharos CLI opens no connection of its own to Anthropic.
+- To GitHub, through your `gh` and `git`: the reads above, and a side branch `kharos/<id>` when a launch needs one, a single commit with the hooks its cloud session runs.
+  A pull request or a first commit is made only after you say yes.
+- To `api.github.com` directly, with no login: the latest kharos release, read at most once a day and when you run `/kharos:doctor`; `KHAROS_RELEASES_API=off` turns it off.
+- To Slack, only when you set up the Slack output: the title, state, reason, pull request and link of an event, posted to the webhook you gave ([docs/outputs.md](docs/outputs.md#slack)).
+- Wherever the program of a `command` output sends what it receives, when you configure one.
+
+kharos never reads, stores, or relays a token or credential of your Claude or GitHub account; it asks `claude auth status` which account is logged in, and stores only a hash of it (and, for accounts you declare, their names and folders).
+The one secret it reads is the Slack webhook URL, when you set one for the Slack output, and it uses that URL only to post to the webhook.
 
 ## Ask Claude in plain words
 
