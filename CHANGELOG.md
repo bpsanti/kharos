@@ -1,21 +1,24 @@
 # Changelog
 
+## Unreleased
+
 ## 0.7.0
 
 Released 2026-12-10.
 You can now ask Claude in plain words to launch a cloud session, such as "fix the failing test using kharos", and the new `kharos:launch` skill starts it.
-The `kharos` command from npm hands over to the installed plugin, and running followers and the queue dispatcher hand over to a newer installed kharos by themselves.
+From this version on, the `kharos` command from npm hands over to the installed plugin, and running followers and the queue dispatcher hand over to a newer installed kharos by themselves.
 A flag that takes a value is now refused when its value is missing.
 
 ### Upgrading from 0.6.1
 
-After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough: followers and the queue dispatcher already running hand over to the new version by themselves, and nothing is lost.
+After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough.
 This corrects the 0.6.1 upgrade note, which asks you to restart every open Claude Code session.
-What the handover covers:
 
-- Processes started by 0.6.1 or older record no version and have no handover, so they keep their version until their session ends.
-- 0.6.1 and the new version share the lock of [#82](https://github.com/bpsanti/kharos/pull/82), so that is safe.
+- Followers and a queue dispatcher already running from 0.6.1 or older cannot hand over: a follower keeps its version until its session ends, and the dispatcher until it has no launch left to fire.
+  From 0.6.1 that is safe and nothing is lost, because 0.6.1 and 0.7.0 share the lock of [#82](https://github.com/bpsanti/kharos/pull/82).
+- Those started by 0.7.0 or newer hand over to later updates by themselves.
 - An update straight from 0.6.0 still needs a restart for that lock.
+- Update a `kharos` command installed from npm once with `npm install -g kharos@latest`: one from 0.6.1 or older does not hand over to the plugin.
 
 ### Changes
 
