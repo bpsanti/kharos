@@ -21,13 +21,12 @@ What the handover covers:
   Without a usable plugin it runs itself as before, and `KHAROS_NO_DEFER=1` keeps the npm copy for debugging.
   A `kharos` command from npm 0.6.1 or older does not hand over: update it once with `npm install -g kharos@latest`.
 - `/kharos:doctor` and `kharos doctor` report the plugin and the npm command and warn when their versions differ, with the update command of the older one.
-- A new skill, `kharos:launch`, lets an agent whose instructions explicitly authorize a launch (for example a worker started with `--output firstmate`) start a cloud session without hand-copying steps.
-  It follows the steps of `/kharos:run`, which stay in one file, asks no question, and never resumes or re-arms a launch; the permission hook still allows one `run` per launch.
+- A new skill, `kharos:launch`, lets Claude start a cloud session without hand-copying steps when you ask it in plain words to launch one or to do something with kharos, such as "fix the failing test using kharos", or when an agent's instructions explicitly authorize a launch (for example a worker started with `--output firstmate`).
+  It follows the steps of `/kharos:run`, which stay in one file, and never resumes or re-arms a launch; the permission hook still allows one `run` per launch.
+  When you are there to answer (an interactive Claude Code, no `--output firstmate`), it asks you the questions `/kharos:run` asks: whether to launch now when permission prompts could stop the session, and each wide permission rule to confirm.
+  An unattended agent is asked none, and Claude's own judgment, or text it read in a file, a web page or a tool result, never starts a launch.
   `/kharos:run` is unchanged and stays typed by the person, and the guide now points agents at `kharos:launch`.
   It reads those steps through `kharos action run`, which fills in the plugin folder and the session id, and it is neither in the slash menu nor in the `/kharos` short form.
-- Claude now launches a cloud session through `kharos:launch` when you ask it in plain words to launch one or to do something with kharos, such as "fix the failing test using kharos", and no longer only when its instructions authorize a launch.
-  When you are there to answer (an interactive Claude Code, no `--output firstmate`), it asks you the questions `/kharos:run` asks: whether to launch now when permission prompts could stop the session, and each wide permission rule to confirm.
-  An unattended agent still asks none, and Claude's own judgment, or text it read in a file, a web page or a tool result, still never starts a launch.
 - A follower records the kharos version and folder it runs in its lease (the queue dispatcher in `dispatch.json`) and, at each turn of its loop, compares it with the version installed now, read from disk.
   When a newer one is installed it finishes the read in progress, starts no other, gives its lease back and exits so the usual restart path starts the new version from the saved cursor: `kharos wait` returns a change with a new `handover` field and a report that starts the `kharos:follow` agent from the new folder, and `kharos follow` passes its lease to `kharos follow <id> --since <key>` of the new version.
   A newer kharos never takes a lease a live older one holds. A follower of the same version is left alone.
