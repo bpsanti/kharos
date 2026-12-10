@@ -36,6 +36,7 @@ What the handover covers:
 - Followers of different versions no longer share a read round.
 - `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself when its own install has a newer one, a follower from 0.6.1 or older keeps its version until its session ends and the line names the process to stop to move it now, and a dispatcher from 0.6.1 or older ends by itself once it has no launch left to fire.
 - `/kharos:doctor` and `kharos doctor --update` say that `/reload-plugins` (or a restart) loads an update, not only a restart.
+- The guard that keeps kharos's hook files out of a pull request or a push to the launch branch works with git 2.43: since 0.6.1, with that git, it found no commit and refused nothing.
 
 ## 0.6.1
 

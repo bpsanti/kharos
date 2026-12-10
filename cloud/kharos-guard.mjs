@@ -239,7 +239,9 @@ export function kharosCommits(git, ref, cfg) {
   const tip = candidates.map((c) => git(['rev-parse', '--verify', '-q', `${c}^{commit}`])).find((r) => r.status === 0)?.stdout.trim();
   if (!tip) return [];
   const not = [cfg.baseCommit, `refs/remotes/origin/${cfg.base}`].filter((r) => git(['rev-parse', '--verify', '-q', `${r}^{commit}`]).status === 0);
-  const log = git(['log', '--no-renames', '--diff-filter=d', '--format=%H%x09%s', tip, ...(not.length ? ['--not', ...not] : []), '--', ...KHAROS_PATHSPECS]);
+  // Every kind of change but a deletion, spelled out: with git 2.43, `git log --diff-filter=d` in this call prints
+  // nothing and exits 0, so the guard would find no commit and refuse nothing.
+  const log = git(['log', '--no-renames', '--diff-filter=ACMRTUXB', '--format=%H%x09%s', tip, ...(not.length ? ['--not', ...not] : []), '--', ...KHAROS_PATHSPECS]);
   if (log.status !== 0) return [];
   return log.stdout
     .split('\n')
