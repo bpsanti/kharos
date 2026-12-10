@@ -60,8 +60,6 @@ Once you tell it to go on, it continues into setup when you asked for that too, 
 > Until then the plugin is not loaded in this session: do not read its files from the plugin cache, and do not start setup.
 > Once they tell you, follow kharos's guide (the `kharos-guide` skill) for the rest; it sets kharos up only when they asked for that in plain words.
 
-Status: early development.
-
 ## What it needs, and what it costs
 
 - Claude Code 2.1.326 or newer, logged in to claude.ai on a Pro, Max, Ultra, Team or Enterprise plan with cloud sessions.
