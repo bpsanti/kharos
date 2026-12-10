@@ -2,15 +2,23 @@
 
 ## Unreleased
 
-### Updating
+## 0.7.0
 
-After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough: followers and the queue dispatcher already running hand over to the new version by themselves, and nothing is lost.
+Released 2026-12-10.
+You can now ask Claude in plain words to launch a cloud session, such as "fix the failing test using kharos", and the new `kharos:launch` skill starts it.
+From this version on, the `kharos` command from npm hands over to the installed plugin, and running followers and the queue dispatcher hand over to a newer installed kharos by themselves.
+A flag that takes a value is now refused when its value is missing.
+
+### Upgrading from 0.6.1
+
+After updating the plugin, `/reload-plugins` (or a restart of Claude Code) is enough.
 This corrects the 0.6.1 upgrade note, which asks you to restart every open Claude Code session.
-What the handover covers:
 
-- Processes started by 0.6.1 or older record no version and have no handover, so they keep their version until their session ends.
-- 0.6.1 and the new version share the lock of [#82](https://github.com/bpsanti/kharos/pull/82), so that is safe.
+- Followers and a queue dispatcher already running from 0.6.1 or older cannot hand over: a follower keeps its version until its session ends, and the dispatcher until it has no launch left to fire.
+  From 0.6.1 that is safe and nothing is lost, because 0.6.1 and 0.7.0 share the lock of [#82](https://github.com/bpsanti/kharos/pull/82).
+- Those started by 0.7.0 or newer hand over to later updates by themselves.
 - An update straight from 0.6.0 still needs a restart for that lock.
+- Update a `kharos` command installed from npm once with `npm install -g kharos@latest`: one from 0.6.1 or older does not hand over to the plugin.
 
 ### Changes
 
@@ -37,6 +45,7 @@ What the handover covers:
 - `/kharos:list` and `/kharos:doctor` say when a live follower or the dispatcher runs an older kharos than the installed one: one that records its version moves by itself when its own install has a newer one, a follower from 0.6.1 or older keeps its version until its session ends and the line names the process to stop to move it now, and a dispatcher from 0.6.1 or older ends by itself once it has no launch left to fire.
 - `/kharos:doctor` and `kharos doctor --update` say that `/reload-plugins` (or a restart) loads an update, not only a restart.
 - The guard that keeps kharos's hook files out of a pull request or a push to the launch branch works with git 2.43: since 0.6.1, with that git, it found no commit and refused nothing.
+- The README now starts with the install and a short quickstart, and the detail on setup, launching, commands and following moved to [setup.md](docs/setup.md), [launch.md](docs/launch.md), [commands.md](docs/commands.md) and [follow.md](docs/follow.md).
 
 ## 0.6.1
 

@@ -77,7 +77,8 @@ The mod shows that text, in a code block, to an app beside the terminal that dra
 
 `/kharos:doctor` shows the installed kharos and the latest release on GitHub, and when a newer one is out, what changed between them from `CHANGELOG.md`.
 It then asks once whether to update; on yes it runs `claude plugin marketplace update kharos` and `claude plugin update kharos@kharos` for the Claude account in use, and `/reload-plugins` (or a restart of Claude Code) loads the new version.
-The followers and the queue dispatcher already running move to it by themselves ([Followers and the registry](follow.md#followers-and-the-registry)); nothing needs stopping.
+Followers and a queue dispatcher started by 0.7.0 or newer move to it by themselves; an older follower keeps its version until its session ends, and an older dispatcher until it has no launch left to fire ([Followers and the registry](follow.md#followers-and-the-registry)).
+Nothing needs stopping.
 Nothing is updated without that yes.
 `kharos doctor --update <version>` makes the same update, with the version the doctor names, after you said yes.
 A `kharos` command installed from npm gets its own line with the `npm install -g` command to run; npm is asked about it at most once a day while it is current, and again on each doctor while it is older than the latest release or than the plugin.
@@ -106,7 +107,7 @@ claude plugin install kharos@kharos
 ```
 
 The uninstall still clears the plugin's options, so set the Slack webhook again if you use it.
-Run `/reload-plugins` (or restart Claude Code) after either one: followers already running hand over to the new version by themselves.
+Run `/reload-plugins` (or restart Claude Code) after either one: followers started by 0.7.0 or newer hand over to the new version by themselves, and older ones keep theirs until their session ends ([follow.md](follow.md#followers-and-the-registry)).
 
 ## Configuration
 
