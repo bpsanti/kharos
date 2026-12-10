@@ -59,6 +59,8 @@ test('cloud environment: the declaration and its script are ready, on Limited ne
 
 test('cloud environment: the script names the plugin it installs, so a cached environment never keeps an old one', () => {
   const sha = crypto.createHash('sha256').update(fs.readFileSync(PLUGIN)).digest('hex');
+  // Owned byte contract: the platform's environment cache and kharos's stamp are keyed on the script's exact text,
+  // so the script must change whenever the plugin does.
   assert.ok(SCRIPT.includes(`\n# ${sha}\n`), `tools/cloud/nm-gh-rest changed: write its SHA-256, ${sha}, in tools/cloud/bootstrap.sh`);
 });
 
